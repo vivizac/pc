@@ -46,3 +46,51 @@ test('daily pickups can be moved by date without changing their class time', () 
   assert.match(ui, /pickupScope\(source\.row\) === 'weekly'/);
   assert.match(migration, /v_pickup\.pickup_scope = 'weekly' or p_source_date = p_target_date/);
 });
+
+test('elementary wheel scrolls to the bottom before a later event switches to kinder', () => {
+  const vm = require('node:vm');
+  const state = {active:true, view:'schedule', pane:'schedule', scheduleDivision:'elementary'};
+  let renders = 0;
+  const scroll = {scrollTop:0, clientHeight:500, scrollHeight:900};
+  const context = {state, renderTimetable:() => { renders++; }};
+  const start = ui.indexOf('  function onTimetableWheel(');
+  const end = ui.indexOf('  function ensureUi(', start);
+  assert.ok(start >= 0 && end > start);
+  const wheel = vm.runInNewContext(ui.slice(start,end) + '\n onTimetableWheel;', context);
+  function dispatch(deltaY, overrides = {}) {
+    let prevented = false;
+    wheel({target:{closest:() => scroll}, deltaY, deltaX:0,
+      preventDefault:() => { prevented = true; }, stopPropagation:() => {}, ...overrides});
+    return prevented;
+  }
+  assert.equal(dispatch(120), false);
+  assert.equal(state.scheduleDivision, 'elementary');
+  scroll.scrollTop = 399;
+  assert.equal(dispatch(-120), false);
+  assert.equal(state.scheduleDivision, 'elementary');
+  scroll.scrollTop = 400;
+  assert.equal(dispatch(120), true);
+  assert.equal(state.scheduleDivision, 'kinder');
+  assert.equal(renders, 1);
+  scroll.scrollTop = 0;
+  assert.equal(dispatch(-120), true);
+  assert.equal(state.scheduleDivision, 'elementary');
+  scroll.scrollHeight = 500;
+  assert.equal(dispatch(120, {ctrlKey:true}), false);
+  assert.equal(dispatch(120, {deltaX:150}), false);
+  assert.equal(dispatch(120), true);
+  assert.equal(state.scheduleDivision, 'kinder');
+  state.pane = 'attendance';
+  assert.equal(dispatch(-120), false);
+  assert.equal(renders, 3);
+});
+
+test('elementary grid and split lanes use content-sized tracks rather than clipping', () => {
+  const css = fs.readFileSync('pc-timetable.css', 'utf8');
+  assert.match(css, /\.olliTtSection\.elementary \.olliTtGrid \{[^}]*height: auto;[^}]*minmax\(min-content, auto\)/);
+  assert.match(css, /\.olliTtGrid\.olliTtAdaptiveEdgeRows \{[^}]*minmax\(64px, max-content\)/);
+  assert.match(css, /\.olliTtCell\.split \.olliTtClassLanes\.elementary \{[^}]*minmax\(min-content, 1fr\)/);
+  assert.match(css, /\.olliTtCell\.split \.olliTtClassLane\.elementary \{[^}]*overflow: visible/);
+  assert.doesNotMatch(ui, /elementaryAdaptiveEdgeRowHeight/);
+  assert.match(ui, /root\.addEventListener\('wheel', onTimetableWheel, \{ passive: false \}\)/);
+});

@@ -564,6 +564,31 @@
     root.addEventListener('scroll', hideTimetableMemoHoverPreview, true);
   }
 
+  function onTimetableWheel(event) {
+    if (!state.active || state.view !== 'schedule' || state.pane !== 'schedule'
+      || state.dialog || state.dragSource || event.defaultPrevented || event.ctrlKey || event.shiftKey
+      || !event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+    const scroll = event.target.closest('.olliTtScroll');
+    if (!scroll) return;
+    const down = event.deltaY > 0;
+    const elementary = state.scheduleDivision === 'elementary';
+    // Evaluate the boundary before the browser consumes this wheel event.
+    // The event reaching the bottom scrolls only; a later downward event changes tabs.
+    const hasMore = down
+      ? scroll.scrollTop + scroll.clientHeight < scroll.scrollHeight - 1
+      : scroll.scrollTop > 1;
+    if (hasMore) {
+      event.stopPropagation();
+      return;
+    }
+    if ((elementary && down) || (!elementary && !down)) {
+      event.preventDefault();
+      event.stopPropagation();
+      state.scheduleDivision = elementary ? 'kinder' : 'elementary';
+      renderTimetable();
+    }
+  }
+
   function ensureUi() {
     const host = document.getElementById('recordBodyNew');
     if (!host) return null;
@@ -577,6 +602,7 @@
       root.setAttribute('aria-live', 'polite');
       host.insertBefore(root, document.getElementById('pcAcademyDetailPanel'));
       root.addEventListener('click', onTimetableClick);
+      root.addEventListener('wheel', onTimetableWheel, { passive: false });
       root.addEventListener('dragstart', onTimetableDragStart);
       root.addEventListener('dragover', onTimetableDragOver);
       root.addEventListener('dragleave', onTimetableDragLeave);
@@ -1110,11 +1136,6 @@
       && Number(item.class_time) === Number(classTime)
       && isMoveTransitionWeek(item.move_effective_date, date));
   }
-  function slotEntryCount(division, date, time, classGroup) {
-    return slotRegulars(division, date, time, classGroup).length
-      + slotWaitlist(division, date, time, classGroup).length
-      + slotMakeups(division, date, time, classGroup).length;
-  }
   function slotRegulars(division, date, time, classGroup) {
     return enrollments().filter((item) => clean(item.division) === division && timeSlotMatches(division, date, time, item.time_slot) && enrollmentActiveOn(item, date)
       && !regularMoveInWeek(item.id, date, 'source')
@@ -1582,47 +1603,13 @@
     return `${grid}</div>`;
   }
 
-  function elementaryAdaptiveEdgeRowHeight(displayTime, dates) {
-    let required = 64;
-    const studentColumns = getTimetableStudentColumns();
-    dates.forEach((date) => {
-      if (date.getDay() === 6 && Number(displayTime) > 3) return;
-      const storedTime = storedTimeForCell('elementary', date, displayTime);
-      const memoItems = cellMemos().filter((item) => clean(item.division) === 'elementary'
-        && clean(item.session_date) === dateKey(date)
-        && Number(item.time_slot) === Number(storedTime));
-      let contentRows = 0;
-      let headerHeight = 0;
-
-      if (isClassSplit('elementary', date.getDay(), storedTime, date)) {
-        contentRows = Math.ceil(slotEntryCount('elementary', date, storedTime, 'A') / studentColumns)
-          + Math.ceil(slotEntryCount('elementary', date, storedTime, 'B') / studentColumns);
-        if (effectiveClassTeacherLabel('elementary', date, storedTime, 'A')) headerHeight += 14;
-        if (effectiveClassTeacherLabel('elementary', date, storedTime, 'B')) headerHeight += 14;
-      } else {
-        contentRows = Math.ceil(slotEntryCount('elementary', date, storedTime, '') / studentColumns);
-        if (effectiveClassTeacherLabel('elementary', date, storedTime, 'A')) headerHeight += 14;
-      }
-
-      const memoHeight = memoItems.reduce((sum, item) => {
-        const lines = Math.max(1, String(item.note || '').replace(/\r\n?/g, '\n').split('\n').length);
-        return sum + Math.max(27, 8 + (lines * 15));
-      }, 0);
-      required = Math.max(required, 18 + headerHeight + (contentRows * 27) + memoHeight);
-    });
-    return Math.max(64, Math.min(220, Math.ceil(required)));
-  }
-
   function sectionHtml(division) {
     const halfHour = isHalfHourMode();
     const rows = halfHour ? (HALF_HOUR_SLOTS[division] || []) : TIME_SLOTS[division];
     const weekDays = getTimetableWeekDays();
     const dates = DAYS.slice(0, weekDays).map((_, index) => addDays(state.weekStart, index));
     const adaptiveClass = division === 'elementary' && !halfHour ? ' olliTtAdaptiveEdgeRows' : '';
-    const adaptiveVars = division === 'elementary' && !halfHour
-      ? `;--olli-tt-edge-row-1:${elementaryAdaptiveEdgeRowHeight(1, dates)}px;--olli-tt-edge-row-6:${elementaryAdaptiveEdgeRowHeight(6, dates)}px`
-      : '';
-    let grid = `<div class="olliTtGrid${adaptiveClass}${halfHour ? ' olliTtHalfHourGrid' : ''}" style="--olli-tt-rows:${rows.length}${adaptiveVars}"><div class="olliTtCorner"></div>`;
+    let grid = `<div class="olliTtGrid${adaptiveClass}${halfHour ? ' olliTtHalfHourGrid' : ''}" style="--olli-tt-rows:${rows.length}"><div class="olliTtCorner"></div>`;
     dates.forEach((date, index) => {
       const info = calendarInfo(date);
       const holiday = !!(info && info.is_holiday === true);
@@ -1660,7 +1647,8 @@
         : '<svg class="olliTtPickupToggleIcon" viewBox="0 0 20 20" aria-hidden="true"><path d="m5 7.5 5 5 5-5" /></svg>'}<strong>${state.pickupCollapsed ? '픽업 펼치기' : '픽업 접기'}</strong></button>`
       : '';
     const fiveDayClass = weekDays === 5 ? ' fiveDay' : '';
-    const studentColumnClass = getTimetableStudentColumns() === 3 ? ' threeStudentColumns' : '';
+    const studentColumns = getTimetableStudentColumns();
+    const studentColumnClass = studentColumns === 3 ? ' threeStudentColumns' : '';
     const saturdayClass = weekDays === 6 && state.saturdayCollapsed ? ' saturdayCollapsed' : '';
     return `<section class="olliTtSection ${division}${division === 'kinder' && state.pickupCollapsed ? ' pickupCollapsed' : ''}${fiveDayClass}${studentColumnClass}${saturdayClass}"><div class="olliTtScroll">${grid}${division === 'kinder' ? pickupGridHtml(dates) : ''}</div>${pickupToggle}</section>`;
   }
@@ -1680,8 +1668,17 @@
       ui.root.innerHTML = `<div class="olliTtError">${esc(state.data.error)}<br>로그인 상태를 확인한 후 다시 열어주세요.</div>`;
       return;
     }
+    const week = dateKey(state.weekStart);
+    const previousScroll = ui.root.querySelector('.olliTtSection.elementary .olliTtScroll');
+    const previousTop = state.scheduleDivision === 'elementary' && ui.root.dataset.ttRenderedWeek === week
+      ? previousScroll?.scrollTop || 0 : 0;
     renderScheduleHeader();
     ui.root.innerHTML = sectionHtml(state.scheduleDivision);
+    ui.root.dataset.ttRenderedWeek = week;
+    if (previousTop) {
+      const scroll = ui.root.querySelector('.olliTtSection.elementary .olliTtScroll');
+      if (scroll) scroll.scrollTop = previousTop;
+    }
   }
 
   function handleScheduleControl(event) {
