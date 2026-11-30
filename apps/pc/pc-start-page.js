@@ -57,7 +57,7 @@
     }
 
     document.addEventListener('wheel', (event) => {
-      if (event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+      if (event.defaultPrevented || event.ctrlKey || event.shiftKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
       const target = event.target instanceof Element ? event.target : null;
       if (!target || target.closest('#olliTtOverlay.show, input, textarea, select, [contenteditable="true"]')) return;
 
@@ -96,8 +96,11 @@
         }
       }
 
+      // Check the scroll boundary before native wheel scrolling. The input that
+      // reaches the bottom belongs to the timetable; only the next input may switch.
       const atTop = scroll.scrollTop <= 2;
-      const atBottom = scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 2;
+      const atBottom = scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 1;
+      const elementaryHasScroll = currentDivision === 'elementary' && scroll.scrollHeight > scroll.clientHeight + 1;
       if ((nextDirection < 0 && !atTop) || (nextDirection > 0 && !atBottom)) {
         resetWheelState();
         return;
@@ -111,7 +114,8 @@
       }
       lastWheelAt = now;
       accumulated += Math.min(Math.abs(delta), 120);
-      if (accumulated < THRESHOLD) return;
+      // At the bottom of a scrollable elementary grid, one more wheel input is sufficient.
+      if (!(elementaryHasScroll && nextDirection > 0) && accumulated < THRESHOLD) return;
 
       const nextButton = document.querySelector(`#olliPcTopbar .olliTtDivisionTab[data-tt-division="${targetDivision}"]`);
       if (!nextButton) {

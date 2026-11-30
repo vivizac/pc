@@ -126,7 +126,14 @@ body.olliPcSidebarCollapsed #recordRoomScreen .olliTtSection { --olli-tt-student
   height: 0;
   display: none;
 }
-#recordRoomScreen .olliTtSection.elementary .olliTtGrid { min-height: 100%; }
+#recordRoomScreen .olliTtSection.elementary .olliTtScroll { overflow-y: auto; overscroll-behavior-y: contain; }
+#recordRoomScreen .olliTtSection.elementary .olliTtGrid {
+  height: auto;
+  min-height: 100%;
+  flex: 0 0 auto;
+  grid-template-rows: 52px repeat(var(--olli-tt-rows), minmax(min-content, auto));
+}
+#recordRoomScreen .olliTtSection.elementary .olliTtGrid > :is(.olliTtTime, .olliTtCell) { min-height: var(--olli-tt-class-row-height); box-sizing: border-box; }
 #recordRoomScreen .olliTtSection.kinder .olliTtScroll { overflow-y: hidden; }
 #recordRoomScreen .olliTtSection.kinder .olliTtGrid:not(.olliTtHalfHourGrid) {
   height: auto;
@@ -1219,14 +1226,13 @@ body.olliPcSidebarCollapsed #recordRoomScreen .olliTtSection { --olli-tt-student
   #olliTtDialog.olliTtMoveDialog.olliTtMoveOrAddMode .olliTtDialogActions { position: sticky; bottom: -20px; }
 }
 
-/* 초등부 1시·6시: 학생 카드 수에 맞춰 줄고, 남는 높이는 2~5시가 나눠 사용 */
+/* 초등부 1시·6시는 실제 콘텐츠 높이만큼, 2~5시는 남은 높이를 나눠 사용 */
 #recordRoomScreen .olliTtSection.elementary .olliTtGrid.olliTtAdaptiveEdgeRows {
-  grid-template-rows:
-    52px
-    min(var(--olli-tt-edge-row-1, 108px), calc(16.6667% - 8.6667px))
-    repeat(4, minmax(108px, 1fr))
-    min(var(--olli-tt-edge-row-6, 108px), calc(16.6667% - 8.6667px));
+  grid-template-rows: 52px minmax(64px, max-content) repeat(4, minmax(min-content, auto)) minmax(64px, max-content);
 }
+#recordRoomScreen .olliTtSection.elementary:not(.fiveDay) .olliTtAdaptiveEdgeRows > :is(.olliTtTime, .olliTtCell):is(:nth-child(-n+14), :nth-last-child(-n+7)),
+#recordRoomScreen .olliTtSection.elementary.fiveDay .olliTtAdaptiveEdgeRows > :is(.olliTtTime, .olliTtCell):is(:nth-child(-n+12), :nth-last-child(-n+6)) { min-height: 64px; }
+#recordRoomScreen .olliTtSection.elementary.saturdayCollapsed .olliTtGrid > :nth-child(7n):not(.olliTtDay) > * { display: none; }
 
 
 
@@ -1245,8 +1251,9 @@ body.olliPcSidebarCollapsed #recordRoomScreen .olliTtSection { --olli-tt-student
 }
 #recordRoomScreen .olliTtCell.split {
   padding: 0;
-  overflow: hidden;
 }
+#recordRoomScreen .olliTtCell.split.kinder { overflow: hidden; }
+#recordRoomScreen .olliTtCell.split.elementary { display: flex; flex-direction: column; }
 #recordRoomScreen .olliTtCell.split:hover {
   background: #fff;
   box-shadow: none;
@@ -1265,27 +1272,34 @@ body.olliPcSidebarCollapsed #recordRoomScreen .olliTtSection { --olli-tt-student
 }
 
 
-/* 분반 박스 부모칸 50:50 꽉채움 */
+/* 분반: 초등부는 각 반의 실제 내용 높이를 보장하고, 유치부는 기존 50:50 고정 구조 유지 */
 #recordRoomScreen .olliTtCell.split .olliTtClassLanes.elementary,
 #recordRoomScreen .olliTtCell.split .olliTtClassLanes.kinder {
   width: 100%;
-  height: 100%;
   display: grid;
   grid-template-columns: 1fr;
-  grid-template-rows: repeat(2, minmax(0, 1fr));
   gap: 0;
+}
+#recordRoomScreen .olliTtCell.split .olliTtClassLanes.elementary {
+  height: auto;
+  flex: 1 0 auto;
+  grid-template-rows: repeat(2, minmax(min-content, 1fr));
+}
+#recordRoomScreen .olliTtCell.split .olliTtClassLanes.kinder {
+  height: 100%;
+  grid-template-rows: repeat(2, minmax(0, 1fr));
 }
 #recordRoomScreen .olliTtCell.split .olliTtClassLane.elementary,
 #recordRoomScreen .olliTtCell.split .olliTtClassLane.kinder {
-  min-height: 0;
   height: auto;
   align-self: stretch;
   padding: 4px 6px;
   border: 0;
   border-radius: 0;
   box-sizing: border-box;
-  overflow: hidden;
 }
+#recordRoomScreen .olliTtCell.split .olliTtClassLane.elementary { min-height: min-content; overflow: visible; }
+#recordRoomScreen .olliTtCell.split .olliTtClassLane.kinder { min-height: 0; overflow: hidden; }
 #recordRoomScreen .olliTtCell.split .olliTtClassLane.kinder + .olliTtClassLane.kinder {
   border-left: 0;
   border-top: 1px solid #dfe4e9;
