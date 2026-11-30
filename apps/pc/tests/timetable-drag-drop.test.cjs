@@ -106,7 +106,10 @@ test('elementary grid and split lanes use content-sized tracks rather than clipp
   const css = fs.readFileSync('pc-timetable.css', 'utf8');
   assert.match(css, /\.olliTtSection\.elementary \.olliTtGrid \{[^}]*height: auto;[^}]*minmax\(min-content, auto\)/);
   assert.match(css, /\.olliTtGrid\.olliTtAdaptiveEdgeRows \{[^}]*minmax\(64px, max-content\)/);
-  assert.match(css, /\.olliTtCell\.split \.olliTtClassLanes\.elementary \{[^}]*minmax\(min-content, 1fr\)/);
+  assert.match(css, /\.olliTtCell\.split \.olliTtClassLanes\.elementary \{[^}]*flex: 0 0 auto;[^}]*repeat\(2, max-content\);[^}]*align-content: start;/);
+  assert.match(css, /\.olliTtCell\.split \.olliTtClassLane\.elementary \{[^}]*min-height: 32px;/);
+  assert.match(css, /\.olliTtCell\.split \.olliTtClassLanes\.kinder \{[^}]*height: 100%;[^}]*repeat\(2, minmax\(0, 1fr\)\)/);
+  assert.match(fs.readFileSync('index.html', 'utf8'), /pc-timetable\.css\?v=20261130-elementary-scroll-1-split-compact-1/);
   assert.match(css, /\.olliTtCell\.split \.olliTtClassLane\.elementary \{[^}]*overflow: visible/);
   assert.doesNotMatch(ui, /elementaryAdaptiveEdgeRowHeight/);
   assert.doesNotMatch(ui, /root\.addEventListener\('wheel'/); // the existing start-page handler is the only listener
