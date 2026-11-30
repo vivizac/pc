@@ -117,16 +117,16 @@ body.olliPcSidebarCollapsed #recordRoomScreen .olliTtSection { --olli-tt-student
 #recordRoomScreen .olliTtSection.fiveDay .olliTtGrid { grid-template-columns: 56px repeat(5, minmax(0, 1fr)); }
 #recordRoomScreen .olliTtSection.saturdayCollapsed .olliTtGrid { grid-template-columns: 56px repeat(5, minmax(0, 1fr)) 82px; }
 #recordRoomScreen .olliTtGrid.olliTtHalfHourGrid { height:auto; min-height:calc(52px + (var(--olli-tt-rows) * var(--olli-tt-class-row-height))); grid-template-rows:52px repeat(var(--olli-tt-rows), var(--olli-tt-class-row-height)); }
-#recordRoomScreen .olliTtSection.kinder:has(.olliTtHalfHourGrid) .olliTtScroll {
+#recordRoomScreen .olliTtSection:has(.olliTtHalfHourGrid) .olliTtScroll {
   scrollbar-width: none;
   -ms-overflow-style: none;
 }
-#recordRoomScreen .olliTtSection.kinder:has(.olliTtHalfHourGrid) .olliTtScroll::-webkit-scrollbar {
+#recordRoomScreen .olliTtSection:has(.olliTtHalfHourGrid) .olliTtScroll::-webkit-scrollbar {
   width: 0;
   height: 0;
   display: none;
 }
-#recordRoomScreen .olliTtSection.elementary .olliTtScroll { overflow-y: auto; overscroll-behavior-y: contain; scrollbar-width: thin; }
+#recordRoomScreen .olliTtSection.elementary .olliTtScroll { overflow-y: auto; overscroll-behavior-y: contain; }
 #recordRoomScreen .olliTtSection.elementary .olliTtGrid {
   height: auto;
   min-height: 100%;

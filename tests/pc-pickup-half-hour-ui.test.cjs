@@ -9,7 +9,7 @@ const index = fs.readFileSync('apps/pc/index.html', 'utf8');
 
 test('PC pickup grid keeps hourly two-row layout and uses five timetable slots in half-hour mode', () => {
   const start = ui.indexOf('function pickupGridHtml');
-  const end = ui.indexOf('function elementaryAdaptiveEdgeRowHeight', start);
+  const end = ui.indexOf('function sectionHtml', start);
   const block = ui.slice(start, end);
 
   assert.ok(start >= 0 && end > start);
@@ -36,7 +36,7 @@ test('PC half-hour timetable time labels use top alignment and the same font siz
 
 test('PC pickup grid shows half-hour labels as hour and 30-minute lines', () => {
   const start = ui.indexOf('function pickupGridHtml');
-  const end = ui.indexOf('function elementaryAdaptiveEdgeRowHeight', start);
+  const end = ui.indexOf('function sectionHtml', start);
   const block = ui.slice(start, end);
 
   assert.match(block, /label\.match\(\/\^\(\\d\+\)시/);
@@ -77,7 +77,7 @@ test('PC half-hour timetable keeps internal scroll and disables wheel division s
   assert.match(block, /section && section\.querySelector\('\.olliTtHalfHourGrid'\)/);
   assert.match(block, /resetWheelState\(\);\s*return;/);
   assert.match(block, /nextButton\.click\(\)/);
-  assert.match(index, /pc-start-page\.js\?v=20261027-student-info-bluegray-1/);
+  assert.match(index, /pc-start-page\.js\?v=20261130-elementary-scroll-1/);
 });
 
 
@@ -92,8 +92,8 @@ test('PC half-hour timetable keeps scrolling but hides the scrollbar UI', () => 
   assert.match(css, /\.olliTtSection:has\(\.olliTtHalfHourGrid\) \.olliTtScroll \{[\s\S]*?scrollbar-width: none;[\s\S]*?-ms-overflow-style: none;/);
   assert.match(css, /\.olliTtSection:has\(\.olliTtHalfHourGrid\) \.olliTtScroll::\-webkit-scrollbar \{[\s\S]*?width: 0;[\s\S]*?display: none;/);
   assert.doesNotMatch(css, /olliTtHalfHourExternalScroll|olliTtHalfHourShell/);
-  assert.match(index, /pc-timetable\.css\?v=20261124-temporary-return-3/);
-  assert.match(index, /pc-timetable\.js\?v=20261124-temporary-return-3/);
+  assert.match(index, /pc-timetable\.css\?v=20261130-elementary-scroll-1/);
+  assert.match(index, /pc-timetable\.js\?v=20261130-elementary-scroll-1/);
 });
 
 

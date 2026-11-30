@@ -564,31 +564,6 @@
     root.addEventListener('scroll', hideTimetableMemoHoverPreview, true);
   }
 
-  function onTimetableWheel(event) {
-    if (!state.active || state.view !== 'schedule' || state.pane !== 'schedule'
-      || state.dialog || state.dragSource || event.defaultPrevented || event.ctrlKey || event.shiftKey
-      || !event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
-    const scroll = event.target.closest('.olliTtScroll');
-    if (!scroll) return;
-    const down = event.deltaY > 0;
-    const elementary = state.scheduleDivision === 'elementary';
-    // Evaluate the boundary before the browser consumes this wheel event.
-    // The event reaching the bottom scrolls only; a later downward event changes tabs.
-    const hasMore = down
-      ? scroll.scrollTop + scroll.clientHeight < scroll.scrollHeight - 1
-      : scroll.scrollTop > 1;
-    if (hasMore) {
-      event.stopPropagation();
-      return;
-    }
-    if ((elementary && down) || (!elementary && !down)) {
-      event.preventDefault();
-      event.stopPropagation();
-      state.scheduleDivision = elementary ? 'kinder' : 'elementary';
-      renderTimetable();
-    }
-  }
-
   function ensureUi() {
     const host = document.getElementById('recordBodyNew');
     if (!host) return null;
@@ -602,7 +577,6 @@
       root.setAttribute('aria-live', 'polite');
       host.insertBefore(root, document.getElementById('pcAcademyDetailPanel'));
       root.addEventListener('click', onTimetableClick);
-      root.addEventListener('wheel', onTimetableWheel, { passive: false });
       root.addEventListener('dragstart', onTimetableDragStart);
       root.addEventListener('dragover', onTimetableDragOver);
       root.addEventListener('dragleave', onTimetableDragLeave);
