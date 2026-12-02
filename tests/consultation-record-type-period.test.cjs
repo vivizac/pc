@@ -42,27 +42,27 @@ test('elementary annual report accepts even one growth observation without a las
   const one=[f('2026-01-15','growth')];
   assert.equal(h.relevantRows(one,[],'elementary','every_12',due,12).status,'ready');
   assert.equal(h.relevantRows(one,[],'elementary','every_12',due,12).rows.length,1);
-  assert.equal(h.relevantRows([],[],'elementary','every_12',due,12).status,'insufficient');
+  assert.equal(h.relevantRows([],[],'elementary','every_12',due,12).status,'ready');
   // Existing reporting period stays closed to future November records.
-  assert.equal(h.relevantRows([f('2026-11-03','growth')],[],'elementary','every_12',due,12).status,'insufficient');
+  assert.equal(h.relevantRows([f('2026-11-03','growth')],[],'elementary','every_12',due,12).status,'ready');
 });
 test('growth saved in consultation month counts only for an explicit previous target month',()=>{
   const due=month('2026-11');
   assert.equal(h.relevantRows([f('2026-11-04','growth',{target_month:'2026-10'})],[],'elementary','every_12',due,12).status,'ready');
-  assert.equal(h.relevantRows([f('2026-11-04','growth',{target_month:'2026-11'})],[],'elementary','every_12',due,12).status,'insufficient');
+  assert.equal(h.relevantRows([f('2026-11-04','growth',{target_month:'2026-11'})],[],'elementary','every_12',due,12).status,'ready');
 });
 test('elementary 3 and 6 month summaries use available records without minimum counts',()=>{
   const due=month('2026-11');
   assert.equal(h.relevantRows([f('2026-09-10','growth')],[],'elementary','after_3',due,3).status,'ready');
   assert.equal(h.relevantRows([f('2026-07-13','growth')],[],'elementary','every_6',due,6).status,'ready');
-  assert.equal(h.relevantRows([],[],'elementary','after_3',due,3).status,'insufficient');
-  assert.equal(h.relevantRows([],[],'elementary','every_6',due,6).status,'insufficient');
+  assert.equal(h.relevantRows([],[],'elementary','after_3',due,3).status,'ready');
+  assert.equal(h.relevantRows([],[],'elementary','every_6',due,6).status,'ready');
 });
-test('kinder keeps existing quarterly growth-only minimum and final-month rules',()=>{
+test('kinder accepts any available growth records without minimum or final-month gates',()=>{
   const due=month('2026-11');
-  assert.equal(h.relevantRows([f('2026-09-10','growth')],[],'kinder','after_3',due,3).status,'insufficient');
+  assert.equal(h.relevantRows([f('2026-09-10','growth')],[],'kinder','after_3',due,3).status,'ready');
   assert.equal(h.relevantRows([f('2026-10-30','growth')],[],'kinder','after_3',due,3).status,'ready');
-  assert.equal(h.relevantRows([f('2026-07-13','growth'),f('2026-09-11','growth')],[],'kinder','every_6',due,6).status,'insufficient');
+  assert.equal(h.relevantRows([f('2026-07-13','growth'),f('2026-09-11','growth')],[],'kinder','every_6',due,6).status,'ready');
   assert.equal(h.relevantRows([f('2026-07-13','growth'),f('2026-10-28','growth')],[],'kinder','every_6',due,6).status,'ready');
 });
 test('Quick Note actual lesson_date wins over save date around month boundary',()=>{
@@ -82,7 +82,8 @@ test('untyped legacy growth records cannot pretend to be weekly Quick Notes',()=
     {date:'2026-01-01',content:'legacy a'},
     {date:'2026-04-01',content:'legacy b'}
   ],[],'kinder','every_12',due,12);
-  assert.equal(r.status,'insufficient');
+  assert.equal(r.status,'ready');
+  assert.equal(r.rows.length,2);
 });
 
 test('growth and failure observations are retained alongside Quick Note records for any division',()=>{
@@ -95,4 +96,18 @@ test('growth and failure observations are retained alongside Quick Note records 
     assert.equal(r.rows.length,3);
     assert.ok(r.rows.some(x=>x.source_table==='fail_feedbacks'));
   }
+});
+
+test('date-eligible empty report preserves zero sources and explicit missing-observation content',()=>{
+  const due=month('2026-11');
+  for(const division of ['kinder','elementary'])for(const [rule,months] of [['after_1',1],['after_3',3],['every_6',6],['every_12',12]]){
+    const r=h.relevantRows([],[],division,rule,due,months);
+    assert.equal(r.status,'ready');assert.deepEqual(r.rows,[]);
+  }
+  assert.match(h.NO_OBSERVATION_SUMMARY,/관찰 기록이 없습니다/);
+  assert.match(h.NO_OBSERVATION_SUMMARY,/판단할 수 없습니다/);
+  const out=h.relevantRows([f('2026-11-03','growth')],[],'elementary','every_12',due,12);
+  assert.deepEqual(out.rows,[],'no next-period observation');
+  const sparse=h.relevantRows([f('2026-10-03','class')],[],'kinder','after_1',due,1);
+  assert.equal(sparse.rows.length,1);
 });
