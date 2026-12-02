@@ -287,10 +287,10 @@ body.olliPcSidebarCollapsed #recordRoomScreen .olliTtSection { --olli-tt-student
 #recordRoomScreen .olliTtStudent.regular.elementary { border-color: #bfdcf3; background: #eaf5ff; }
 #recordRoomScreen .olliTtStudent.regular.kinder { border-color: #f5c7d4; background: #ffe4eb; }
 #recordRoomScreen .olliTtStudent.makeup { border-color: #8ac6b5; color: #267763; background: #e5f6f0; }
-#recordRoomScreen .olliTtStudent.wait { border-style: dashed; }
-/* 유치부 보강·일시변경은 대기 카드와 동일한 색상, 출석·공휴일 상태는 기존 유지. */
-#recordRoomScreen .olliTtStudent.wait,
-#recordRoomScreen .olliTtCell[data-division="kinder"]:not(.holiday) .olliTtStudent.makeup:not(.attended) { border-color: #c8bceb; color: #8373ac; background: #f8f6ff; }
+#recordRoomScreen .olliTtStudent.wait { border: 1px dashed #c8bceb; color: #8373ac; background: #f8f6ff; }
+/* 유치부 대기·보강·일시변경은 파스텔 민트로 통일, 출석·공휴일 상태는 기존 유지. */
+#recordRoomScreen .olliTtCell[data-division="kinder"]:not(.holiday) .olliTtStudent.wait,
+#recordRoomScreen .olliTtCell[data-division="kinder"]:not(.holiday) .olliTtStudent.makeup:not(.attended) { border-color: #a9d9cb; color: #3f7f72; background: #e8f7f2; }
 #recordRoomScreen .olliTtStudent.trial { border-color: #e6b56e; color: #9a5a10; background: #fff1dc; }
 #recordRoomScreen .olliTtStudent.regular.attended,
 #recordRoomScreen .olliTtStudent.makeup.attended { border-color: transparent; background: #6fdf96; box-shadow: none; }
@@ -334,8 +334,9 @@ body.olliPcSidebarCollapsed #recordRoomScreen .olliTtSection { --olli-tt-student
 #recordRoomScreen .olliTtStudentTag { float: right; margin-left: 3px; padding: 1px 3px; border: 0; border-radius: 999px; color: #fff; font: 800 calc(7px * var(--olli-text-scale)) 'Pretendard', sans-serif; cursor: pointer; }
 #recordRoomScreen button.olliTtStudentTag { flex: 0 0 auto; margin: 3px 2px 3px 3px; }
 #recordRoomScreen .olliTtStudent.makeup .olliTtStudentTag { background: #338d74; }
-#recordRoomScreen .olliTtStudent.wait .olliTtStudentTag,
-#recordRoomScreen .olliTtCell[data-division="kinder"]:not(.holiday) .olliTtStudent.makeup:not(.attended) .olliTtStudentTag { background: #b7a8df; }
+#recordRoomScreen .olliTtStudent.wait .olliTtStudentTag { background: #b7a8df; }
+#recordRoomScreen .olliTtCell[data-division="kinder"]:not(.holiday) .olliTtStudent.wait .olliTtStudentTag,
+#recordRoomScreen .olliTtCell[data-division="kinder"]:not(.holiday) .olliTtStudent.makeup:not(.attended) .olliTtStudentTag { background: #7fc7b5; }
 #recordRoomScreen .olliTtStudent.trial .olliTtStudentTag { background: #d98b28; }
 #recordRoomScreen .olliTtReservation { display: block; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #0A73DC; font-size: calc(8px * var(--olli-text-scale)); font-weight: 780; }
 #recordRoomScreen .olliTtPickupGrid {
@@ -489,9 +490,9 @@ body.olliPcSidebarCollapsed #recordRoomScreen .olliTtSection { --olli-tt-student
 #recordRoomScreen .olliTtCell .olliTtStudent.regular.olliTtMovedSource:hover { transform: none; box-shadow: none; }
 /* 유치부 이동 전 카드만 일반 이름카드보다 연한 분홍색. 점선과 읽기 전용 동작 유지. */
 #recordRoomScreen .olliTtCell:not(.holiday) .olliTtStudent.regular.kinder.olliTtMovedSource {
-  border-color: #f2cbd7;
-  color: #b77f91;
-  background: #fff3f6;
+  border-color: #ebcfd8;
+  color: #c795a5;
+  background: #fff6f8;
 }
 #recordRoomScreen .olliTtCell:not(.holiday) .olliTtStudent.regular.kinder.olliTtMovedSource .olliTtStudentMore,
 #recordRoomScreen .olliTtCell:not(.holiday) .olliTtStudent.regular.kinder.olliTtMovedSource .olliTtAttendanceBtn,
