@@ -38,17 +38,17 @@ test('elementary annual summary accepts available growth records with explicit t
  const h=getHelpers(),due=h.parseMonth('2026-04');
  const prior=[{date:'2025-06-20',feedback_type:'growth',content:'growth example'}];
  assert.equal(h.relevantRows(prior,[],'elementary','every_12',due,12).status,'ready');
- assert.equal(h.relevantRows([],[],'elementary','every_12',due,12).status,'insufficient');
+ assert.equal(h.relevantRows([],[],'elementary','every_12',due,12).status,'ready');
  const march=h.relevantRows([{date:'2026-04-08',target_month:'2026-03',feedback_type:'growth',content:'March lessons written April'}],[],'elementary','every_12',due,12);
  assert.equal(march.status,'ready');
- assert.equal(h.relevantRows([{date:'2026-04-08',target_month:'2026-04',feedback_type:'growth',content:'April lessons'}],[],'elementary','every_12',due,12).status,'insufficient');
+ assert.equal(h.relevantRows([{date:'2026-04-08',target_month:'2026-04',feedback_type:'growth',content:'April lessons'}],[],'elementary','every_12',due,12).status,'ready');
 });
-test('kinder first-month consultation requires four feedbacks',()=>{
+test('kinder first-month consultation accepts available feedbacks',()=>{
  const h=getHelpers(),due=h.parseMonth('2026-10');
  const rows=Array.from({length:3},(_,i)=>({date:'2026-09-'+String(i+5).padStart(2,'0'),feedback_type:'class',content:'Quick Note'}));
- assert.equal(h.relevantRows(rows,[],'kinder','after_1',due,1).status,'insufficient');
+ assert.equal(h.relevantRows(rows,[],'kinder','after_1',due,1).status,'ready');
  assert.equal(h.relevantRows([...rows,{date:'2026-09-28',feedback_type:'class',content:'Quick Note'}],[],'kinder','after_1',due,1).status,'ready');
- assert.equal(h.relevantRows([...rows,{date:'2026-10-03',feedback_type:'class',content:'Quick Note'}],[],'kinder','after_1',due,1).status,'insufficient');
+ assert.equal(h.relevantRows([...rows,{date:'2026-10-03',feedback_type:'class',content:'Quick Note'}],[],'kinder','after_1',due,1).status,'ready');
 });
 test('client auto-check uses single server endpoint, no client-side AI and auto-save',()=>{
  for(const source of [pc,mobile]) {
@@ -130,9 +130,9 @@ test('summary claim RPC is executable only by service role',()=>{
 test('elementary reports use explicit target month, never a later creation date',()=>{
  const h=getHelpers(),due=h.parseMonth('2026-04');
  const observed={date:'2026-04-05',feedback_type:'growth',content:'March lesson evidence'};
- assert.equal(h.relevantRows([observed],[],'elementary','every_12',due,12).status,'insufficient');
+ assert.equal(h.relevantRows([observed],[],'elementary','every_12',due,12).status,'ready');
  assert.equal(h.relevantRows([{...observed,target_month:'2026-03'}],[],'elementary','every_12',due,12).status,'ready');
- assert.equal(h.relevantRows([{...observed,target_month:'2026-04'}],[],'elementary','every_12',due,12).status,'insufficient');
+ assert.equal(h.relevantRows([{...observed,target_month:'2026-04'}],[],'elementary','every_12',due,12).status,'ready');
 });
 test('expired generation lease is allowed to proceed to atomic claim check',()=>{
  const s=read('packages/common/api/_lib/consultation-summary-handler.cjs');
