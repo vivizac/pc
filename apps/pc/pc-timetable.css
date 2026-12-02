@@ -492,7 +492,7 @@ body.olliPcSidebarCollapsed #recordRoomScreen .olliTtSection { --olli-tt-student
 #recordRoomScreen .olliTtCell:not(.holiday) .olliTtStudent.regular.kinder.olliTtMovedSource {
   border-color: #ebcfd8;
   color: #c795a5;
-  background: #fff6f8;
+  background: #ffffff;
 }
 #recordRoomScreen .olliTtCell:not(.holiday) .olliTtStudent.regular.kinder.olliTtMovedSource .olliTtStudentMore,
 #recordRoomScreen .olliTtCell:not(.holiday) .olliTtStudent.regular.kinder.olliTtMovedSource .olliTtAttendanceBtn,
