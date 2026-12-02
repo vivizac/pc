@@ -17,6 +17,8 @@ on:
       - 'apps/pc/tests/timetable-temporary-move-db.test.sql'
       - 'apps/pc/tests/timetable-temporary-return.test.cjs'
       - 'apps/pc/tests/timetable-temporary-return-db.test.sql'
+      - 'apps/pc/tests/timetable-temporary-vacancy-db.test.sql'
+      - 'supabase/migrations/*pc_temporary_move_vacancy.sql'
       - 'apps/pc/tests/schedule-day-teacher-reminders-db.test.sql'
       - 'supabase/migrations/*schedule_day_teacher_reminders.sql'
       - 'supabase/migrations/*pc_temporary_move_return.sql'
@@ -98,3 +100,6 @@ jobs:
           docker cp apps/pc/tests/schedule-day-teacher-reminders-db.test.sql "$DB_CONTAINER:/tmp/olli/apps/pc/tests/"
           docker cp "$(find supabase/migrations -name '*_schedule_day_teacher_reminders.sql' -print -quit)" "$DB_CONTAINER:/tmp/olli/supabase/migrations/schedule_day_teacher_reminders.sql"
           docker exec "$DB_CONTAINER" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f /tmp/olli/apps/pc/tests/schedule-day-teacher-reminders-db.test.sql
+          docker cp apps/pc/tests/timetable-temporary-vacancy-db.test.sql "$DB_CONTAINER:/tmp/olli/apps/pc/tests/"
+          docker cp "$(find supabase/migrations -name '*_pc_temporary_move_vacancy.sql' -print -quit)" "$DB_CONTAINER:/tmp/olli/supabase/migrations/pc_temporary_move_vacancy.sql"
+          docker exec "$DB_CONTAINER" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f /tmp/olli/apps/pc/tests/timetable-temporary-vacancy-db.test.sql

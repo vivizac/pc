@@ -109,3 +109,26 @@ test('SQL uses established absence and makeup mutations without rewriting regula
   assert.match(migration,/raise exception '해당 시간에 이미 보강 또는 체험수업/);
   assert.doesNotMatch(migration,/\b(update|insert into|delete from)\s+public\.olli_schedule_enrollments/i);
 });
+
+test('temporary source uses the exact enrollment, student and original date, never an ordinary absence', () => {
+  const id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  const original = {id, student_id:'s', division:'kinder', student_name:'학생'};
+  const moved = {student_id:'s', division:'kinder', session_type:'makeup', status:'scheduled', session_date:'2026-12-02', note:'일시변경 [olli:temporary-move-v2:'+id+':2026-12-02:blank]'};
+  const helpers = new Function('clean','dateKey',temporary+'\nreturn {temporaryMoveSource};')(v=>String(v??'').trim(),v=>v);
+  assert.equal(helpers.temporaryMoveSource(original,'2026-12-02',[moved]),moved);
+  assert.equal(helpers.temporaryMoveSource(original,'2026-12-09',[moved]),null);
+  assert.equal(helpers.temporaryMoveSource({...original,id:'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'},'2026-12-02',[moved]),null);
+  assert.equal(helpers.temporaryMoveSource(original,'2026-12-02',[{...moved,student_id:'other'}]),null);
+  assert.equal(helpers.temporaryMoveSource(original,'2026-12-02',[{...moved,status:'cancelled'}]),null);
+  assert.equal(helpers.temporaryMoveSource(original,'2026-12-02',[{...moved,note:'ordinary makeup'}]),null);
+  assert.equal(helpers.temporaryMoveSource(original,'2026-12-02',[{...moved,note:moved.note.replace(':blank',':keep')}]).student_id,'s');
+  const cell = slice('  function cellContentsHtml(', '  function cellHtml(');
+  const ctx = {clean:v=>String(v??'').trim(), dateKey:v=>v, esc:v=>v,
+    slotRegulars:()=>[original],movedSourceEnrollments:()=>[],slotWaitlist:()=>[],slotMakeups:()=>[],
+    cellMemos:()=>[],oneTimeSessions:()=>[moved],classGroupOf:()=> 'B'};
+  const render = new Function(...Object.keys(ctx),temporary+cell+'\nreturn cellContentsHtml;')(...Object.values(ctx));
+  const out = render('kinder','2026-12-02',5,'B','');
+  assert.match(out,/olliTtMovedSource/);
+  assert.match(out,/일시변경/);
+  assert.doesNotMatch(out,/draggable|data-tt-attendance=|\babsent\b/);
+});

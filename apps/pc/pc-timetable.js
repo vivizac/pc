@@ -1400,6 +1400,19 @@
     if (!m || (m[1] === '1' && m[4]) || (m[1] === '2' && !m[4])) return null;
     return { enrollmentId:m[2], date:m[3] };
   }
+  // The exact dated enrollment marker distinguishes temporary moves from ordinary absences.
+  function temporaryMoveSource(item, date, sessions) {
+    const id = clean(item.id);
+    const studentId = clean(item.student_id);
+    const day = dateKey(date);
+    if (!id || !studentId) return null;
+    return (Array.isArray(sessions) ? sessions : []).find((session) => {
+      if (clean(session.status) === 'cancelled' || clean(session.student_id) !== studentId
+        || clean(session.division) !== clean(item.division)) return false;
+      const origin = temporaryMoveOrigin(session);
+      return origin && clean(origin.enrollmentId) === id && origin.date === day;
+    }) || null;
+  }
   function isTemporaryMoveSession(item) {
     return Boolean(temporaryMoveOrigin(item));
   }
@@ -1425,6 +1438,11 @@
     const waits = slotWaitlist(division, date, time, classGroup);
     const makeups = slotMakeups(division, date, time, classGroup);
     const regularHtml = regular.map((item) => {
+      if (temporaryMoveSource(item, date, oneTimeSessions())) {
+        // A temporary move keeps the enrollment and attendance record unchanged.
+        // The original card is a read-only blue moved-source indicator, not an absence card.
+        return `<div class="olliTtStudent regular ${division} olliTtMovedSource" data-tt-move-source-ghost="1" aria-label="${esc(item.student_name)} 일시변경"><span class="olliTtAttendanceBtn">${esc(item.student_name)}<span class="olliTtMoveGuide">일시변경</span></span><span class="olliTtStudentMore" aria-hidden="true">☰</span></div>`;
+      }
       const movedTarget = Boolean(netRegularMoveFor(item.id, date, 'target'));
       const attendanceTime = Number(item.time_slot);
       const entryClassGroup = classGroup ? classGroupOf({ class_group: classGroup }) : classGroupOf(item);
@@ -3301,7 +3319,7 @@
     return dialogHead('↗', source.name + ' 수업 이동', dialog.fromLabel + ' → ' + dialog.toLabel)
       + '<div class="olliTtDialogBody"><div class="olliTtField"><div class="olliTtFieldHead"><span>이동 방식 선택</span></div>'
       + '<div class="olliTtDragMoveChoices">'
-      + '<button type="button" class="olliTtChoice" data-tt-drag-move-mode="temporary"' + (oneWeek ? '' : ' disabled') + '><strong>한 주만 이동</strong><small>기존 수업은 결석, 옮긴 수업은 일시변경으로 표시됩니다.</small></button>'
+      + '<button type="button" class="olliTtChoice" data-tt-drag-move-mode="temporary"' + (oneWeek ? '' : ' disabled') + '><strong>한 주만 이동</strong><small>기존 수업은 파란색 점선, 옮긴 수업은 일시변경으로 표시됩니다.</small></button>'
       + '<button type="button" class="olliTtChoice" data-tt-drag-move-mode="permanent"><strong>완전 이동</strong><small>기존처럼 정규수업 요일·시간을 변경합니다.</small></button></div></div>'
       + '<div class="olliTtDialogActions olliTtDragMoveCancel"><button type="button" class="olliTtDialogCancel" data-tt-dialog-close>취소</button></div></div>';
   }
