@@ -21,18 +21,19 @@ const badge = new Function('data', 'kind', 'id', 'sessionDate', 'nowMs',
     + dateHelpers + '\n' + alignHelper[0] + '\n' + helperSource
     + '\nreturn isTimetableNewCard(kind, id, sessionDate, nowMs);');
 
-test('Nov 11 new student card appears only on Nov 11 and Nov 18, not Nov 25 or Dec 2', () => {
+test('Nov 11 new student card appears only on Nov 11, not Nov 18 or later', () => {
   const data = { recent_card_badges: { enrollments: [
     { id: 'juho', created_at: '2026-11-09T05:21:45.366Z', effective_from: '2026-11-09', weekday: 3 }
   ] } };
   const now = Date.parse('2026-11-10T09:00:00Z');
   assert.equal(badge(data, 'enrollments', 'juho', '2026-11-11', now), true);
-  assert.equal(badge(data, 'enrollments', 'juho', '2026-11-18', now), true);
+  assert.equal(badge(data, 'enrollments', 'juho', '2026-11-18', now), false);
   assert.equal(badge(data, 'enrollments', 'juho', '2026-11-25', now), false);
   assert.equal(badge(data, 'enrollments', 'juho', '2026-12-02', now), false);
   assert.equal(badge(data, 'enrollments', 'juho', '2027-01-06', now), false, 'next year calendar must render the original card');
   assert.equal(badge(data, 'enrollments', 'juho', '2027-12-01', now), false, 'later next year must not show NEW');
-  assert.equal(badge(data, 'enrollments', 'juho', new Date(2026, 10, 18), now), true);
+  assert.equal(badge(data, 'enrollments', 'juho', new Date(2026, 10, 11), now), true);
+  assert.equal(badge(data, 'enrollments', 'juho', new Date(2026, 10, 18), now), false);
 });
 
 test('later revisiting prior weeks restores original N; future starts and retroactive adds are bounded correctly', () => {
@@ -46,7 +47,7 @@ test('later revisiting prior weeks restores original N; future starts and retroa
   assert.equal(badge(data, 'enrollments', 'juho', '2026-11-11', now), true);
   assert.equal(badge(data, 'enrollments', 'future', '2026-11-25', now), false);
   assert.equal(badge(data, 'enrollments', 'future', '2026-12-02', now), true);
-  assert.equal(badge(data, 'enrollments', 'future', '2026-12-09', now), true);
+  assert.equal(badge(data, 'enrollments', 'future', '2026-12-09', now), false);
   assert.equal(badge(data, 'enrollments', 'future', '2026-12-16', now), false);
   assert.equal(badge(data, 'enrollments', 'retro', '2026-11-18', now), false);
   assert.equal(badge(data, 'enrollments', 'retro', '2026-11-25', now), true);
@@ -55,18 +56,22 @@ test('later revisiting prior weeks restores original N; future starts and retroa
   assert.equal(badge({}, 'enrollments', 'juho', '2026-11-11', now), false);
 });
 
-test('pickup N keeps its original 14-day clock; the student date check does not leak to pickups', () => {
+test('pickup N expires at seven days; the student date check does not leak to pickups', () => {
   const now = Date.parse('2026-11-04T06:00:00Z');
   const data = { recent_card_badges: { pickups: [
     { id: 'recent', created_at: new Date(now - 1000).toISOString() },
-    { id: 'boundary', created_at: new Date(now - 14 * 86400000).toISOString() },
+    { id: 'before-boundary', created_at: new Date(now - 7 * 86400000 + 1).toISOString() },
+    { id: 'boundary', created_at: new Date(now - 7 * 86400000).toISOString() },
+    { id: 'older', created_at: new Date(now - 10 * 86400000).toISOString() },
     { id: 'minor-clock-skew', created_at: new Date(now + 1000).toISOString() },
     { id: 'future', created_at: new Date(now + 3 * 60 * 1000).toISOString() },
     { id: 'invalid', created_at: 'bad timestamp' }
   ] } };
   assert.equal(badge(data, 'pickups', 'recent', undefined, now), true);
   assert.equal(badge(data, 'pickups', 'recent', '2027-01-01', now), true);
+  assert.equal(badge(data, 'pickups', 'before-boundary', undefined, now), true);
   assert.equal(badge(data, 'pickups', 'boundary', undefined, now), false);
+  assert.equal(badge(data, 'pickups', 'older', undefined, now), false);
   assert.equal(badge(data, 'pickups', 'minor-clock-skew', undefined, now), true,
     'server-created pickup N is allowed for a two-minute device-clock offset');
   assert.equal(badge(data, 'pickups', 'future', undefined, now), false);

@@ -1364,8 +1364,8 @@
   function linkedAttendanceRegisterHtml() { return attendanceRegisterRuntimeApi().linkedAttendanceRegisterHtml(); }
   function renderAttendanceRegister() { return attendanceRegisterRuntimeApi().renderAttendanceRegister(); }
 
-  // Student N follows the viewed class date: only the first two weeks after
-  // the first scheduled lesson. Pickup N retains the existing creation clock.
+  // Student N follows the viewed class date: only the first week after
+  // the first scheduled lesson. Pickup N uses seven days from creation.
   function isTimetableNewCard(kind, cardId, sessionDate, nowMs = Date.now()) {
     const rows = state.data?.recent_card_badges?.[kind];
     if (!clean(cardId) || !Array.isArray(rows)) return false;
@@ -1387,10 +1387,10 @@
         const firstEligibleDay = /^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom) && effectiveFrom > createdOn
           ? effectiveFrom : createdOn;
         const firstLesson = alignDateToWeekdayOnOrAfter(firstEligibleDay, weekday);
-        return sessionKey >= dateKey(firstLesson) && sessionKey < dateKey(addDays(firstLesson, 14));
+        return sessionKey >= dateKey(firstLesson) && sessionKey < dateKey(addDays(firstLesson, 7));
       }
       const ageMs = nowMs - createdMs;
-      return ageMs >= -clockSkewMs && ageMs < 14 * 24 * 60 * 60 * 1000;
+      return ageMs >= -clockSkewMs && ageMs < 7 * 24 * 60 * 60 * 1000;
     });
   }
 
@@ -1440,7 +1440,7 @@
     const regularHtml = regular.map((item) => {
       if (temporaryMoveSource(item, date, oneTimeSessions())) {
         // A temporary move keeps the enrollment and attendance record unchanged.
-        // The original card is a read-only blue moved-source indicator, not an absence card.
+        // The original card is a read-only moved-source indicator, not an absence card.
         return `<div class="olliTtStudent regular ${division} olliTtMovedSource" data-tt-move-source-ghost="1" aria-label="${esc(item.student_name)} 일시변경"><span class="olliTtAttendanceBtn">${esc(item.student_name)}<span class="olliTtMoveGuide">일시변경</span></span><span class="olliTtStudentMore" aria-hidden="true">☰</span></div>`;
       }
       const movedTarget = Boolean(netRegularMoveFor(item.id, date, 'target'));
