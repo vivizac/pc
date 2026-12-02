@@ -117,50 +117,11 @@ function relevantRows(feedbacks,failures,division,rule,due,months,firstLessonDat
       && String(row.content||'').trim())
     .sort((a,b)=>a._reportingDate-b._reportingDate||a._date-b._date);
 
-  const general=rows.filter(row=>row.source_table==='feedbacks');
-  const classRecords=general.filter(row=>String(row.feedback_type||'').trim().toLowerCase()==='class');
-  // Legacy untyped general feedbacks continue to count as growth records, never
-  // as evidence of weekly class records. This prevents bypassing the final month.
-  const growth=general.filter(row=>!String(row.feedback_type||'').trim()
-    ||String(row.feedback_type).trim().toLowerCase()==='growth');
-
-  // Keep the existing first-month rules and protect the initial adjustment report.
-  if(months===1&&division==='elementary')
-    return {status:rows.length?'ready':'insufficient',
-      mode:'elementary_first_month_summary',rows,
-      reason:rows.length?'':'첫 상담 기간에 저장된 기록이 없습니다.'};
-  if(months===1&&division==='kinder') {
-    if(classRecords.length<4)
-      return {status:'insufficient',rows:classRecords,
-        reason:'유치부 1개월 상담은 이전 달 퀵노트 수업 기록 최소 4개가 필요합니다.'};
-    return {status:'ready',rows:classRecords};
-  }
-
-  // Elementary reports never require a minimum count or the last month's
-  // growth report. Use every genuine available record in the analysis window.
-  if(division==='elementary')
-    return {status:rows.length?'ready':'insufficient',rows,
-      mode:'elementary_available_records',
-      reason:rows.length?'':'상담 분석 기간에 저장된 피드백이 없습니다.'};
-
-  // Kindergarten retains its established record requirements.
-  // Rule applies to the student's RECORD MIX, not kindergarten vs elementary.
-  // Weekly Quick Note (class) records make the final-month quarterly growth
-  // document optional. Include both lesson and growth records in the summary.
-  if(classRecords.length)
-    return {status:'ready',rows,mode:'weekly_class_records'};
-
-  // Growth-only students receive quarterly records. For those students the
-  // growth report for the last analysis month is required before generating.
-  const requiredGrowthCount=months<=3?1:2;
-  if(growth.length<requiredGrowthCount)
-    return {status:'insufficient',rows:growth,
-      reason:'성장 기록만 있는 학생은 상담 기간 내 성장 기록 최소 '+requiredGrowthCount+'개가 필요합니다.'};
-  const lastMonth=addMonth(due,-1);
-  if(!growth.some(row=>row._reportingDate>=lastMonth&&row._reportingDate<due))
-    return {status:'insufficient',rows:growth,
-      reason:monthKey(lastMonth)+'분 마지막 성장 기록이 아직 없습니다.'};
-  return {status:'ready',rows:growth,mode:'quarterly_growth_records'};
+  // The consultation schedule, not the number of observations, determines readiness.
+  // Keep the exact analysis period and record types; never invent observations.
+  const classRecords=rows.filter(row=>row.source_table==='feedbacks'&&String(row.feedback_type||'').trim().toLowerCase()==='class');
+  const mode=firstElementary?'elementary_first_month_summary':division==='elementary'?'elementary_available_records':classRecords.length?'weekly_class_records':'quarterly_growth_records';
+  return {status:'ready',rows:rows.slice(-300),mode};
 }
 function userPrompt(student,months,rows,dueMonth){
   const division=student.division==='kinder'?'유치부':'초등부';
@@ -179,7 +140,10 @@ function userPrompt(student,months,rows,dueMonth){
   return '[작성 시 주의사항]\n- 성장 피드백에 표시된 기록일은 개별 활동이 발생한 날짜가 아닙니다.\n- 원문에서 수업 사례의 날짜를 명확하게 밝히지 않았다면 특정 날짜(월/일)를 사례에 붙이지 마세요.\n- 기록에 없는 수업, 행동, 변화, 성과를 만들어 쓰지 마세요.\n- 자료가 적을 때는 확인할 수 있는 사실만 종합하세요.\n\n[학생 정보]\n- 이름: '+student.name+'\n- 구분: '+division+'\n- 등록일: '+student.enrolled_at+
     '\n- 상담 회차: '+months+'개월 / '+dueMonth+'\n\n[상담 분석 기간에 저장된 피드백]\n'+records;
 }
+const NO_OBSERVATION_SUMMARY="상담 분석 기간에 저장된 수업·성장 관찰 기록이 없습니다. 따라서 이번 회차의 구체적인 성장 변화나 성향을 판단할 수 없습니다. 상담 시 보호자와 최근 수업 경험을 확인하고, 이후 관찰 기록을 보완해 주세요.";
 async function generate(student,months,rows,dueMonth){
+  // A missing observation is not evidence about a child. Save an explicit, factual report without AI.
+  if(!rows.length)return NO_OBSERVATION_SUMMARY;
   const body={promptType:student.division==='kinder'&&months===1?'kinder_one_month':'summary',
     studentId:student.id,studentName:student.name,studentDivision:student.division,
     messages:[{role:'user',content:userPrompt(student,months,rows,dueMonth)}]};
@@ -406,4 +370,4 @@ async function handler(req,res) {
 module.exports=handler;
 module.exports.runScheduled=(task)=>main(task,{scheduled:true});
 module.exports.__test={monthKey,addMonth,parseMonth,verifyDue,dateFromFeedback,relevantRows,userPrompt,
-  secondMonday,firstEligibleMonth,firstScheduledLessonDate};
+  secondMonday,firstEligibleMonth,firstScheduledLessonDate,NO_OBSERVATION_SUMMARY};

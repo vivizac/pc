@@ -66,7 +66,7 @@ test('first elementary summary uses all recorded source types in the deferred te
  assert.equal(selection.status,'ready');
  assert.equal(selection.mode,'elementary_first_month_summary');
  assert.deepEqual(Array.from(selection.rows.map(x=>x.id)),[1,2,3]);
- assert.equal(h.relevantRows([],[],'elementary','after_1',due,1,new Date(2026,9,20)).status,'insufficient');
+ assert.equal(h.relevantRows([],[],'elementary','after_1',due,1,new Date(2026,9,20)).status,'ready');
 });
 test('elementary report prompt forbids invented event dates; one source can be summarized',()=>{
  const due=h.parseMonth('2026-11');

@@ -11,14 +11,16 @@ const html=fs.readFileSync(path.join(root,'apps/pc/index.html'),'utf8');
 const css=fs.readFileSync(path.join(root,'apps/pc/pc-student-management.css'),'utf8');
 const academyId='11111111-1111-4111-8111-111111111111';
 const id=n=>'22222222-2222-4222-8222-22222222222'+n;
-const key=n=>'id:'+id(n)+'|every_12|2026-11';
+const currentMonth=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit'}).format(new Date()).slice(0,7);
+const nextMonth=(()=>{const [y,m]=currentMonth.split('-').map(Number);return new Date(Date.UTC(y,m,1)).toISOString().slice(0,7)})();
+const key=n=>'id:'+id(n)+'|every_12|'+currentMonth;
 function fixture(role='owner'){
   const requests=[],names=[];
   let currentAcademy=academyId,ownerRole=role;
   const responses={
     [id(1)]:{inspect:{ok:true,status:'ready',feedbackId:501}},
     [id(2)]:{inspect:{ok:true,status:'insufficient'},generate:{ok:true,status:'ready',feedbackId:502}},
-    [id(3)]:{inspect:{ok:true,status:'insufficient'},generate:{ok:true,status:'insufficient',reason:'자료부족'}},
+    [id(3)]:{inspect:{ok:true,status:'insufficient'},generate:{ok:true,status:'insufficient',reason:'기존 종합 피드백 연결 확인 필요'}},
     [id(4)]:{inspect:{ok:true,status:'insufficient'},generate:{ok:false,error:'SERVICE_UNAVAILABLE'}}
   };
   const window={
@@ -29,8 +31,8 @@ function fixture(role='owner'){
     getOlliCurrentRole:()=>ownerRole,
     getConsultationDueTasksForStudent:student=>[{
       ruleKey:'every_12',
-      dueMonth:student.dueMonth||'2026-11',
-      key:'id:'+student.id+'|every_12|'+(student.dueMonth||'2026-11')
+      dueMonth:student.dueMonth||currentMonth,
+      key:'id:'+student.id+'|every_12|'+(student.dueMonth||currentMonth)
     }],
     fetch:async(_url,options)=>{
       const body=JSON.parse(options.body);
@@ -48,7 +50,7 @@ function fixture(role='owner'){
 test('explicit owner batch checks saved reports first, creates once and leaves insufficient untouched',async()=>{
   const f=fixture();
   const students=[f.s(1),f.s(2),f.s(3),f.s(2),{...f.s(4),academy_id:'foreign-academy'},
-    {...f.s(5),dueMonth:'2026-12'}];
+    {...f.s(5),dueMonth:nextMonth}];
   const output=await f.window.OlliConsultationServer.generateDueSummaries(students,
     (progress,name)=>f.names.push({processed:progress.processed,name}));
   assert.equal(output.total,3);
