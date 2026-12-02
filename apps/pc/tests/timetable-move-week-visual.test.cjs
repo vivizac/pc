@@ -95,17 +95,20 @@ test('future move closes original booking at previous week, retains selected tar
 
 test('kinder makeup and temporary move share wait colors without touching attendance or elementary', () => {
   const scope = '#recordRoomScreen .olliTtCell[data-division="kinder"]:not(.holiday) .olliTtStudent.makeup:not(.attended)';
-  assert.ok(css.includes('#recordRoomScreen .olliTtStudent.wait,\n' + scope + ' { border-color: #c8bceb; color: #8373ac; background: #f8f6ff; }'));
-  assert.ok(css.includes('#recordRoomScreen .olliTtStudent.wait .olliTtStudentTag,\n' + scope + ' .olliTtStudentTag { background: #b7a8df; }'));
+  const wait = '#recordRoomScreen .olliTtCell[data-division="kinder"]:not(.holiday) .olliTtStudent.wait';
+  assert.ok(css.includes(wait + ',\n' + scope + ' { border-color: #a9d9cb; color: #3f7f72; background: #e8f7f2; }'));
+  assert.ok(css.includes(wait + ' .olliTtStudentTag,\n' + scope + ' .olliTtStudentTag { background: #7fc7b5; }'));
+  assert.ok(css.includes('#recordRoomScreen .olliTtStudent.wait { border: 1px dashed #c8bceb; color: #8373ac; background: #f8f6ff; }'));
+  assert.ok(css.includes('#recordRoomScreen .olliTtStudent.wait .olliTtStudentTag { background: #b7a8df; }'));
   assert.ok(css.includes('.olliTtStudent.makeup { border-color: #8ac6b5; color: #267763; background: #e5f6f0; }'));
   assert.match(css, /\.olliTtStudent\.makeup\.attended \{ border-color: transparent; background: #6fdf96/);
 });
 test('kinder moved-source ghost is pale pink for both move types; blue remains for other divisions and pickups', () => {
   const scope = '#recordRoomScreen .olliTtCell:not(.holiday) .olliTtStudent.regular.kinder.olliTtMovedSource';
   const rule = css.split(scope + ' {')[1].split('}')[0];
-  assert.match(rule, /border-color: #f2cbd7;/);
-  assert.match(rule, /color: #b77f91;/);
-  assert.match(rule, /background: #fff3f6;/);
+  assert.match(rule, /border-color: #ebcfd8;/);
+  assert.match(rule, /color: #c795a5;/);
+  assert.match(rule, /background: #fff6f8;/);
   assert.ok(css.includes(scope + ' .olliTtMoveGuide { color: inherit; }'));
   assert.match(css, /border: 1px dashed #6aa9d6/);
   assert.match(css, /background: #eff9ff/);
