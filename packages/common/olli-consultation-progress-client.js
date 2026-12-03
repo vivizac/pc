@@ -113,10 +113,10 @@
       const {academyId,sessionToken}=context();
       const response=await global.fetch('/api/consultation-summary',{
         method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({academyId,sessionToken,action:'first_lessons'})
+        body:JSON.stringify({academyId,sessionToken,action:'consultation_basis_dates'})
       });
       const data=await response.json();
-      if(!response.ok||!data.ok)throw new Error(data.message||data.error||'첫 수업일 조회 실패');
+      if(!response.ok||!data.ok)throw new Error(data.message||data.error||'상담 기준일 조회 실패');
       return data.dates||{};
     },
     // Explicit manager action. Every read and write uses the existing

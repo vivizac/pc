@@ -113,7 +113,7 @@ test('existing student with timetable migration in Aug 2026 must not get a new f
  const enrolled=new Date(2024,9,10),firstLessonDate=new Date(2026,8,2),now=new Date(2026,9,1);
  const results=shared.calculateOlliConsultationTasks(firstStudent,{enrolled,firstLessonDate,now,rules});
  assert.deepEqual(results.map(t=>t.ruleKey),['every_12']);
- assert.throws(()=>h.verifyDue({enrolled_at:'2024-10-10'},'after_1',h.parseMonth('2026-10'),firstLessonDate),/등록일/);
+ assert.throws(()=>h.verifyDue({enrolled_at:'2024-10-10'},'after_1',h.parseMonth('2026-10')),/상담 기준일/);
  assert.equal(h.verifyDue({enrolled_at:'2024-10-10'},'every_12',h.parseMonth('2026-10')),12);
 });
 test('server and shared client agree on enrollment based first consultation, including late registrations',()=>{
@@ -138,4 +138,49 @@ test('latest registration authority migration excludes timetable dates and align
  assert.match(sql,/n=6 and rules \? 'every_6'/);
  assert.match(sql,/current_setting\('role',true\) is distinct from 'service_role'/);
  assert.doesNotMatch(sql,/(?:delete from|update)\s+public\.(?:students|summary_feedbacks|olli_consultation_summary_jobs)/i);
+});
+
+
+test('cutover uses server-selected start date for ALL consultation periods, not only first consultation',()=>{
+ const start=new Date(2027,0,4),registration='2026-12-03';
+ for(const [rule,month] of [['after_1','2027-02'],['after_3','2027-04'],['every_6','2027-07'],['every_12','2028-01']]){
+  const list=shared.calculateOlliConsultationTasks(firstStudent,{enrolled:start,now:new Date(month+'-01T12:00:00'),rules:['after_1','after_3','every_6','every_12']});
+  assert.ok(list.some(t=>t.ruleKey===rule));
+ }
+ assert.equal(shared.calculateOlliConsultationTasks(firstStudent,{enrolled:start,now:new Date(2027,0,1),rules}).length,0);
+ assert.equal(shared.calculateOlliConsultationTasks(firstStudent,{enrolled:null,now:new Date(2027,0,1),rules}).length,0);
+ assert.throws(()=>h.verifyDue({enrolled_at:registration},'after_1',h.parseMonth('2027-01'),start),/상담 기준일/);
+});
+test('the new DB calendar uses cutoff, non-cancelled historical schedule intervals, and the same resolver for cron',()=>{
+ const dir=path.join(root,'supabase/migrations');
+ const file=fs.readdirSync(dir).find(n=>n.endsWith('_consultation_schedule_cutover.sql'));
+ const sql=fs.readFileSync(path.join(dir,file),'utf8');
+ assert.match(sql,/s\.enrolled_at < date '2026-08-31'/);
+ assert.match(sql,/e\.status='active'/);
+ assert.match(sql,/x\.first_day<=e\.effective_to/);
+ assert.match(sql,/min\(x\.first_day\)/);
+ assert.match(sql,/public\.olli_consultation_basis_dates\(a\.id,null\)/);
+ assert.match(sql,/FROM PUBLIC, anon, authenticated/);
+ assert.doesNotMatch(sql,/olli_schedule_one_time_sessions|delete from|update public\./i);
+});
+
+
+test('shared consultation policy never falls back to profile registration for an unverified post-cutover student',async()=>{
+ const vm=require('node:vm');
+ const basisDates={'new-student':'2027-01-04'};
+ const sandbox={Date,Map,Set,JSON,console,window:{OlliConsultationServer:{readFirstLessons:async()=>basisDates}},getOlliCurrentAcademyId:()=> 'academy-test',getStudentEnrollmentDateForStats:s=>new Date(s.enrolled_at+'T00:00:00'),getStudentStatus:()=> 'active'};
+ vm.createContext(sandbox);
+ const policy=read('packages/common/olli-operations-consultation-policy.js');
+ vm.runInContext(policy+'\n;ensureOlliConsultationContext=()=>getOlliCurrentAcademyId();refreshOlliConsultationViews=()=>{};getOlliConsultationRules=()=>["after_1","after_3","every_6","every_12"];',sandbox);
+ vm.runInContext(read('packages/common/olli-consultation-task-core.js'),sandbox);
+ const old={id:'old-student',enrolled_at:'2024-10-10',type:'elementary'};
+ const fresh={id:'new-student',enrolled_at:'2026-12-03',type:'elementary'};
+ const missing={id:'missing',enrolled_at:'2026-08-31',type:'elementary'};
+ assert.equal(sandbox.getOlliConsultationBasisDate(old).getFullYear(),2024);
+ assert.equal(sandbox.getOlliConsultationBasisDate(fresh),null);
+ assert.equal(await sandbox.loadOlliConsultationFirstLessonsFromServer(),true);
+ assert.equal(sandbox.getOlliConsultationBasisDate(fresh).getMonth(),0);
+ assert.equal(sandbox.getOlliConsultationBasisDate(missing),null);
+ assert.equal(sandbox.getConsultationDueTasksForStudent(fresh,new Date(2027,0,1)).length,0);
+ assert.equal(sandbox.getConsultationDueTasksForStudent(fresh,new Date(2027,1,1))[0].ruleKey,'after_1');
 });

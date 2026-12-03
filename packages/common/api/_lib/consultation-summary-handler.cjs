@@ -21,8 +21,8 @@ function dateFromFeedback(row) {
   if(m) {const d=new Date(+m[1],+m[2]-1,+m[3]); return d.getFullYear()==+m[1] && d.getMonth()==+m[2]-1 && d.getDate()==+m[3]?d:null;}
   const d=new Date(raw);return Number.isNaN(d.getTime())?null:d;
 }
-// Consultation timing is based solely on the student profile enrollment date.
-// A timetable's effective date is not a student's original registration date.
+// The same database basis feeds the UI, server task validation and Cron.
+// Students registered before the cutover retain their profile enrollment date.
 function secondMonday(year,monthIndex){
   const first=new Date(year,monthIndex,1);
   return new Date(year,monthIndex,1+((1-first.getDay()+7)%7)+7);
@@ -51,19 +51,32 @@ function studentEnrollmentDate(student){
   if(Number.isNaN(enrolled.getTime()))fail(400,'학생 등록일이 없습니다.','ENROLLMENT_MISSING');
   return enrolled;
 }
-async function verifyDueForStudent(student,rule,due){
-  return {months:verifyDue(student,rule,due),enrollmentDate:rule==='after_1'?studentEnrollmentDate(student):null};
+async function verifyDueForStudent(student,rule,due,key){
+  const registered=studentEnrollmentDate(student);
+  let basis=registered;
+  if(String(student.enrolled_at)>='2026-08-31'){
+    const result=await callRpc('olli_consultation_basis_dates',{
+      p_academy_id:student.academy_id,p_student_id:student.id
+    },key);
+    const raw=result.dates?.[String(student.id)];
+    if(!/^20\d{2}-\d{2}-\d{2}$/.test(String(raw||'')))
+      fail(400,'정규 수업 시작일이 확인되지 않았습니다.','CONSULTATION_BASIS_MISSING');
+    basis=new Date(raw+'T00:00:00');
+  }
+  return {months:verifyDue(student,rule,due,basis),enrollmentDate:rule==='after_1'?basis:null};
 }
-function verifyDue(student, rule, due) {
-  const enrolled=studentEnrollmentDate(student);
+function verifyDue(student, rule, due, basisDate=studentEnrollmentDate(student)) {
+  const enrolled=basisDate;
+  if(!(enrolled instanceof Date)||Number.isNaN(enrolled.getTime()))
+    fail(400,'상담 기준일이 없습니다.','CONSULTATION_BASIS_MISSING');
   const registeredMonth = new Date(enrolled.getFullYear(),enrolled.getMonth(),1);
   const difference=(due.getFullYear()-registeredMonth.getFullYear())*12+due.getMonth()-registeredMonth.getMonth();
   const months=rule==='after_1'?1:rule==='after_3'?3:rule==='every_6'?6:12;
   if(rule==='after_1'){
     if(monthKey(firstEligibleMonth(enrolled))!==monthKey(due))
-      fail(400,'첫 상담은 학생 등록일로부터 3주가 지난 둘째 주 기준으로 선정합니다.','DUE_MISMATCH');
+      fail(400,'첫 상담은 상담 기준일로부터 3주가 지난 둘째 주 기준으로 선정합니다.','DUE_MISMATCH');
   }else if(difference<months || (rule==='every_12'?difference%12!==0:difference!==months)){
-    fail(400,'등록일과 상담회차가 일치하지 않습니다.','DUE_MISMATCH');
+    fail(400,'등록일 또는 정규 수업 시작일과 상담회차가 일치하지 않습니다.','DUE_MISMATCH');
   }
   if(due>new Date(new Date().getFullYear(),new Date().getMonth(),1))
     fail(400,'아직 상담 대상 월이 아닙니다.','FUTURE_DUE');
@@ -150,30 +163,21 @@ async function main(body, context = {}) {
   const action=String(body.action||'generate').trim();
   // All preview deployments share the production Supabase project.
   // Block real AI generation and updates in preview unless explicitly enabled for a controlled test.
-  if(!['inspect','legacy_candidates','first_lessons'].includes(action) && process.env.VERCEL_ENV==='preview' && process.env.OLLI_ENABLE_PREVIEW_CONSULTATION_WRITES!=='enabled')
+  if(!['inspect','legacy_candidates','first_lessons','consultation_basis_dates'].includes(action) && process.env.VERCEL_ENV==='preview' && process.env.OLLI_ENABLE_PREVIEW_CONSULTATION_WRITES!=='enabled')
     fail(403,'미리보기 환경에서는 실제 상담 데이터 생성을 차단합니다.','PREVIEW_WRITE_BLOCKED');
   const academyId=String(body.academyId||'').trim(),
     sessionToken=context.scheduled===true?'__olli_server_cron_internal__':String(body.sessionToken||'').trim();
   if(context.scheduled!==true && sessionToken==='__olli_server_cron_internal__')
     fail(403,'서버 내부 작업으로 가장한 요청은 허용되지 않습니다.','INVALID_SESSION');
-  // Backward-compatible read-only endpoint: older tabs still request first_lessons.
-  // Return the authoritative student registration date, not the timetable start.
-  if(action==='first_lessons'){
+  // Read-only session-gated basis dates. Keep the previous action for older tabs.
+  if(action==='first_lessons'||action==='consultation_basis_dates'){
     const key=serverKey();
     if(!academyId||!key||!sessionToken||context.scheduled===true)fail(403,'상담 조회 권한이 없습니다.','PERMISSION_DENIED');
     await callRpc('olli_consultation_progress_access',{
       p_session_token:sessionToken,p_academy_id:academyId,p_action:'read'
     },key);
-    const students=await getRows('students',{academy_id:'eq.'+academyId,
-      select:'id,enrolled_at,status,is_deleted,is_stat_only',limit:'1000'},key);
-    const dates={};
-    for(const student of students){
-      if(student.status!=='active'||student.is_deleted||student.is_stat_only)continue;
-      const enrolled=new Date(String(student.enrolled_at||'')+'T00:00:00');
-      if(Number.isNaN(enrolled.getTime()))continue;
-      dates[student.id]=enrolled.getFullYear()+'-'+String(enrolled.getMonth()+1).padStart(2,'0')+'-'+String(enrolled.getDate()).padStart(2,'0');
-    }
-    return {ok:true,dates};
+    const result=await callRpc('olli_consultation_basis_dates',{p_academy_id:academyId,p_student_id:null},key);
+    return {ok:true,dates:result.dates||{}};
   }
   const studentId=String(body.studentId||'').trim(), taskKey=String(body.taskKey||'').trim();
   const parts=taskKey.split('|'),rule=parts[1],dueMonth=parts[2];
@@ -354,4 +358,4 @@ async function handler(req,res) {
 module.exports=handler;
 module.exports.runScheduled=(task)=>main(task,{scheduled:true});
 module.exports.__test={monthKey,addMonth,parseMonth,verifyDue,dateFromFeedback,relevantRows,userPrompt,
-  secondMonday,firstEligibleMonth,firstScheduledLessonDate,NO_OBSERVATION_SUMMARY};
+  secondMonday,firstEligibleMonth,firstScheduledLessonDate,verifyDueForStudent,NO_OBSERVATION_SUMMARY};

@@ -223,8 +223,20 @@ function getOlliConsultationRulesLabel(type){
   return `초등부 ${elementary} / 유치부 ${kinder}`;
 }
 
-// Compatibility read for existing PC/mobile callers. The server now returns
-// registration dates; consultation calculation below uses the student profile.
+// The server supplies the authoritative consultation basis for the current academy.
+const OLLI_CONSULTATION_CUTOVER_DATE = '2026-08-31';
+function getOlliConsultationBasisDate(student){
+  const registered=getStudentEnrollmentDateForStats(student);
+  if(!(registered instanceof Date)||Number.isNaN(registered.getTime()))return null;
+  const dateKey=consultationMonthKey(registered)+'-'+String(registered.getDate()).padStart(2,'0');
+  if(dateKey<OLLI_CONSULTATION_CUTOVER_DATE)return registered;
+  // No fallback to registration for a new student without a verified schedule.
+  const academyId=ensureOlliConsultationContext();
+  const raw=olliConsultationFirstLessonsByAcademy.get(academyId)?.[String(student?.id||'')];
+  if(!/^20\d{2}-\d{2}-\d{2}$/.test(String(raw||'')))return null;
+  const basis=new Date(raw+'T00:00:00');
+  return Number.isNaN(basis.getTime())?null:basis;
+}
 const olliConsultationFirstLessonsByAcademy=new Map();
 const olliConsultationFirstLessonInFlight=new Map();
 async function loadOlliConsultationFirstLessonsFromServer(){
@@ -240,7 +252,7 @@ async function loadOlliConsultationFirstLessonsFromServer(){
     if(JSON.stringify(previous||{})!==JSON.stringify(dates))refreshOlliConsultationViews();
     return true;
   })().catch(error=>{
-    console.warn('상담 등록일 확인 실패:',error);
+    console.warn('상담 기준일 확인 실패:',error);
     return false;
   }).finally(()=>olliConsultationFirstLessonInFlight.delete(academyId));
   olliConsultationFirstLessonInFlight.set(academyId,promise);
@@ -249,7 +261,7 @@ async function loadOlliConsultationFirstLessonsFromServer(){
 function getConsultationDueTasksForStudent(student, referenceDate = new Date()){
   if (getStudentStatus(student) !== 'active') return [];
   return calculateOlliConsultationTasks(student, {
-    enrolled: getStudentEnrollmentDateForStats(student),
+    enrolled: getOlliConsultationBasisDate(student),
     now: referenceDate,
     rules: getOlliConsultationRules(student?.type)
   });

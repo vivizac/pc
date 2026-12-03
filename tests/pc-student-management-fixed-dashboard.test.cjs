@@ -145,7 +145,7 @@ test('material checkbox saves arrived status with CAS revision and keeps name an
  assert.doesNotMatch(css,/\.pcAcademyMaterialMain (?:strong|small)\{/);
  assert.match(js,/class="pcAcademyTodoText"/);
  assert.match(js,/class="pcAcademyTodoGuide"/);
- assert.match(html,/pc-student-management\.js\?v=20261203-registration-authority-1/);
+ assert.match(html,/pc-student-management\.js\?v=20261203-consultation-cutover-1/);
 });
 test('sidebar grid starts navigation at topbar baseline',()=>{
  assert.match(block(shellCss,'.olliPcBrand'),/height:var\(--pc-topbar-h\)/);
