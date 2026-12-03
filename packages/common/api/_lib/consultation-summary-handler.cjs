@@ -278,22 +278,18 @@ async function main(body, context = {}) {
       return {ok:true,status:'insufficient',code:'OUTSIDE_CONSULTATION_MONTH',
         reason:'종합 피드백은 원래 상담 기준월에만 생성할 수 있습니다.'};
   }
-  // Authenticate before accessing profile or basis data on a generation request.
-  if(!manual && context.scheduled!==true)await callRpc('olli_consultation_progress_access',{
-    p_session_token:sessionToken,p_academy_id:academyId,p_action:'read'
-  },key);
-  // A lease may have expired. Always recheck the lease through the atomic claim operation.
-  const students=await getRows('students',{id:'eq.'+studentId,academy_id:'eq.'+academyId,select:'id,name,division,enrolled_at,status,is_deleted'},key);
-  const student=students[0];if(!student||student.status!=='active'||student.is_deleted)fail(404,'재원 학생을 찾을 수 없습니다.');
-  const due=parseMonth(dueMonth);
-  const summaryContext=manual?{months:Number(rule.slice(7)),enrollmentDate:null}
-    :await verifyDueForStudent({...student,academy_id:academyId},rule,due,key);
   const status=await callRpc('olli_consultation_summary_job_access',{...params,p_action:'read'},key);
   if(status.status==='legacy_review_required') return {ok:true,status:'insufficient',reason:'기존 종합 피드백이 발견되어 자동 생성하지 않았습니다. 과거 기록과 상담 회차를 확인해 주세요.'};
   if(status.status==='ready'&&status.feedback_id){
     const rows=await getRows('summary_feedbacks',{id:'eq.'+status.feedback_id,academy_id:'eq.'+academyId,select:'id,content'},key);
     if(rows[0])return {ok:true,status:'ready',content:rows[0].content,feedbackId:rows[0].id};
   }
+  // A lease may have expired. Always recheck the lease through the atomic claim operation.
+  const students=await getRows('students',{id:'eq.'+studentId,academy_id:'eq.'+academyId,select:'id,name,division,enrolled_at,status,is_deleted'},key);
+  const student=students[0];if(!student||student.status!=='active'||student.is_deleted)fail(404,'재원 학생을 찾을 수 없습니다.');
+  const due=parseMonth(dueMonth);
+  const summaryContext=manual?{months:Number(rule.slice(7)),enrollmentDate:null}
+    :await verifyDueForStudent({...student,academy_id:academyId},rule,due,key);
   const months=summaryContext.months;
   if(manual) {
     const today=new Date(), kst=new Date(today.toLocaleString('en-US',{timeZone:'Asia/Seoul'}));
