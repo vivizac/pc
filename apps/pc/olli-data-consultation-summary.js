@@ -615,6 +615,12 @@ async function runAcademyConsultationSummaryAutoCheck() {
   academyConsultationSummaryState.running = true;
   let pendingGeneration = false;
   try {
+    // The modular PC page already has one exact-task status reader that updates
+    // individual chips. Avoid duplicate inspections and whole-page renders.
+    if (typeof window.OlliPcStudentManagement?.refreshVisibleConsultationStatuses === 'function') {
+      await window.OlliPcStudentManagement.refreshVisibleConsultationStatuses();
+      return;
+    }
     for (const student of students) {
       if (currentRecordView !== 'academy') break;
       const task = getConsultationSummaryServerTask(student);
@@ -645,7 +651,8 @@ async function runAcademyConsultationSummaryAutoCheck() {
     }
   } finally {
     academyConsultationSummaryState.running = false;
-    scheduleRecordAcademyManagementDashboardRender(120);
+    if (typeof window.OlliPcStudentManagement?.refreshVisibleConsultationStatuses !== 'function')
+      scheduleRecordAcademyManagementDashboardRender(120);
     if(pendingGeneration) scheduleAcademyConsultationSummaryAutoCheck(6000);
   }
 }

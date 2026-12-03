@@ -480,8 +480,10 @@ async function loadRecords(name) {
       (typeof loadOlliSharedSettingsFromServer === 'function') ? loadOlliSharedSettingsFromServer() : Promise.resolve(false),
       (typeof loadOlliConsultationRulesFromServer === 'function') ? loadOlliConsultationRulesFromServer({ force: true }) : Promise.resolve(false),
       (typeof loadOlliConsultationProgressFromServer === 'function') ? loadOlliConsultationProgressFromServer({ force: true }) : Promise.resolve(false),
+      // First-lesson loader reports success, not a change. Its own shared
+      // callback already refreshes the views if the dates actually differ.
       (typeof loadOlliConsultationFirstLessonsFromServer === 'function') ? loadOlliConsultationFirstLessonsFromServer() : Promise.resolve(false)
-    ]).then(results => results.some(result => result === true || result?.changed === true)).catch(() => false);
+    ]).then(results => results.slice(0,3).some(result => result === true || result?.changed === true)).catch(() => false);
     const studentsPromise = loadStudentsFromSupabase().then(result => !!result?.changed).catch(err => {
       console.warn('학원관리 학생 동기화 실패:', err);
       return false;
@@ -489,8 +491,8 @@ async function loadRecords(name) {
     Promise.all([settingsPromise, studentsPromise]).then(([settingsChanged, studentsChanged]) => {
       if (currentRecordView !== 'academy') return;
       if (academyLoadToken !== academyManagementLoadToken) return;
-      if (!settingsChanged && !studentsChanged) return;
-      renderRecordAcademyManagementDashboard();
+      if (settingsChanged || studentsChanged) renderRecordAcademyManagementDashboard();
+      // Preserve the existing read-only check even when the settings are unchanged.
       scheduleAcademyConsultationSummaryAutoCheck(900);
     }).catch(() => {});
     return;
