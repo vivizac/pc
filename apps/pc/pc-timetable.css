@@ -509,6 +509,30 @@ body.olliPcSidebarCollapsed #recordRoomScreen .olliTtSection { --olli-tt-student
 #recordRoomScreen .olliTtPickupStudentName { display:flex; align-items:center; gap:4px; overflow:visible; }
 #recordRoomScreen .olliTtPickupStudentName > span:first-child { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:inherit; font:inherit; text-align:left; }
 #recordRoomScreen .olliTtPickupStudentName .olliTtPickupDropoffMark { width:16px; height:16px; flex:0 0 16px; display:inline-flex; align-items:center; justify-content:center; overflow:visible; border-radius:50%; background:#8061c7; color:#fff; font-size:9px; font-weight:850; line-height:1; text-align:center; }
+/* Today's confirmed absence: keep the original pickup card and data visible. */
+#recordRoomScreen .olliTtPickupCell .olliTtPickupCard.olliTtPickupAbsent {
+  position: relative;
+  color: #8b9097;
+  border-color: #d6d9dd;
+  background: #f1f2f4;
+}
+#recordRoomScreen .olliTtPickupCell .olliTtPickupCard.olliTtPickupAbsent > span,
+#recordRoomScreen .olliTtPickupCell .olliTtPickupCard.olliTtPickupAbsent .olliTtPickupStudentName > span:first-child {
+  color: #8b9097;
+}
+#recordRoomScreen .olliTtPickupCell .olliTtPickupCard.olliTtPickupAbsent .olliTtPickupDropoffMark {
+  background: #9da2aa;
+}
+#recordRoomScreen .olliTtPickupCell .olliTtPickupCard.olliTtPickupAbsent::before {
+  content: "";
+  position: absolute;
+  left: 7px;
+  right: 7px;
+  top: 50%;
+  border-top: 1px solid #8b9097;
+  z-index: 1;
+  pointer-events: none;
+}
 #recordRoomScreen .olliTtLoading,
 #recordRoomScreen .olliTtError { min-height: 260px; display: flex; align-items: center; justify-content: center; border: 1px solid #e3e7eb; border-radius: 20px; color: #8b929d; background: #fff; text-align: center; font-size: calc(13px * var(--olli-text-scale)); font-weight: 680; }
 #recordRoomScreen .olliTtError { color: #b34a50; }
