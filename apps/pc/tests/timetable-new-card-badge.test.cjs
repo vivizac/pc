@@ -83,7 +83,7 @@ test('only registered regular student cards and pickup cards use the independent
   assert.match(ui, /isTimetableNewCard\('enrollments', item\.id, date\) \? ' olliTtNewCard' : ''/);
   assert.match(ui, /isTimetableNewCard\('pickups', item\.id\) \? ' olliTtNewCard' : ''/);
   assert.match(ui, /class="olliTtStudent regular \$\{division\}\$\{newCardClass\}/);
-  assert.match(ui, /class="olliTtPickupCard\$\{newCardClass\}\$\{movedTarget \? ' olliTtMovedTarget' : ''\}"/);
+  assert.match(ui, /class="olliTtPickupCard\$\{newCardClass\}\$\{movedTarget \? ' olliTtMovedTarget' : ''\}\$\{pickupAbsent \? ' olliTtPickupAbsent' : ''\}"/);
   assert.doesNotMatch(ui, /isTimetableNewCard\('(waitlist|makeups|trials)'/);
 });
 
@@ -234,4 +234,44 @@ test('new calendar metadata RPC preserves authorization and move guards without 
   assert.match(enrollment, /s\.created_at >= e\.created_at - interval '14 days'/);
   assert.match(pickup, /p\.created_at > now\(\) - interval '14 days'/);
   assert.doesNotMatch(sql, /\b(?:insert into|update public\.|delete from|truncate table|drop table|alter table)\b/i);
+});
+
+
+test('pickup absence strike is today-only, matched to actual student and lesson, and reversible', () => {
+  const source = ui.slice(ui.indexOf('  function isPickupAbsentToday('), ui.indexOf('  function pickupCellHtml('));
+  assert.ok(source.includes('function isPickupAbsentToday'));
+  const fixture = new Function('regular', 'makeups', 'statuses', 'temporary', 'day', 'time', 'student',
+    'const clean = x => String(x == null ? "" : x).trim();\n'
+    + 'const isToday = date => date === "today";\n'
+    + 'const classGroupOf = row => row.class_group;\n'
+    + 'const select = (rows, division, date, time) => rows.filter(r => r.division === division && r.time_slot === time);\n'
+    + 'const slotRegulars = (...args) => select(regular, ...args);\n'
+    + 'const slotMakeups = (...args) => select(makeups, ...args);\n'
+    + 'const oneTimeSessions = () => makeups;\n'
+    + 'const temporaryMoveSource = row => temporary.includes(row.id);\n'
+    + 'const timetableAttendanceSessionStatus = (id, date, time, group) => statuses[id+"|"+time+"|"+group] || "";\n'
+    + source + '\nreturn isPickupAbsentToday(student, day, time);');
+  const row = { id:'e1', student_id:'s1', division:'kinder', time_slot:4, class_group:'B' };
+  const absent = {'s1|4|B':'absent'};
+  const check = (overrides = {}) => fixture(
+    overrides.regular ?? [row], overrides.makeups ?? [], overrides.statuses ?? absent,
+    overrides.temporary ?? [], overrides.day ?? 'today', overrides.time ?? 4,
+    overrides.student ?? {student_id:'s1'}
+  );
+  assert.equal(check(), true);
+  assert.equal(check({day:'tomorrow'}), false);
+  assert.equal(check({day:'yesterday'}), false);
+  assert.equal(check({time:5}), false);
+  assert.equal(check({student:{student_id:'s2'}}), false);
+  assert.equal(check({regular:[]}), false);
+  assert.equal(check({statuses:{}}), false);
+  assert.equal(check({statuses:{'s1|4|B':'blank'}}), false);
+  assert.equal(check({statuses:{'s1|4|B':'present'}}), false);
+  assert.equal(check({temporary:['e1']}), false);
+  assert.equal(check({makeups:[row]}), false);
+  assert.equal(check({regular:[row,{...row,id:'e2',class_group:'A'}]}), false);
+  assert.equal(check({regular:[{...row,division:'elementary'}]}), true);
+  const strike = css.match(/\.olliTtPickupCard\.olliTtPickupAbsent::before\s*\{([^}]+)\}/);
+  assert.ok(strike);
+  for (const rule of ['left: 7px;', 'right: 7px;', 'top: 50%;', 'border-top: 1px solid #8b9097;', 'pointer-events: none;']) assert.ok(strike[1].includes(rule), rule);
 });
