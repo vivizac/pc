@@ -686,11 +686,10 @@
     }
     consultationBatchInProgress=true;
     try{
-      // A verified actual first lesson, rather than enrollment month alone,
-      // is required to select the exact first-month consultation cohort.
+      // Verify access to the server registration-date data before the batch.
       if(typeof global.loadOlliConsultationFirstLessonsFromServer!=='function'
         || !await global.loadOlliConsultationFirstLessonsFromServer())
-        throw new Error('실제 첫 수업일을 서버에서 확인할 수 없습니다.');
+        throw new Error('학생 등록일을 서버에서 확인할 수 없습니다.');
       const due=consultationStudents();
       if(!due.length){alert('이번 달 상담예정학생이 없습니다.');return;}
       if(!global.OlliConsultationServer?.generateDueSummaries)

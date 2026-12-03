@@ -21,15 +21,14 @@ function dateFromFeedback(row) {
   if(m) {const d=new Date(+m[1],+m[2]-1,+m[3]); return d.getFullYear()==+m[1] && d.getMonth()==+m[2]-1 && d.getDate()==+m[3]?d:null;}
   const d=new Date(raw);return Number.isNaN(d.getTime())?null:d;
 }
-// The server independently checks the actual first scheduled lesson before
-// accepting a first-month consultation. Other consultation periods are unchanged.
+// Consultation timing is based solely on the student profile enrollment date.
+// A timetable's effective date is not a student's original registration date.
 function secondMonday(year,monthIndex){
   const first=new Date(year,monthIndex,1);
   return new Date(year,monthIndex,1+((1-first.getDay()+7)%7)+7);
 }
-function firstEligibleMonth(enrolled,firstLessonDate){
-  const lesson=firstLessonDate instanceof Date&&!Number.isNaN(firstLessonDate.getTime())&&firstLessonDate>=enrolled?firstLessonDate:enrolled;
-  const threshold=new Date(lesson.getFullYear(),lesson.getMonth(),lesson.getDate()+21);
+function firstEligibleMonth(enrolled){
+  const threshold=new Date(enrolled.getFullYear(),enrolled.getMonth(),enrolled.getDate()+21);
   let due=new Date(enrolled.getFullYear(),enrolled.getMonth()+1,1);
   while(secondMonday(due.getFullYear(),due.getMonth())<threshold)due=new Date(due.getFullYear(),due.getMonth()+1,1);
   return due;
@@ -47,29 +46,23 @@ function firstScheduledLessonDate(enrolled,rows){
   }
   return first||enrolled;
 }
-async function firstLessonDateForStudent(student,key){
+function studentEnrollmentDate(student){
   const enrolled=new Date(String(student.enrolled_at||'')+'T00:00:00');
   if(Number.isNaN(enrolled.getTime()))fail(400,'학생 등록일이 없습니다.','ENROLLMENT_MISSING');
-  const schedules=await getRows('olli_schedule_enrollments',{
-    academy_id:'eq.'+student.academy_id,student_id:'eq.'+student.id,
-    select:'weekday,effective_from',limit:'500'
-  },key);
-  return firstScheduledLessonDate(enrolled,schedules);
+  return enrolled;
 }
-async function verifyDueForStudent(student,rule,due,key){
-  const firstLessonDate=rule==='after_1'?await firstLessonDateForStudent(student,key):null;
-  return {months:verifyDue(student,rule,due,firstLessonDate),firstLessonDate};
+async function verifyDueForStudent(student,rule,due){
+  return {months:verifyDue(student,rule,due),enrollmentDate:rule==='after_1'?studentEnrollmentDate(student):null};
 }
-function verifyDue(student, rule, due, firstLessonDate=null) {
-  const enrolled=new Date(String(student.enrolled_at||'')+'T00:00:00');
-  if(Number.isNaN(enrolled.getTime())) fail(400,'학생 등록일이 없습니다.','ENROLLMENT_MISSING');
+function verifyDue(student, rule, due) {
+  const enrolled=studentEnrollmentDate(student);
   const registeredMonth = new Date(enrolled.getFullYear(),enrolled.getMonth(),1);
   const difference=(due.getFullYear()-registeredMonth.getFullYear())*12+due.getMonth()-registeredMonth.getMonth();
   const months=rule==='after_1'?1:rule==='after_3'?3:rule==='every_6'?6:12;
   if(rule==='after_1'){
-    if(monthKey(firstEligibleMonth(enrolled,firstLessonDate))!==monthKey(due))
-      fail(400,'첫 상담은 실제 첫 수업 후 3주가 지난 둘째 주 기준으로 선정합니다.','DUE_MISMATCH');
-  }else if(difference<months || (rule==='every_12'?difference%12!==0:rule==='every_6'?difference%6!==0:difference!==months)){
+    if(monthKey(firstEligibleMonth(enrolled))!==monthKey(due))
+      fail(400,'첫 상담은 학생 등록일로부터 3주가 지난 둘째 주 기준으로 선정합니다.','DUE_MISMATCH');
+  }else if(difference<months || (rule==='every_12'?difference%12!==0:difference!==months)){
     fail(400,'등록일과 상담회차가 일치하지 않습니다.','DUE_MISMATCH');
   }
   if(due>new Date(new Date().getFullYear(),new Date().getMonth(),1))
@@ -95,13 +88,13 @@ async function getRows(table, params,key) {
   if(!response.ok || !Array.isArray(result))fail(response.status||500,result?.message||'기록 조회 실패');
   return result;
 }
-function relevantRows(feedbacks,failures,division,rule,due,months,firstLessonDate=null) {
+function relevantRows(feedbacks,failures,division,rule,due,months,enrollmentDate=null) {
   // Long-term reports use the months prior to consultation.
   // The first elementary report uses the actual teaching period, including
   // any deferred month and saved notes through the current consultation month.
   const firstElementary=months===1&&division==='elementary';
-  const lesson=months===1&&firstLessonDate instanceof Date?firstLessonDate:null;
-  const start=lesson?new Date(lesson.getFullYear(),lesson.getMonth(),1):addMonth(due,-months);
+  const registered=months===1&&enrollmentDate instanceof Date?enrollmentDate:null;
+  const start=registered?new Date(registered.getFullYear(),registered.getMonth(),1):addMonth(due,-months);
   const end=firstElementary?addMonth(due,1):due;
   let rows=[...feedbacks.map(x=>({...x,source_table:'feedbacks'})),
     ...failures.map(x=>({...x,source_table:'fail_feedbacks'}))];
@@ -163,8 +156,8 @@ async function main(body, context = {}) {
     sessionToken=context.scheduled===true?'__olli_server_cron_internal__':String(body.sessionToken||'').trim();
   if(context.scheduled!==true && sessionToken==='__olli_server_cron_internal__')
     fail(403,'서버 내부 작업으로 가장한 요청은 허용되지 않습니다.','INVALID_SESSION');
-  // Read-only academy-scoped first lesson dates; owner/teacher session verified
-  // before any student schedule is fetched with the server credential.
+  // Backward-compatible read-only endpoint: older tabs still request first_lessons.
+  // Return the authoritative student registration date, not the timetable start.
   if(action==='first_lessons'){
     const key=serverKey();
     if(!academyId||!key||!sessionToken||context.scheduled===true)fail(403,'상담 조회 권한이 없습니다.','PERMISSION_DENIED');
@@ -173,21 +166,12 @@ async function main(body, context = {}) {
     },key);
     const students=await getRows('students',{academy_id:'eq.'+academyId,
       select:'id,enrolled_at,status,is_deleted,is_stat_only',limit:'1000'},key);
-    const schedules=await getRows('olli_schedule_enrollments',{academy_id:'eq.'+academyId,
-      select:'student_id,weekday,effective_from',limit:'3000'},key);
-    const grouped=new Map();
-    for(const row of schedules){
-      const id=String(row.student_id||'');
-      if(!grouped.has(id))grouped.set(id,[]);
-      grouped.get(id).push(row);
-    }
     const dates={};
     for(const student of students){
       if(student.status!=='active'||student.is_deleted||student.is_stat_only)continue;
       const enrolled=new Date(String(student.enrolled_at||'')+'T00:00:00');
       if(Number.isNaN(enrolled.getTime()))continue;
-      const first=firstScheduledLessonDate(enrolled,grouped.get(String(student.id))||[]);
-      dates[student.id]=first.getFullYear()+'-'+String(first.getMonth()+1).padStart(2,'0')+'-'+String(first.getDate()).padStart(2,'0');
+      dates[student.id]=enrolled.getFullYear()+'-'+String(enrolled.getMonth()+1).padStart(2,'0')+'-'+String(enrolled.getDate()).padStart(2,'0');
     }
     return {ok:true,dates};
   }
@@ -300,7 +284,7 @@ async function main(body, context = {}) {
   const students=await getRows('students',{id:'eq.'+studentId,academy_id:'eq.'+academyId,select:'id,name,division,enrolled_at,status,is_deleted'},key);
   const student=students[0];if(!student||student.status!=='active'||student.is_deleted)fail(404,'재원 학생을 찾을 수 없습니다.');
   const due=parseMonth(dueMonth);
-  const summaryContext=manual?{months:Number(rule.slice(7)),firstLessonDate:null}
+  const summaryContext=manual?{months:Number(rule.slice(7)),enrollmentDate:null}
     :await verifyDueForStudent({...student,academy_id:academyId},rule,due,key);
   const months=summaryContext.months;
   if(manual) {
@@ -328,7 +312,7 @@ async function main(body, context = {}) {
       fail(400,'다른 학생의 기록 또는 삭제된 기록이 포함되었습니다.','SELECTION_NOT_FOUND');
     material={status:'ready',rows:found};
   }else{
-    material=relevantRows(feedbacks,failures,student.division,rule,due,months,summaryContext.firstLessonDate);
+    material=relevantRows(feedbacks,failures,student.division,rule,due,months,summaryContext.enrollmentDate);
   }
   if(material.status!=='ready')return{ok:true,status:'insufficient',reason:material.reason};
   // Elementary first-month summaries go through the same AI and atomic finish

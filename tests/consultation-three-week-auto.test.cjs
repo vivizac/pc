@@ -39,8 +39,9 @@ test('first scheduled lesson is the next weekday on or after enrollment/effectiv
   const serverDate=h.firstScheduledLessonDate(enrolled,rows);
   assert.equal(serverDate.getDate(),17,'Server and UI must use same actual first lesson');
   const later=shared.consultationFirstEligibleMonth(d(19),new Date(2026,9,24));
-  assert.equal(shared.consultationMonthKey(later),'2026-12',
-    'Registered Oct 19 but first scheduled class Oct 24 => December consultation');
+  assert.equal(shared.consultationMonthKey(later),'2026-11',
+    'Registration Oct 19 remains authoritative despite a later timetable date');
+  assert.equal(tasks(19,'2026-11-01','2026-10-24').length,1);
 });
 test('different month starting weekdays and year boundary are calculated by the second Monday',()=>{
   const nov=new Date(2026,10,1);
@@ -105,4 +106,36 @@ test('automatic generation remains single server-owned Cron, not device double g
  assert.match(policy,/loadOlliConsultationFirstLessonsFromServer/);
  assert.match(pc,/loadOlliConsultationFirstLessonsFromServer\(\)/);
  assert.match(mobile,/loadOlliConsultationFirstLessonsFromServer\(\)/);
+});
+
+
+test('existing student with timetable migration in Aug 2026 must not get a new first consultation in Oct 2026',()=>{
+ const enrolled=new Date(2024,9,10),firstLessonDate=new Date(2026,8,2),now=new Date(2026,9,1);
+ const results=shared.calculateOlliConsultationTasks(firstStudent,{enrolled,firstLessonDate,now,rules});
+ assert.deepEqual(results.map(t=>t.ruleKey),['every_12']);
+ assert.throws(()=>h.verifyDue({enrolled_at:'2024-10-10'},'after_1',h.parseMonth('2026-10'),firstLessonDate),/등록일/);
+ assert.equal(h.verifyDue({enrolled_at:'2024-10-10'},'every_12',h.parseMonth('2026-10')),12);
+});
+test('server and shared client agree on enrollment based first consultation, including late registrations',()=>{
+ for(const [registered,due] of [['2026-08-31','2026-10'],['2026-09-15','2026-10'],['2026-09-22','2026-11'],['2026-10-19','2026-11'],['2026-10-20','2026-12']]){
+  const date=new Date(registered+'T00:00:00');
+  assert.equal(shared.consultationMonthKey(shared.consultationFirstEligibleMonth(date,new Date(2027,0,1))),due);
+  assert.equal(h.monthKey(h.firstEligibleMonth(date,new Date(2027,0,1))),due);
+  assert.equal(h.verifyDue({enrolled_at:registered},'after_1',h.parseMonth(due)),1);
+ }
+});
+test('six-month consultation is one occurrence, as in the existing PC and phone rule',()=>{
+ assert.equal(h.verifyDue({enrolled_at:'2026-04-01'},'every_6',h.parseMonth('2026-10')),6);
+ assert.throws(()=>h.verifyDue({enrolled_at:'2025-10-01'},'every_6',h.parseMonth('2026-10')),/등록일/);
+});
+test('latest registration authority migration excludes timetable dates and aligns with shared rules',()=>{
+ const dir=path.join(root,'supabase/migrations');
+ const file=fs.readdirSync(dir).find(n=>n.endsWith('_consultation_enrollment_date_authority.sql'));
+ assert.ok(file);
+ const sql=fs.readFileSync(path.join(dir,file),'utf8');
+ assert.match(sql,/s\.enrolled_at\+21/);
+ assert.doesNotMatch(sql,/olli_schedule_enrollments|effective_from/);
+ assert.match(sql,/n=6 and rules \? 'every_6'/);
+ assert.match(sql,/current_setting\('role',true\) is distinct from 'service_role'/);
+ assert.doesNotMatch(sql,/(?:delete from|update)\s+public\.(?:students|summary_feedbacks|olli_consultation_summary_jobs)/i);
 });
