@@ -481,7 +481,11 @@ async function loadRecords(name) {
       (typeof loadOlliConsultationRulesFromServer === 'function') ? loadOlliConsultationRulesFromServer({ force: true }) : Promise.resolve(false),
       (typeof loadOlliConsultationProgressFromServer === 'function') ? loadOlliConsultationProgressFromServer({ force: true }) : Promise.resolve(false),
       (typeof loadOlliConsultationFirstLessonsFromServer === 'function') ? loadOlliConsultationFirstLessonsFromServer() : Promise.resolve(false)
-    ]).then(results => results.some(result => result === true || result?.changed === true)).catch(() => false);
+    ]).then(results => ({
+      // First-lesson loader returns success (not changed); it refreshes views itself on change.
+      changed: results.slice(0,3).some(result => result === true || result?.changed === true),
+      firstLessonsLoaded: results[3] === true
+    })).catch(() => ({changed:false,firstLessonsLoaded:false}));
     const studentsPromise = loadStudentsFromSupabase().then(result => !!result?.changed).catch(err => {
       console.warn('학원관리 학생 동기화 실패:', err);
       return false;
@@ -489,9 +493,9 @@ async function loadRecords(name) {
     Promise.all([settingsPromise, studentsPromise]).then(([settingsChanged, studentsChanged]) => {
       if (currentRecordView !== 'academy') return;
       if (academyLoadToken !== academyManagementLoadToken) return;
-      if (!settingsChanged && !studentsChanged) return;
-      renderRecordAcademyManagementDashboard();
-      scheduleAcademyConsultationSummaryAutoCheck(900);
+      if (settingsChanged.changed || studentsChanged) renderRecordAcademyManagementDashboard();
+      if (settingsChanged.changed || studentsChanged || settingsChanged.firstLessonsLoaded)
+        scheduleAcademyConsultationSummaryAutoCheck(900);
     }).catch(() => {});
     return;
   }

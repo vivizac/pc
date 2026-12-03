@@ -1,5 +1,12 @@
 name: Validate PC student management fixed dashboard grid
 on:
+  pull_request:
+    paths:
+      - 'apps/pc/pc-student-management.js'
+      - 'apps/pc/olli-consultation-runtime.js'
+      - 'apps/pc/olli-data-consultation-summary.js'
+      - 'tests/pc-student-management-fixed-dashboard-browser.test.cjs'
+      - '.github/workflows/validate-pc-student-management-fixed-grid.yml'
   push:
     branches:
       - fix/pc-student-management-fixed-dashboard-grid-20261102
@@ -17,14 +24,14 @@ permissions:
   contents: read
 jobs:
   dashboard:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Compile unchanged student manager
+      - name: Compile student manager
         run: node --check apps/pc/pc-student-management.js
       - name: Run dashboard structure and consultation regressions
         run: |

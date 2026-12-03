@@ -19,6 +19,17 @@
   let statsRequestSerial = 0;
   let selectedConsultationMonth = null;
   let consultationMonthAcademyId = '';
+  const renderedMarkup = new WeakMap();
+  let renderedAcademyId = null;
+
+  function updateMarkup(element, html, { preserveScroll = false } = {}) {
+    if (!element || renderedMarkup.get(element) === html) return false;
+    const top = preserveScroll ? element.scrollTop : 0;
+    element.innerHTML = html;
+    renderedMarkup.set(element, html);
+    if (preserveScroll) element.scrollTop = top;
+    return true;
+  }
 
   function consultationViewDate() {
     const academyId = typeof getOlliCurrentAcademyId === 'function' ? getOlliCurrentAcademyId() : '';
@@ -37,7 +48,7 @@
   function changeConsultationMonth(delta) {
     const date = consultationViewDate();
     selectedConsultationMonth = delta === 0 ? null : new Date(date.getFullYear(), date.getMonth()+delta, 1);
-    renderConsultationPanel();
+    renderConsultationPanel(undefined, { resetScroll: true, refreshStatuses: true });
     bindRows();
   }
 
@@ -337,11 +348,12 @@
       +(reviewNeeded?' hidden':'')+'>'+label+'</span>';
   }
 
-  function updateConsultationStatusChip(student, labels, status, reason = '', hasLegacyCandidate = false, referenceDate) {
+  function updateConsultationStatusChip(student, labels, status, reason = '', hasLegacyCandidate = false, referenceDate, requestKey) {
     const ref = consultationStudentRef(student);
     const normalizedStatus = status === 'ready' ? 'ready' : (status === 'insufficient' ? 'insufficient' : 'error');
     const label = normalizedStatus === 'ready' ? '준비완료' : (normalizedStatus === 'insufficient' ? '자료부족' : '확인오류');
-    const key=consultationStatusKey(student,labels,referenceDate);
+    const key=requestKey || consultationStatusKey(student,labels,referenceDate);
+    if (requestKey && requestKey !== consultationStatusKey(student,labels,referenceDate)) return;
     const reviewNeeded=normalizedStatus==='insufficient'&&hasLegacyCandidate===true;
     // Candidate information is kept only in memory; never treat a previous
     // candidate match as proof that the summary itself is ready.
@@ -352,6 +364,7 @@
     document.querySelectorAll('#pcAcademyDetailPanel .recordAcademyConsultListItem').forEach((row) => {
       if (String(row.dataset.pcStudentRef || '') !== ref) return;
       if (referenceDate && row.dataset.pcConsultationMonth !== consultationViewMonthKey(referenceDate)) return;
+      if (row.dataset.pcConsultationTask && row.dataset.pcConsultationTask !== key) return;
       const chip = row.querySelector('.recordAcademyConsultStatusChip');
       if (!chip) return;
       chip.classList.remove('ready', 'insufficient', 'checking', 'generating', 'error');
@@ -366,7 +379,7 @@
     });
   }
 
-  async function resolveConsultationStatus(student, labels, referenceDate) {
+  async function resolveConsultationStatus(student, labels, referenceDate, inspectedMaterial) {
     const key = consultationStatusKey(student, labels, referenceDate);
     if (consultationStatusInFlight.has(key)) return consultationStatusInFlight.get(key);
     const promise = (async () => {
@@ -377,8 +390,9 @@
         const task=core?.getPrimaryTask?.(student,months,referenceDate);
         if(!task?.key||!core?.checkSummaryStatus)
           throw new Error('상담 공통 서버 조회를 준비하지 못했습니다.');
-        const material=await core.checkSummaryStatus(student,task);
-        const status=material.status;
+        const material=inspectedMaterial || await core.checkSummaryStatus(student,task);
+        const status=material.status === 'generating' ? 'insufficient' : material.status;
+        if (material.status === 'generating' && (consultationStatusCache.get(key)||global.OlliConsultationServer?.readCachedStatus?.(key))?.status === 'ready') return material;
         let hasLegacyCandidate=false;
         // Inspecting a consultation only verifies whether its summary was linked.
         // The status "insufficient" does NOT imply a linkable historical record.
@@ -395,13 +409,14 @@
             console.warn('기존 종합피드백 연결 후보 확인 실패:',error?.message||error);
           }
         }
-        updateConsultationStatusChip(student,labels,status,material?.reason||'',hasLegacyCandidate,referenceDate);
+        updateConsultationStatusChip(student,labels,status,material?.reason||'',hasLegacyCandidate,referenceDate,key);
+        return material;
       } catch (error) {
         console.warn('PC 상담 자료 상태 확인 실패:', student?.name || '', error?.message || error);
-        const key=consultationStatusKey(student,labels,referenceDate);
+        if (key !== consultationStatusKey(student,labels,referenceDate)) return;
         const cached=consultationStatusCache.get(key)||global.OlliConsultationServer?.readCachedStatus?.(key);
         if(cached?.status!=='ready')
-          updateConsultationStatusChip(student, labels, 'error', error?.message || '상담 자료 상태를 확인하지 못했습니다.', false, referenceDate);
+          updateConsultationStatusChip(student, labels, 'error', error?.message || '상담 자료 상태를 확인하지 못했습니다.', false, referenceDate,key);
       }
     })().finally(() => consultationStatusInFlight.delete(key));
     consultationStatusInFlight.set(key, promise);
@@ -410,10 +425,33 @@
 
   function refreshConsultationMaterialStatuses(due, referenceDate) {
     if (referenceDate && consultationViewMonthKey(referenceDate) > consultationViewMonthKey(new Date())) return;
-    (Array.isArray(due) ? due : []).forEach((student) => {
+    return Promise.all((Array.isArray(due) ? due : []).map((student) => {
       const labels = dueLabelsForStudent(student, referenceDate);
-      resolveConsultationStatus(student, labels, referenceDate);
-    });
+      return resolveConsultationStatus(student, labels, referenceDate);
+    }));
+  }
+
+  function refreshVisibleConsultationStatuses() {
+    const referenceDate = consultationViewDate();
+    return refreshConsultationMaterialStatuses(consultationStudents(students(), referenceDate), referenceDate);
+  }
+
+  function applyConsultationInspection(student, task, material, academyId) {
+    if (academyId !== (typeof getOlliCurrentAcademyId === 'function' ? getOlliCurrentAcademyId() : '')) return;
+    const referenceDate = consultationViewDate();
+    const labels = dueLabelsForStudent(student, referenceDate);
+    const months = typeof getConsultationSummaryMonthsFromLabels === 'function' ? getConsultationSummaryMonthsFromLabels(labels) : 0;
+    const visibleTask = global.OlliConsultationServer?.getPrimaryTask?.(student, months, referenceDate);
+    if (!task?.key || visibleTask?.key !== task.key || !isCurrentConsultationMonth(referenceDate)) return;
+    const key = consultationStatusKey(student, labels, referenceDate);
+    const previous = consultationStatusCache.get(key);
+    if (material.status === 'generating' && previous?.status === 'ready') return;
+    if (material.status === 'ready') {
+      if (previous?.status !== 'ready') updateConsultationStatusChip(student, labels, 'ready', material.reason || '', false, referenceDate, key);
+    } else if (previous?.status !== 'insufficient') {
+      // Reuse the inspected result; legacy-candidate checks remain owner-only.
+      return resolveConsultationStatus(student, labels, referenceDate, material);
+    }
   }
 
   function renderContext(elementary, kinder) {
@@ -441,15 +479,16 @@
   function renderDashboard() {
     const dashboard = document.getElementById('recordAcademyDashboard');
     if (!dashboard) return;
-    const activeElement = document.activeElement;
-    const todoFocus = activeElement && activeElement.id === 'pcAcademyTodoInput'
-      ? {
-          value: activeElement.value || '',
-          start: Number.isInteger(activeElement.selectionStart) ? activeElement.selectionStart : null,
-          end: Number.isInteger(activeElement.selectionEnd) ? activeElement.selectionEnd : null
-        }
-      : null;
     const academyId = typeof getOlliCurrentAcademyId === 'function' ? getOlliCurrentAcademyId() : '';
+    const academyChanged = renderedAcademyId !== academyId;
+    renderedAcademyId = academyId;
+    if (academyChanged || !document.getElementById('pcAcademyTodoSection')) {
+      dashboard.innerHTML = '<div class="recordAcademyStatGrid"></div><div class="pcAcademyWorkOrderGrid"><section class="recordAcademyConsultSection pcAcademyTodoSection" id="pcAcademyTodoSection"></section></div>';
+      if (academyChanged) {
+        const panel = document.getElementById('pcAcademyDetailPanel');
+        if (panel) panel.innerHTML = '';
+      }
+    }
     const currentServerStats = serverStats.academyId === academyId ? serverStats : null;
     const allStudents = currentServerStats?.students || students();
     const active = allStudents.filter((student) => typeof isAcademyManagementActiveStudent !== 'function' || isAcademyManagementActiveStudent(student));
@@ -483,27 +522,20 @@
     const statsNotice = !currentServerStats?.students
       ? '<div class="recordAcademyStatNotice" role="status">'+escape(currentServerStats?.error ? '서버 통계 조회 실패 · 현재 로컬 수치를 표시 중입니다.' : '서버 통계 확인 중 · 현재 로컬 수치를 표시 중입니다.')+'</div>'
       : '';
-    dashboard.innerHTML = statsNotice + '<div class="recordAcademyStatGrid">'
+    const statsGrid = dashboard.querySelector('.recordAcademyStatGrid');
+    updateMarkup(statsGrid, (statsNotice ? statsNotice.replace('role="status"', 'role="status" style="grid-column:1/-1"') : '')
       + buildStatCard('원생수', active.length, '초등부 '+activeElementary+'명 · 유치부 '+activeKinder+'명')
       + buildStatCard(month+'월 상담', due.length, '초등부 '+consultationElementary+'명 · 유치부 '+consultationKinder+'명')
       + buildStatCard('올해 등록', thisYearRegistered.length, '이달 등록 '+thisMonthRegistered.length+'명 · 이달 퇴원 '+thisMonthWithdrawn.length+'명')
       + buildStatCard('올해 퇴원', thisYearWithdrawn.length, '휴원 '+paused.length+'명 · 퇴원 '+thisYearWithdrawn.length+'명')
-      + '</div><div class="pcAcademyWorkOrderGrid"><section class="recordAcademyConsultSection pcAcademyTodoSection" id="pcAcademyTodoSection"></section></div>';
+    );
     renderTodoCard();
-    loadServerTodos({ render:true }).catch(() => {});
-    loadMaterialOrders({ render:true }).catch(() => {});
     renderConsultationPanel(due);
-    filter(core().state.academyFilter);
-    handleSearch(core().state.searchValues.academy);
-    if (todoFocus) {
-      const nextInput = document.getElementById('pcAcademyTodoInput');
-      if (nextInput) {
-        nextInput.value = todoFocus.value;
-        try { nextInput.focus({ preventScroll: true }); } catch (_) { nextInput.focus(); }
-        if (todoFocus.start !== null && todoFocus.end !== null) {
-          try { nextInput.setSelectionRange(todoFocus.start, todoFocus.end); } catch (_) {}
-        }
-      }
+    bindRows();
+    // A new academy needs its own work data even when it is opened via cached-view navigation.
+    if (academyChanged) {
+      loadServerTodos({ render:true }).catch(() => {});
+      loadMaterialOrders({ render:true }).catch(() => {});
     }
   }
 
@@ -541,12 +573,6 @@
   function renderTodoCard() {
     const host = document.getElementById('pcAcademyTodoSection');
     if (!host) return;
-    const activeInput = document.activeElement?.id === 'pcAcademyTodoInput' ? document.activeElement : null;
-    const draft = activeInput ? {
-      value: activeInput.value,
-      start: activeInput.selectionStart,
-      end: activeInput.selectionEnd
-    } : null;
     const nowMs = Date.now();
     const items = todos().filter((item) => isVisibleTodo(item, nowMs)).sort((a, b) => Number(a.completed) - Number(b.completed) || String(b.created_at || '').localeCompare(String(a.created_at || '')));
     scheduleTodoExpiry(items, nowMs);
@@ -568,18 +594,28 @@
       ? global.getOlliCurrentRole() : String(global.localStorage?.getItem?.('olli_current_member_role') || '')) === 'owner';
     const recurringButton = canManageRecurringTasks
       ? '<button type="button" class="pcAcademyRecurringManageBtn" onclick="pcOpenAcademyRecurringTasks()" aria-haspopup="dialog" aria-controls="pcRoutineModal"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7a8 8 0 0 0-14-2L4 7m0-4v4h4M4 17a8 8 0 0 0 14 2l2-2m0 4v-4h-4"></path></svg>반복 업무 관리</button>' : '';
-    host.innerHTML = '<div class="pcAcademySectionHeader pcAcademyTodoHeader"><div><div class="pcAcademySectionTitle">학원 업무</div><div class="pcAcademySectionSub">업무와 메모를 한곳에서 관리해요.</div></div><div class="pcAcademyTodoHeaderActions">'+recurringButton+'<span class="pcAcademySectionCount">'+remaining+'개 남음</span></div></div>'
-      + '<form class="pcAcademyTodoForm" onsubmit="pcAddAcademyTodo(event)"><input id="pcAcademyTodoInput" type="text" maxlength="80" autocomplete="off" placeholder="할 일을 입력해 주세요"><button type="submit">추가</button></form>'
-      + '<div class="pcAcademyTodoList">'+rows+'</div>';
-    if (draft) {
-      const input = document.getElementById('pcAcademyTodoInput');
-      if (input) {
-        input.value = draft.value;
-        try { input.focus({ preventScroll: true }); } catch (_) { input.focus(); }
-        if (Number.isInteger(draft.start) && Number.isInteger(draft.end)) {
-          try { input.setSelectionRange(draft.start, draft.end); } catch (_) {}
+    const header = '<div class="pcAcademySectionHeader pcAcademyTodoHeader"><div><div class="pcAcademySectionTitle">학원 업무</div><div class="pcAcademySectionSub">업무와 메모를 한곳에서 관리해요.</div></div><div class="pcAcademyTodoHeaderActions">'+recurringButton+'<span class="pcAcademySectionCount">'+remaining+'개 남음</span></div></div>'
+    ;
+    const form = '<form class="pcAcademyTodoForm" onsubmit="pcAddAcademyTodo(event)"><input id="pcAcademyTodoInput" type="text" maxlength="80" autocomplete="off" placeholder="할 일을 입력해 주세요"><button type="submit">추가</button></form>';
+    const existingList = host.querySelector?.('.pcAcademyTodoList');
+    if (!existingList) {
+      host.innerHTML = header + form + '<div class="pcAcademyTodoList">'+rows+'</div>';
+      const newList = host.querySelector?.('.pcAcademyTodoList');
+      if (newList) renderedMarkup.set(newList, rows);
+    } else {
+      const existingHeader = host.querySelector('.pcAcademyTodoHeader');
+      const headerKey = recurringButton+'|'+remaining;
+      if (existingHeader && existingHeader.dataset.renderKey !== headerKey) {
+        const count = existingHeader.querySelector('.pcAcademySectionCount');
+        const actions = existingHeader.querySelector('.pcAcademyTodoHeaderActions');
+        if (actions && count) {
+          if (Boolean(actions.querySelector('.pcAcademyRecurringManageBtn')) !== Boolean(recurringButton)) {
+            updateMarkup(actions, recurringButton+'<span class="pcAcademySectionCount">'+remaining+'개 남음</span>');
+          } else if (count.textContent !== remaining+'개 남음') count.textContent = remaining+'개 남음';
         }
+        existingHeader.dataset.renderKey = headerKey;
       }
+      updateMarkup(existingList, rows, { preserveScroll: true });
     }
   }
 
@@ -615,7 +651,7 @@
         const dueLabels = dueLabelsForStudent(student, referenceDate);
         const chips = consultationTenureChips(student, dueLabels, referenceDate);
         const ref = consultationStudentRef(student);
-        return '<div class="recordAcademyConsultListItem" data-pc-student-ref="'+escape(ref)+'" data-pc-consultation-month="'+monthKey+'">'
+        return '<div class="recordAcademyConsultListItem" data-pc-student-ref="'+escape(ref)+'" data-pc-consultation-month="'+monthKey+'" data-pc-consultation-task="'+escape(consultationStatusKey(student,dueLabels,referenceDate))+'">'
           + '<div class="recordAcademyConsultStudentMain"><div class="recordAcademyListName">'+escape(student.name)+'</div><div class="recordAcademyChipRow">'+chips.map((label) => '<span class="recordAcademyInfoChip recordAcademyRuleChip">'+escape(label)+'</span>').join('')+'</div></div>'
           + '<div class="recordAcademyConsultActions">'
           + (future ? '<span class="recordAcademyConsultStatusChip pcAcademyConsultFuture">예정</span>' : consultationStatusChipHtml(student, dueLabels, referenceDate))
@@ -678,20 +714,48 @@
         global.runAcademyConsultationSummaryAutoCheck();
     }
   }
-  function renderConsultationPanel(due) {
+  function renderConsultationPanel(due, { resetScroll = false, refreshStatuses = false } = {}) {
     const panel = document.getElementById('pcAcademyDetailPanel');
     if (!panel) return;
     const referenceDate = consultationViewDate();
     const current = isCurrentConsultationMonth(referenceDate);
     const yearMonth = referenceDate.getFullYear()+'년 '+(referenceDate.getMonth()+1)+'월';
     if (!current || !Array.isArray(due)) due = consultationStudents(students(), referenceDate);
-    panel.innerHTML = '<div class="pcAcademySectionHeader pcAcademyConsultHeader"><div><div class="pcAcademyDetailName">상담예정 학생</div><div class="pcAcademyDetailSub">'+(current?'이번 달 상담이 필요한 학생':'현재 재원생 기준 상담 일정')+'</div></div><div class="pcAcademyConsultBatchActions">'
+    const header = '<div class="pcAcademySectionHeader pcAcademyConsultHeader"><div><div class="pcAcademyDetailName">상담예정 학생</div><div class="pcAcademyDetailSub">'+(current?'이번 달 상담이 필요한 학생':'현재 재원생 기준 상담 일정')+'</div></div><div class="pcAcademyConsultBatchActions">'
       + '<div class="pcAcademyConsultMonthNav" role="group" aria-label="상담 조회 월"><button type="button" class="pcAcademyConsultMonthBtn" aria-label="이전 달" title="이전 달" onclick="OlliPcStudentManagement.changeConsultationMonth(-1)">‹</button>'
       + '<button type="button" class="pcAcademyConsultMonthLabel" title="이번 달로 돌아가기" aria-label="'+yearMonth+' · 이번 달로 돌아가기" onclick="OlliPcStudentManagement.changeConsultationMonth(0)">'+yearMonth+'</button>'
       + '<button type="button" class="pcAcademyConsultMonthBtn" aria-label="다음 달" title="다음 달" onclick="OlliPcStudentManagement.changeConsultationMonth(1)">›</button></div>'
-      + '<span class="pcAcademySectionCount">'+due.length+'명</span></div></div>'
-      + '<div class="pcAcademyConsultationList">'+consultationListHtml(due, referenceDate)+'</div>';
-    refreshConsultationMaterialStatuses(due, referenceDate);
+      + '<span class="pcAcademySectionCount">'+due.length+'명</span></div></div>';
+    const monthKey = consultationViewMonthKey(referenceDate);
+    const role = typeof global.getOlliCurrentRole === 'function' ? global.getOlliCurrentRole() : '';
+    const signature = JSON.stringify([monthKey, role, due.map(student => {
+      const labels = dueLabelsForStudent(student, referenceDate);
+      return [consultationStudentRef(student), student.name, student.type, consultationTenureChips(student, labels, referenceDate), consultationStatusKey(student, labels, referenceDate)];
+    })]);
+    const list = panel.querySelector?.('.pcAcademyConsultationList');
+    const monthChanged = panel.__olliConsultMonth !== monthKey;
+    const changed = !list || panel.__olliConsultSignature !== signature;
+    if (!list) {
+      panel.innerHTML = header + '<div class="pcAcademyConsultationList">'+consultationListHtml(due, referenceDate)+'</div>';
+    } else if (changed) {
+      const top = list.scrollTop;
+      const oldHeader = panel.querySelector('.pcAcademyConsultHeader');
+      if (oldHeader && panel.__olliConsultHeader !== header) oldHeader.outerHTML = header;
+      list.innerHTML = consultationListHtml(due, referenceDate);
+      // Reapply filter/search BEFORE restoring the scroll position.
+      if (core()?.state?.section === 'academy') {
+        const state = core().state;
+        filter(state.academyFilter);
+        handleSearch(state.searchValues.academy);
+      }
+      list.scrollTop = resetScroll || monthChanged ? 0 : top;
+    } else if (resetScroll) {
+      list.scrollTop = 0;
+    }
+    panel.__olliConsultSignature = signature;
+    panel.__olliConsultMonth = monthKey;
+    panel.__olliConsultHeader = header;
+    if (changed || refreshStatuses) refreshConsultationMaterialStatuses(due, referenceDate);
   }
 
   async function persistTodos(nextTodos) {
@@ -710,8 +774,8 @@
     if (!context.academyId || !context.sessionToken) {
       const now = new Date().toISOString();
       const next = [{ id: 'todo_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2, 7), text, completed: false, created_at: now, completed_at: '' }, ...legacyTodos()];
-      if (input) input.value = '';
       await persistTodos(next);
+      if (input) input.value = '';
       renderTodoCard();
       setTimeout(() => document.getElementById('pcAcademyTodoInput')?.focus(), 0);
       return;
@@ -797,8 +861,13 @@
     selectedConsultationMonth = null;
     app.showRecordRoomImmediately('academy');
     app.updateRecordLayout();
+    const sameAcademy = renderedAcademyId === (typeof getOlliCurrentAcademyId === 'function' ? getOlliCurrentAcademyId() : '');
     renderDashboard();
-    loadServerTodos({ render:true }).catch(() => {});
+    if (sameAcademy) {
+      loadServerTodos({ render:true }).catch(() => {});
+      loadMaterialOrders({ render:true }).catch(() => {});
+    }
+    refreshVisibleConsultationStatuses();
     // 통계는 서버를 직접 조회하며 학생 목록 로컬 캐시를 수정하지 않습니다.
     refreshServerStats();
     if (typeof loadRecords === 'function') Promise.resolve(loadRecords('')).catch((error) => console.warn('학생관리 백그라운드 동기화 실패:', error));
@@ -859,10 +928,12 @@
       if (core().state.section === 'academy') setTimeout(bindRows, 0);
     });
     dashboard.__olliPcStudentManagementObserver.observe(dashboard, { childList: true, subtree: true });
-    if (typeof currentRecordView !== 'undefined' && currentRecordView === 'academy') renderDashboard();
+    if (typeof currentRecordView !== 'undefined' && currentRecordView === 'academy') {
+      renderDashboard();
+    }
   }
 
-  global.OlliPcStudentManagement = { renderContext, renderDashboard, renderTodoCard, renderMaterialOrders, renderConsultationPanel, changeConsultationMonth, generateConsultationBatch, openLegacyReview, loadServerTodos, loadMaterialOrders, open, filter, handleSearch, resolveStudent, bindRows, start };
+  global.OlliPcStudentManagement = { renderContext, renderDashboard, renderTodoCard, renderMaterialOrders, renderConsultationPanel, changeConsultationMonth, generateConsultationBatch, openLegacyReview, refreshVisibleConsultationStatuses, applyConsultationInspection, loadServerTodos, loadMaterialOrders, open, filter, handleSearch, resolveStudent, bindRows, start };
   global.pcOpenAcademyMaterials = openMaterials;
   global.pcToggleAcademyMaterial = toggleMaterialOrder;
   global.pcAddAcademyTodo = addTodo;

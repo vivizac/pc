@@ -52,7 +52,7 @@ test('all four statistics preserve label-above-number layout and 42px values',()
  assert.ok(block(html,'body[data-olli-text-size="large"] .recordAcademyStatValue').includes('font-size: calc(42px'));
  assert.ok(block(html,'.recordAcademyStatLabel').includes('transform: translateX(4px)'));
  assert.match(block(html,'.recordAcademyStatSub'),/width: 72px/);
- assert.ok(html.includes('pc-student-management.css?v=20261113-student-typography-1'));
+ assert.ok(html.includes('pc-student-management.css?v=20261203-consultation-month-nav-1'));
 });
 test('no student save, synchronization, attendance, or mobile code is changed by this PC-only contract',()=>{
  assert.match(js,/function renderDashboard\(/);
@@ -125,7 +125,7 @@ test('academy work, consultations and statistics use approved type scale and wei
  for(const className of ['recordAcademyStatLabel','recordAcademyStatSub','recordAcademyConsultGroupTitle','recordAcademyListName','recordAcademyInfoChip','recordAcademyConsultStatusChip','recordAcademyConsultGroupEmpty']){
   assert.ok(!largeRules.some(rule=>rule.includes('.'+className)),className+' overridden in large mode');
  }
- assert.match(html,/pc-student-management\.css\?v=20261113-student-typography-1/);
+ assert.match(html,/pc-student-management\.css\?v=20261203-consultation-month-nav-1/);
 });
 
 test('material checkbox saves arrived status with CAS revision and keeps name and guide inline',()=>{
@@ -145,7 +145,7 @@ test('material checkbox saves arrived status with CAS revision and keeps name an
  assert.doesNotMatch(css,/\.pcAcademyMaterialMain (?:strong|small)\{/);
  assert.match(js,/class="pcAcademyTodoText"/);
  assert.match(js,/class="pcAcademyTodoGuide"/);
- assert.match(html,/pc-student-management\.js\?v=20261113-student-typography-1/);
+ assert.match(html,/pc-student-management\.js\?v=20261203-stable-dashboard-1/);
 });
 test('sidebar grid starts navigation at topbar baseline',()=>{
  assert.match(block(shellCss,'.olliPcBrand'),/height:var\(--pc-topbar-h\)/);

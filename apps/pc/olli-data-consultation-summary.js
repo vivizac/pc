@@ -614,9 +614,11 @@ async function runAcademyConsultationSummaryAutoCheck() {
   const students = getThisMonthConsultationDueStudents(getAcademyManagementStudentsForStats());
   academyConsultationSummaryState.running = true;
   let pendingGeneration = false;
+  const academyId = typeof getOlliCurrentAcademyId === 'function' ? getOlliCurrentAcademyId() : '';
+  const sameAcademy = () => academyId === (typeof getOlliCurrentAcademyId === 'function' ? getOlliCurrentAcademyId() : '');
   try {
     for (const student of students) {
-      if (currentRecordView !== 'academy') break;
+      if (currentRecordView !== 'academy' || !sameAcademy()) break;
       const task = getConsultationSummaryServerTask(student);
       if (!task) continue;
       const summaryMonths = task.ruleKey === 'every_12'?12:task.ruleKey==='every_6'?6:task.ruleKey==='after_3'?3:1;
@@ -624,10 +626,12 @@ async function runAcademyConsultationSummaryAutoCheck() {
       // 서버 재조회 중에는 마지막 로컬 상담 상태를 그대로 보여 줍니다.
       try {
         const result = await inspectConsultationSummaryFromServer(student,task);
+        if (!sameAcademy()) break;
+        window.OlliPcStudentManagement?.applyConsultationInspection?.(student,task,result,academyId);
         const status = result.status === 'ready'?'ready':'insufficient';
-        if(status==='generating') pendingGeneration = true;
+        if(result.status==='generating') pendingGeneration = true;
         // 서버에서 '생성중'이라도 이미 저장된 준비완료 기록을 가리지 않습니다.
-        if (status !== 'generating' || getAcademyConsultationSummaryItem(student, summaryMonths).status !== 'ready') {
+        if (result.status !== 'generating' || getAcademyConsultationSummaryItem(student, summaryMonths).status !== 'ready') {
           setAcademyConsultationSummaryItem(key,{
             status,feedbackId:status==='ready'?result.feedbackId:null,
             mode:result.mode||'',content:status==='ready'?String(result.content||''):'',
@@ -635,17 +639,16 @@ async function runAcademyConsultationSummaryAutoCheck() {
           });
         }
       } catch (error) {
+        if (!sameAcademy()) break;
         if (getAcademyConsultationSummaryItem(student, summaryMonths).status !== 'ready') {
           setAcademyConsultationSummaryItem(key,{
             status:'error',error:error.message||'서버 오류',studentName:student.name,studentDivision:student.type,months:summaryMonths
           });
         }
       }
-      scheduleRecordAcademyManagementDashboardRender(120);
     }
   } finally {
     academyConsultationSummaryState.running = false;
-    scheduleRecordAcademyManagementDashboardRender(120);
     if(pendingGeneration) scheduleAcademyConsultationSummaryAutoCheck(6000);
   }
 }
