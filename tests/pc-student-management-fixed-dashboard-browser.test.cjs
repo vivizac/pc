@@ -179,3 +179,85 @@ test('sidebar menu aligns at topbar bottom; material text stays on one line',asy
   }
  }finally{await browser.close()}
 });
+
+
+test('actual PC renderer preserves both scroll containers during unchanged and changed server reads',async()=>{
+ const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage({viewport:{width:1600,height:900}});
+  await page.setContent(fixture());
+  await page.evaluate(()=>{
+   document.querySelector('#recordAcademyDashboard').innerHTML='';
+   document.querySelector('#pcAcademyDetailPanel').innerHTML='';
+   window.mockAcademy='academy-a';
+   window.getOlliCurrentAcademyId=()=>window.mockAcademy;
+   window.getOlliCurrentRole=()=> 'owner';
+   window.OlliStorageCore={AcademyContext:{getCurrent:()=>({academyId:window.mockAcademy})}};
+   localStorage.setItem('olli_account_session_token_v1','mock-session');
+   window.mockTodos=Array.from({length:60},(_,i)=>({id:'todo-'+i,text:'업무 '+i,created_at:'2026-01-01T00:00:00Z',completed:false}));
+   window.mockStudents=Array.from({length:60},(_,i)=>({id:'student-'+i,name:'학생 '+i,type:'elementary',status:'active'}));
+   window.mockRequests={tasks:0,materials:0,inspect:0};
+   window.supabase=async(_method,rpc)=>{
+    if(rpc.includes('tasks_list')){mockRequests.tasks++;return {ok:true,tasks:mockTodos};}
+    if(rpc.includes('material_requests_list')){mockRequests.materials++;return {ok:true,items:[],can_process:true};}
+    throw Error('Unexpected RPC: '+rpc);
+   };
+   window.getAcademyManagementStudentsForStats=()=>mockStudents;
+   window.getThisMonthConsultationDueStudents=rows=>rows;
+   window.getDueConsultationRuleLabelsForStudent=()=>['3개월 후'];
+   window.getConsultationDueTasksForStudent=()=>[{label:'3개월 후'}];
+   window.getStudentEnrollmentDateForStats=()=>new Date(2026,0,1);
+   window.monthsBetweenByCalendar=(start,end)=>(end.getFullYear()-start.getFullYear())*12+end.getMonth()-start.getMonth();
+   window.getConsultationSummaryMonthsFromLabels=()=>3;
+   window.OlliPcCore={state:{section:'academy',academyFilter:'all',searchValues:{academy:''}},renderContext(){}};
+   window.OlliConsultationServer={
+    getPrimaryTask(s,_months,date){const d=date||new Date();return {key:s.id+'|'+d.getFullYear()+'-'+d.getMonth()};},
+    getCacheKey(a,t){return a+'|'+t.key;},readCachedStatus(){return null;},writeCachedStatus(){},
+    async checkSummaryStatus(){mockRequests.inspect++;return {status:'ready',feedbackId:1};}
+   };
+  });
+  await page.addScriptTag({path:path.join(root,'apps/pc/pc-student-management.js')});
+  await page.evaluate(()=>OlliPcStudentManagement.renderDashboard());
+  await page.waitForFunction(()=>document.querySelectorAll('.pcAcademyTodoItem').length===60);
+  const before=await page.evaluate(()=>{
+   const todo=document.querySelector('.pcAcademyTodoList'),consult=document.querySelector('.pcAcademyConsultationList'),input=document.querySelector('#pcAcademyTodoInput');
+   input.focus({preventScroll:true});input.value='작성 중인 업무';input.setSelectionRange(2,5);
+   todo.scrollTop=460;consult.scrollTop=620;
+   window.savedNodes={todo,consult,input,firstTodo:todo.firstElementChild,firstConsult:consult.firstElementChild};
+   return {todo:todo.scrollTop,consult:consult.scrollTop,requests:{...mockRequests}};
+  });
+  assert.ok(before.todo>0&&before.consult>0);
+  await page.evaluate(async()=>{
+   const api=OlliPcStudentManagement;
+   api.renderDashboard();api.renderDashboard();
+   await api.loadServerTodos({render:true});await api.loadMaterialOrders({render:true});
+   await api.refreshVisibleConsultationStatuses();
+  });
+  const unchanged=await page.evaluate(()=>{
+   const {todo,consult,input,firstTodo,firstConsult}=savedNodes;
+   return {todo:todo.scrollTop,consult:consult.scrollTop,nodes:todo===document.querySelector('.pcAcademyTodoList')&&consult===document.querySelector('.pcAcademyConsultationList')&&input===document.querySelector('#pcAcademyTodoInput'),rows:firstTodo===todo.firstElementChild&&firstConsult===consult.firstElementChild,focus:document.activeElement===input,value:input.value,start:input.selectionStart,end:input.selectionEnd,requests:{...mockRequests}};
+  });
+  assert.equal(unchanged.todo,before.todo);assert.equal(unchanged.consult,before.consult);assert.equal(unchanged.nodes,true);assert.equal(unchanged.rows,true);
+  assert.equal(unchanged.focus,true);assert.equal(unchanged.value,'작성 중인 업무');assert.equal(unchanged.start,2);assert.equal(unchanged.end,5);
+  assert.equal(unchanged.requests.tasks,before.requests.tasks+1,'only explicit work read');assert.equal(unchanged.requests.materials,before.requests.materials+1);
+  await page.evaluate(async()=>{
+   mockTodos[20]={...mockTodos[20],text:'변경 업무'};
+   mockStudents[30]={...mockStudents[30],name:'변경 학생'};
+   await OlliPcStudentManagement.loadServerTodos({render:true});
+   OlliPcStudentManagement.renderDashboard();
+  });
+  const after=await page.evaluate(()=>{
+   const {todo,consult,input}=savedNodes;return {todo:todo.scrollTop,consult:consult.scrollTop,input:input.value,focus:document.activeElement===input,changedTodo:todo.textContent.includes('변경 업무'),changedConsult:consult.textContent.includes('변경 학생'),nodes:todo===document.querySelector('.pcAcademyTodoList')&&consult===document.querySelector('.pcAcademyConsultationList')};
+  });
+  assert.equal(after.todo,before.todo);assert.equal(after.consult,before.consult);assert.equal(after.input,'작성 중인 업무');assert.equal(after.focus,true);assert.ok(after.changedTodo&&after.changedConsult&&after.nodes);
+  await page.evaluate(()=>OlliPcStudentManagement.changeConsultationMonth(1));
+  const next=await page.evaluate(()=>({todo:document.querySelector('.pcAcademyTodoList').scrollTop,consult:document.querySelector('.pcAcademyConsultationList').scrollTop,future:!!document.querySelector('.pcAcademyConsultFuture')}));
+  assert.equal(next.todo,before.todo);assert.equal(next.consult,0);assert.equal(next.future,true);
+  await page.evaluate(()=>{
+   document.querySelector('.pcAcademyConsultationList').scrollTop=350;
+   OlliPcStudentManagement.renderDashboard();
+  });
+  assert.equal(await page.locator('.pcAcademyConsultationList').evaluate(el=>el.scrollTop),350,'selected month and scroll preserved on dashboard refresh');
+  await page.close();
+ }finally{await browser.close()}
+});
