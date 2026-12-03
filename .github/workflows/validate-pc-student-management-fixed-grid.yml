@@ -24,15 +24,18 @@ permissions:
   contents: read
 jobs:
   dashboard:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Compile unchanged student manager
-        run: node --check apps/pc/pc-student-management.js
+      - name: Compile student manager and consultation runtimes
+        run: |
+          node --check apps/pc/pc-student-management.js
+          node --check apps/pc/olli-consultation-runtime.js
+          node --check apps/pc/olli-data-consultation-summary.js
       - name: Run dashboard structure and consultation regressions
         run: |
           node --test tests/pc-student-management-fixed-dashboard.test.cjs

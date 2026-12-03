@@ -362,7 +362,7 @@
     // PC도 로컬 캐시를 먼저 그리고, 서버 응답이 오면 조용히 갱신합니다.
     const status = cached?.status === 'ready' ? 'ready' : (cached?.status === 'error' ? 'error' : 'insufficient');
     const label = status === 'ready' ? '준비완료' : (status === 'error' ? '확인오류' : '자료부족');
-    const reviewNeeded=cached?.status==='insufficient'&&cached?.hasLegacyCandidate===true;
+    const reviewNeeded=(!referenceDate||isCurrentConsultationMonth(referenceDate))&&cached?.status==='insufficient'&&cached?.hasLegacyCandidate===true;
     return '<span class="recordAcademyConsultStatusChip '+status+'" data-pc-consult-material-status="'+status+'"'
       +(reviewNeeded?' hidden':'')+'>'+label+'</span>';
   }

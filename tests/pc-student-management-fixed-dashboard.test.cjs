@@ -153,3 +153,44 @@ test('sidebar grid starts navigation at topbar baseline',()=>{
  assert.match(block(shellCss,'.olliPcNav'),/padding:0 10px/);
  assert.match(html,/pc-shell\.css\?v=20261110-nav-grid-1/);
 });
+
+
+test('PC initial load does not treat unchanged first-lesson success as changed data',async()=>{
+ const source=read('apps/pc/olli-consultation-runtime.js');
+ const from=source.indexOf('async function loadRecords(name) {');
+ const to=source.indexOf("  if (currentRecordView === 'elementary') {",from);
+ assert.ok(from>=0&&to>from);
+ let renders=0,checks=0,changed=false;
+ const ctx={currentRecordView:'academy',academyManagementLoadToken:0,
+   document:{getElementById:()=>({})},getOlliCurrentAcademyId:()=> 'a',
+   renderRecordAcademyManagementDashboard:()=>renders++,
+   loadOlliSharedSettingsFromServer:async()=>false,
+   loadOlliConsultationRulesFromServer:async()=>false,
+   loadOlliConsultationProgressFromServer:async()=>false,
+   loadOlliConsultationFirstLessonsFromServer:async()=>true,
+   loadStudentsFromSupabase:async()=>({changed}),
+   scheduleAcademyConsultationSummaryAutoCheck:()=>checks++};
+ const load=vm.runInNewContext(source.slice(from,to)+'};loadRecords',ctx);
+ await load('');await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(renders,1,'unchanged first lesson data should not cause another dashboard render');
+ assert.equal(checks,1,'read-only status refresh still happens');
+ changed=true;await load('');await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(renders,3,'a real student change should still redraw');
+ assert.equal(checks,2);
+});
+
+test('PC consultation status auto-check uses the exact-task UI reader without full dashboard render',async()=>{
+ const source=read('apps/pc/olli-data-consultation-summary.js');
+ const from=source.indexOf('async function runAcademyConsultationSummaryAutoCheck() {');
+ const to=source.indexOf('window.toggleAcademyConsultationSummaryPreview',from);
+ let reads=0,renders=0;
+ const state={running:false};
+ const ctx={currentRecordView:'academy',academyConsultationSummaryState:state,
+   getOlliCurrentRole:()=> 'owner',
+   getThisMonthConsultationDueStudents:()=>[],
+   getAcademyManagementStudentsForStats:()=>[],
+   window:{OlliPcStudentManagement:{refreshVisibleConsultationStatuses:async()=>{reads++}}},
+   scheduleRecordAcademyManagementDashboardRender:()=>renders++};
+ const run=vm.runInNewContext(source.slice(from,to)+';runAcademyConsultationSummaryAutoCheck',ctx);
+ await run();assert.equal(reads,1);assert.equal(renders,0);assert.equal(state.running,false);
+});

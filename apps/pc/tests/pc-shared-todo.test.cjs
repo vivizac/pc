@@ -25,7 +25,9 @@ test('PC academy todo refreshes from Olli Talk realtime signals', () => {
 // Completed tasks disappear from the checklist after 24 hours without erasing saved data.
 test('PC academy todo hides old completed tasks but retains pending and recent completions', () => {
   const now = Date.parse('2026-10-28T12:00:00.000Z');
-  const host = { innerHTML: '' };
+  const header = { innerHTML: '' };
+  const list = { innerHTML: '', scrollTop: 0, scrollHeight: 0, clientHeight: 0 };
+  const host = { dataset: { pcAcademyWorkScope: '' }, querySelector: selector => selector === '.pcAcademyTodoHeader' ? header : list };
   const scheduled = [];
   class FixedDate extends Date { static now() { return now; } }
   const app = { OlliPcCore: { state: { section: 'academy' } } };
@@ -43,10 +45,10 @@ test('PC academy todo hides old completed tasks but retains pending and recent c
     return scheduled.length;
   }, () => {}, FixedDate);
   app.OlliPcStudentManagement.renderTodoCard();
-  assert.match(host.innerHTML, /미완료 작업/);
-  assert.match(host.innerHTML, /최근 완료/);
-  assert.doesNotMatch(host.innerHTML, /오래된 완료|경계 완료|기존 완료/);
-  assert.match(host.innerHTML, /1개 남음/);
+  assert.match(list.innerHTML, /미완료 작업/);
+  assert.match(list.innerHTML, /최근 완료/);
+  assert.doesNotMatch(list.innerHTML, /오래된 완료|경계 완료|기존 완료/);
+  assert.match(header.innerHTML, /1개 남음/);
   assert.equal(scheduled.length, 1, 'the visible recent completion gets an expiry timer');
   assert.ok(scheduled[0].delay > 0 && scheduled[0].delay <= 24 * 60 * 60 * 1000);
   assert.equal(tasks.length, 5, 'filtering does not delete or mutate stored tasks');
