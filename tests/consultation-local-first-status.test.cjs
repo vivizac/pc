@@ -42,7 +42,7 @@ test('mobile status labels map checking/generating to the existing 자료부족 
   assert.equal(s.display('ready'),'ready');
 });
 test('PC first paints insufficient or cached ready without confirmation spinner',()=>{
-  const code=extract(pcUi,'function consultationStatusChipHtml(student, labels) {','function updateConsultationStatusChip(');
+  const code=extract(pcUi,'function consultationStatusChipHtml(student, labels, referenceDate) {','function updateConsultationStatusChip(');
   const map=new Map();
   const sandbox={consultationStatusCache:map,consultationStatusKey:()=> 'case',global:{OlliConsultationServer:{readCachedStatus:()=>null}}};
   vm.runInNewContext(code+';this.chip=consultationStatusChipHtml;',sandbox);

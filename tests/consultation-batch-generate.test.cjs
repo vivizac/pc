@@ -85,9 +85,10 @@ test('PC button uses only current academy, verifies first lesson and saves via c
   assert.match(pc,/await global\.loadOlliConsultationFirstLessonsFromServer\(\)/);
   assert.match(pc,/global\.OlliConsultationServer\.generateDueSummaries\(due/);
   assert.match(pc,/renderConsultationPanel\(\)/);
-  assert.match(pc,/OlliPcStudentManagement\.generateConsultationBatch\(\)/);
-  assert.match(html,/pc-student-management\.js\?v=20261113-consultation-batch-1/);
-  assert.match(html,/olli-consultation-progress-client\.js\?v=20261113-consultation-batch-1/);
+  assert.doesNotMatch(pc,/onclick="OlliPcStudentManagement\.generateConsultationBatch\(\)/);
+  assert.match(pc,/renderConsultationPanel, changeConsultationMonth, generateConsultationBatch/);
+  assert.match(html,/pc-student-management\.js\?v=20261203-consultation-month-nav-1/);
+  assert.match(html,/olli-consultation-progress-client\.js\?v=20261203-consultation-month-nav-1/);
   assert.match(css,/pcAcademyConsultBatchGenerateBtn/);
   assert.doesNotMatch(client,/delete.*summary_feedbacks|truncate.*summary_feedbacks/i);
 });
