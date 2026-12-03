@@ -382,6 +382,7 @@
     document.querySelectorAll('#pcAcademyDetailPanel .recordAcademyConsultListItem').forEach((row) => {
       if (String(row.dataset.pcStudentRef || '') !== ref) return;
       if (referenceDate && row.dataset.pcConsultationMonth !== consultationViewMonthKey(referenceDate)) return;
+      if (row.dataset.pcConsultationTask && row.dataset.pcConsultationTask !== key) return;
       const chip = row.querySelector('.recordAcademyConsultStatusChip');
       if (!chip) return;
       chip.classList.remove('ready', 'insufficient', 'checking', 'generating', 'error');
@@ -398,6 +399,8 @@
 
   async function resolveConsultationStatus(student, labels, referenceDate) {
     const key = consultationStatusKey(student, labels, referenceDate);
+    // Drop delayed responses from a different academy or replaced task.
+    const stillCurrent = () => consultationStatusKey(student, labels, referenceDate) === key;
     if (consultationStatusInFlight.has(key)) return consultationStatusInFlight.get(key);
     const promise = (async () => {
       try {
@@ -408,6 +411,7 @@
         if(!task?.key||!core?.checkSummaryStatus)
           throw new Error('상담 공통 서버 조회를 준비하지 못했습니다.');
         const material=await core.checkSummaryStatus(student,task);
+        if (!stillCurrent()) return;
         const status=material.status;
         let hasLegacyCandidate=false;
         // Inspecting a consultation only verifies whether its summary was linked.
@@ -425,8 +429,9 @@
             console.warn('기존 종합피드백 연결 후보 확인 실패:',error?.message||error);
           }
         }
-        updateConsultationStatusChip(student,labels,status,material?.reason||'',hasLegacyCandidate,referenceDate);
+        if (stillCurrent()) updateConsultationStatusChip(student,labels,status,material?.reason||'',hasLegacyCandidate,referenceDate);
       } catch (error) {
+        if (!stillCurrent()) return;
         console.warn('PC 상담 자료 상태 확인 실패:', student?.name || '', error?.message || error);
         const key=consultationStatusKey(student,labels,referenceDate);
         const cached=consultationStatusCache.get(key)||global.OlliConsultationServer?.readCachedStatus?.(key);
@@ -508,7 +513,7 @@
     const month = new Date().getMonth() + 1;
 
     const statsNotice = !currentServerStats?.students
-      ? '<div class="recordAcademyStatNotice" role="status">'+escape(currentServerStats?.error ? '서버 통계 조회 실패 · 현재 로컬 수치를 표시 중입니다.' : '서버 통계 확인 중 · 현재 로컬 수치를 표시 중입니다.')+'</div>'
+      ? '<div class="recordAcademyStatNotice" role="status" style="grid-column:1/-1">'+escape(currentServerStats?.error ? '서버 통계 조회 실패 · 현재 로컬 수치를 표시 중입니다.' : '서버 통계 확인 중 · 현재 로컬 수치를 표시 중입니다.')+'</div>'
       : '';
     const statCards = buildStatCard('원생수', active.length, '초등부 '+activeElementary+'명 · 유치부 '+activeKinder+'명')
       + buildStatCard(month+'월 상담', due.length, '초등부 '+consultationElementary+'명 · 유치부 '+consultationKinder+'명')
@@ -519,20 +524,9 @@
       dashboard.innerHTML = '<div class="recordAcademyStatGrid"></div><div class="pcAcademyWorkOrderGrid"><section class="recordAcademyConsultSection pcAcademyTodoSection" id="pcAcademyTodoSection"></section></div>';
       statGrid = dashboard.querySelector('.recordAcademyStatGrid');
     }
-    // Keep the original grid and work card; changing statistics cannot detach a list.
-    renderRegion(statGrid, statCards);
-    // The loading notice is informational and must not create a third grid row.
-    let notice = dashboard.querySelector('.recordAcademyStatNotice');
-    if (statsNotice) {
-      if (!notice) {
-        statGrid.insertAdjacentHTML('beforebegin', statsNotice);
-        notice = dashboard.querySelector('.recordAcademyStatNotice');
-        // The existing notice styling and layout remain unchanged.
-      } else {
-        const message = currentServerStats?.error ? '서버 통계 조회 실패 · 현재 로컬 수치를 표시 중입니다.' : '서버 통계 확인 중 · 현재 로컬 수치를 표시 중입니다.';
-        if (notice.textContent !== message) notice.textContent = message;
-      }
-    } else if (notice) notice.remove();
+    // Keep the original grid and work card; the notice belongs inside the
+    // statistics grid so it cannot create an extra dashboard row.
+    renderRegion(statGrid, statsNotice + statCards);
     renderTodoCard();
     renderConsultationPanel(due);
     filter(core().state.academyFilter);
@@ -646,7 +640,7 @@
         const dueLabels = dueLabelsForStudent(student, referenceDate);
         const chips = consultationTenureChips(student, dueLabels, referenceDate);
         const ref = consultationStudentRef(student);
-        return '<div class="recordAcademyConsultListItem" data-pc-student-ref="'+escape(ref)+'" data-pc-consultation-month="'+monthKey+'">'
+        return '<div class="recordAcademyConsultListItem" data-pc-student-ref="'+escape(ref)+'" data-pc-consultation-month="'+monthKey+'" data-pc-consultation-task="'+escape(consultationStatusKey(student,dueLabels,referenceDate))+'">'
           + '<div class="recordAcademyConsultStudentMain"><div class="recordAcademyListName">'+escape(student.name)+'</div><div class="recordAcademyChipRow">'+chips.map((label) => '<span class="recordAcademyInfoChip recordAcademyRuleChip">'+escape(label)+'</span>').join('')+'</div></div>'
           + '<div class="recordAcademyConsultActions">'
           + (future ? '<span class="recordAcademyConsultStatusChip pcAcademyConsultFuture">예정</span>' : consultationStatusChipHtml(student, dueLabels, referenceDate))
@@ -670,7 +664,7 @@
     }
     await global.OlliConsultationManualUI.openLegacyReview({
       studentId:student.id,studentName:student.name,taskKey:task.key,
-      onLinked:async()=>{renderConsultationPanel();await resolveConsultationStatus(student,dueLabelsForStudent(student));}
+      onLinked:async()=>{renderConsultationPanel();await resolveConsultationStatus(student,dueLabelsForStudent(student),new Date());}
     });
   }
   let consultationBatchInProgress=false;

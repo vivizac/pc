@@ -185,7 +185,8 @@ test('actual PC renderer preserves both scroll containers during unchanged and c
  const browser=await chromium.launch({headless:true});
  try{
   const page=await browser.newPage({viewport:{width:1600,height:900}});
-  await page.setContent(fixture());
+  await page.route('https://academy-scroll.test/**',route=>route.fulfill({contentType:'text/html',body:fixture()}));
+  await page.goto('https://academy-scroll.test/');
   await page.evaluate(()=>{
    document.querySelector('#recordAcademyDashboard').innerHTML='';
    document.querySelector('#pcAcademyDetailPanel').innerHTML='';
@@ -197,6 +198,7 @@ test('actual PC renderer preserves both scroll containers during unchanged and c
    window.mockTodos=Array.from({length:60},(_,i)=>({id:'todo-'+i,text:'업무 '+i,created_at:'2026-01-01T00:00:00Z',completed:false}));
    window.mockStudents=Array.from({length:60},(_,i)=>({id:'student-'+i,name:'학생 '+i,type:'elementary',status:'active'}));
    window.mockRequests={tasks:0,materials:0,inspect:0};
+   window.mockReady=true;
    window.supabase=async(_method,rpc)=>{
     if(rpc.includes('tasks_list')){mockRequests.tasks++;return {ok:true,tasks:mockTodos};}
     if(rpc.includes('material_requests_list')){mockRequests.materials++;return {ok:true,items:[],can_process:true};}
@@ -213,7 +215,7 @@ test('actual PC renderer preserves both scroll containers during unchanged and c
    window.OlliConsultationServer={
     getPrimaryTask(s,_months,date){const d=date||new Date();return {key:s.id+'|'+d.getFullYear()+'-'+d.getMonth()};},
     getCacheKey(a,t){return a+'|'+t.key;},readCachedStatus(){return null;},writeCachedStatus(){},
-    async checkSummaryStatus(){mockRequests.inspect++;return {status:'ready',feedbackId:1};}
+    async checkSummaryStatus(){mockRequests.inspect++;return mockReady?{status:'ready',feedbackId:1}:{status:'insufficient'};}
    };
   });
   await page.addScriptTag({path:path.join(root,'apps/pc/pc-student-management.js')});
@@ -231,12 +233,14 @@ test('actual PC renderer preserves both scroll containers during unchanged and c
    const api=OlliPcStudentManagement;
    api.renderDashboard();api.renderDashboard();
    await api.loadServerTodos({render:true});await api.loadMaterialOrders({render:true});
+   mockReady=false;
    await api.refreshVisibleConsultationStatuses();
   });
   const unchanged=await page.evaluate(()=>{
    const {todo,consult,input,firstTodo,firstConsult}=savedNodes;
-   return {todo:todo.scrollTop,consult:consult.scrollTop,nodes:todo===document.querySelector('.pcAcademyTodoList')&&consult===document.querySelector('.pcAcademyConsultationList')&&input===document.querySelector('#pcAcademyTodoInput'),rows:firstTodo===todo.firstElementChild&&firstConsult===consult.firstElementChild,focus:document.activeElement===input,value:input.value,start:input.selectionStart,end:input.selectionEnd,requests:{...mockRequests}};
+   return {todo:todo.scrollTop,consult:consult.scrollTop,nodes:todo===document.querySelector('.pcAcademyTodoList')&&consult===document.querySelector('.pcAcademyConsultationList')&&input===document.querySelector('#pcAcademyTodoInput'),rows:firstTodo===todo.firstElementChild&&firstConsult===consult.firstElementChild,focus:document.activeElement===input,value:input.value,start:input.selectionStart,end:input.selectionEnd,requests:{...mockRequests},status:consult.querySelector('.recordAcademyConsultStatusChip').textContent};
   });
+  assert.equal(unchanged.status,'자료부족');
   assert.equal(unchanged.todo,before.todo);assert.equal(unchanged.consult,before.consult);assert.equal(unchanged.nodes,true);assert.equal(unchanged.rows,true);
   assert.equal(unchanged.focus,true);assert.equal(unchanged.value,'작성 중인 업무');assert.equal(unchanged.start,2);assert.equal(unchanged.end,5);
   assert.equal(unchanged.requests.tasks,before.requests.tasks+1,'only explicit work read');assert.equal(unchanged.requests.materials,before.requests.materials+1);
