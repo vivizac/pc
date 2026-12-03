@@ -103,7 +103,7 @@ test('kinder makeup and temporary move share wait colors without touching attend
   assert.ok(css.includes('.olliTtStudent.makeup { border-color: #8ac6b5; color: #267763; background: #e5f6f0; }'));
   assert.match(css, /\.olliTtStudent\.makeup\.attended \{ border-color: transparent; background: #6fdf96/);
 });
-test('kinder moved-source ghost has white background and pale pink details for both move types; blue remains for other divisions and pickups', () => {
+test('kinder moved-source ghost has white background and pale pink details for both move types; blue remains for pickup source cards', () => {
   const scope = '#recordRoomScreen .olliTtCell:not(.holiday) .olliTtStudent.regular.kinder.olliTtMovedSource';
   const rule = css.split(scope + ' {')[1].split('}')[0];
   assert.match(rule, /border-color: #ebcfd8;/);
@@ -113,4 +113,20 @@ test('kinder moved-source ghost has white background and pale pink details for b
   assert.match(css, /border: 1px dashed #6aa9d6/);
   assert.match(css, /background: #eff9ff/);
   assert.ok(js.includes('regular ${division} olliTtMovedSource" data-tt-move-source-ghost="1"'));
+});
+
+
+test('elementary regular and temporary moved-source cards have white background only', () => {
+  const scope = '#recordRoomScreen .olliTtCell:not(.holiday) .olliTtStudent.regular.elementary.olliTtMovedSource';
+  assert.equal(css.split(scope + ' {').length, 2);
+  const rule = css.split(scope + ' {')[1].split('}')[0];
+  assert.equal(rule.trim(), 'background: #ffffff;');
+  const shared = '#recordRoomScreen .olliTtCell .olliTtStudent.regular.olliTtMovedSource,\n#recordRoomScreen .olliTtPickupCell .olliTtPickupCard.olliTtMovedSource';
+  const sharedRule = css.split(shared + ' {')[1].split('}')[0];
+  assert.match(sharedRule, /border: 1px dashed #6aa9d6;/);
+  assert.match(sharedRule, /color: #6aa9d6;/);
+  assert.match(sharedRule, /background: #eff9ff;/);
+  assert.match(js, /class="olliTtStudent regular \$\{division\} olliTtMovedSource"[^>]*일시변경/);
+  assert.match(js, /class="olliTtStudent regular \$\{division\} olliTtMovedSource"[^>]*수업이동/);
+  assert.match(html, /pc-timetable\.css\?v=[^"]+-elementary-source-white-20261203"/);
 });
