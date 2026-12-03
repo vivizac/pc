@@ -179,3 +179,58 @@ test('sidebar menu aligns at topbar bottom; material text stays on one line',asy
   }
  }finally{await browser.close()}
 });
+
+
+test('original PC renderer preserves both scroll containers, draft and selected month during async updates', async()=>{
+ const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage({viewport:{width:1600,height:900}});
+  await page.setContent(fixture());
+  await page.evaluate(()=>{
+   document.querySelector('.pcAcademyTodoSection').id='pcAcademyTodoSection';
+   window.getOlliCurrentAcademyId=()=> 'test';
+   window.getOlliCurrentRole=()=> 'owner';
+   window.getAcademyManagementStudentsForStats=()=>window.testStudents;
+   window.getThisMonthConsultationDueStudents=list=>list;
+   window.getDueConsultationRuleLabelsForStudent=()=>['3개월 후'];
+   window.getConsultationDueTasksForStudent=()=>[{label:'3개월 후'}];
+   window.getStudentEnrollmentDateForStats=()=>new Date(2025,0,1);
+   window.getOlliConsultationProgress=()=>({todos:window.testTodos});
+   window.testStudents=Array.from({length:80},(_,i)=>({id:'student-'+i,name:'학생 '+i,type:'elementary'}));
+   window.testTodos=Array.from({length:80},(_,i)=>({id:'todo-'+i,text:'업무 '+i,completed:false,created_at:new Date(2026,0,1).toISOString()}));
+   window.OlliPcCore={state:{section:'academy',academyFilter:'all',searchValues:{academy:''}},renderContext(){}};
+   window.OlliConsultationServer={getPrimaryTask(s,_m,date){return {key:s.id+'|'+date.getFullYear()+'-'+date.getMonth()}},getCacheKey(a,t){return a+'|'+t?.key},readCachedStatus(){return null},async checkSummaryStatus(){return {status:'ready',feedbackId:1}},async listLegacyCandidates(){return {candidates:[]}}};
+  });
+  await page.addScriptTag({content:fs.readFileSync(path.join(root,'apps/pc/pc-student-management.js'),'utf8')});
+  const result=await page.evaluate(async()=>{
+   const api=window.OlliPcStudentManagement;
+   api.renderDashboard();
+   await new Promise(r=>setTimeout(r,20));
+   const todo=document.querySelector('.pcAcademyTodoList'),consult=document.querySelector('.pcAcademyConsultationList'),input=document.querySelector('#pcAcademyTodoInput');
+   todo.scrollTop=340;consult.scrollTop=420;
+   input.value='작성 중인 업무';input.focus({preventScroll:true});input.setSelectionRange(2,4);input.blur();
+   const initial=[todo.scrollTop,consult.scrollTop];
+   const firstTodo=todo.firstElementChild,firstConsult=consult.firstElementChild;
+   api.renderDashboard();
+   const unchanged=todo.firstElementChild===firstTodo&&consult.firstElementChild===firstConsult;
+   window.testTodos.push({id:'new',text:'신규 업무',completed:false,created_at:new Date(2026,0,2).toISOString()});
+   window.testStudents.push({id:'new-student',name:'신규 학생',type:'elementary'});
+   await new Promise(r=>setTimeout(r,1100));
+   api.renderDashboard();
+   const preserved=[todo.scrollTop,consult.scrollTop];
+   const sameNodes=todo===document.querySelector('.pcAcademyTodoList')&&consult===document.querySelector('.pcAcademyConsultationList')&&input===document.querySelector('#pcAcademyTodoInput');
+   const draft=input.value,selection=[input.selectionStart,input.selectionEnd];
+   api.changeConsultationMonth(1);
+   const future=[consult.scrollTop,todo.scrollTop,document.querySelector('.pcAcademyConsultMonthLabel').textContent];
+   consult.scrollTop=230;
+   api.renderDashboard();
+   const futureAfter=[consult.scrollTop,document.querySelector('.pcAcademyConsultMonthLabel').textContent];
+   return {initial,preserved,unchanged,sameNodes,draft,selection,future,futureAfter};
+  });
+  assert.ok(result.initial.every(x=>x>0));assert.deepEqual(result.preserved,result.initial);
+  assert.equal(result.unchanged,true);assert.equal(result.sameNodes,true);
+  assert.equal(result.draft,'작성 중인 업무');assert.deepEqual(result.selection,[2,4]);
+  assert.equal(result.future[0],0);assert.equal(result.future[1],result.initial[0]);
+  assert.equal(result.futureAfter[0],230);assert.equal(result.futureAfter[1],result.future[2]);
+ }finally{await browser.close();}
+});
