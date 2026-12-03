@@ -71,3 +71,48 @@ test('PC consultation panel retains fixed height and scrolls its student list', 
   assert.match(css, /\.pcAcademyConsultationList\{[^}]*flex:1 1 auto;min-height:0;overflow-y:auto/);
   assert.doesNotMatch(css, /\.pcAcademyDetailPanel\{position:static;min-height:auto;max-height:none;\}/);
 });
+
+
+test('PC consultation month navigation remains read-only and crosses the year boundary', async () => {
+  const now = new Date();
+  const panel = {innerHTML:''};
+  const enrolled = new Date(now.getFullYear(), now.getMonth()-12, 1);
+  const student = {id:'test-student',name:'월조회학생',type:'kinder'};
+  const statOnly = {...student,id:'stat',name:'통계학생',is_stat_only:true};
+  const state = {section:'academy',academyFilter:'all',searchValues:{academy:''}};
+  const requests = [];
+  const window = {OlliPcCore:{state,renderContext(){}},OlliConsultationServer:{
+    getPrimaryTask(_student,_months,date){return {key:'task-'+date.getFullYear()+'-'+date.getMonth()};},
+    getCacheKey(_academy,task){return task?.key||'';},
+    readCachedStatus(){return null;},
+    async checkSummaryStatus(_student,task){requests.push(task.key);return {status:'ready'};}
+  }};
+  const context = {window,Date,console,document:{getElementById:id=>id==='pcAcademyDetailPanel'?panel:null,querySelectorAll:()=>[]},
+    getAcademyManagementStudentsForStats:()=>[student,statOnly],
+    getThisMonthConsultationDueStudents:()=>[student],
+    getDueConsultationRuleLabelsForStudent:()=>['12개월마다'],
+    getConsultationDueTasksForStudent:()=>[{label:'12개월마다'}],
+    getStudentEnrollmentDateForStats:()=>enrolled};
+  vm.createContext(context);
+  vm.runInContext(consultationCore,context);vm.runInContext(managementUI,context);
+  const api=window.OlliPcStudentManagement;
+  api.renderConsultationPanel();
+  assert.match(panel.innerHTML,/이번 달 상담이 필요한 학생/);
+  assert.doesNotMatch(panel.innerHTML,/이번 달 종합피드백 생성/);
+  const requestCount=requests.length;
+  api.changeConsultationMonth(1);
+  assert.match(panel.innerHTML,/월조회학생/);
+  assert.doesNotMatch(panel.innerHTML,/통계학생/);
+  assert.match(panel.innerHTML,/pcAcademyConsultFuture">예정/);
+  assert.equal(requests.length,requestCount);
+  const next=new Date(now.getFullYear(),now.getMonth()+1,1);
+  assert.ok(panel.innerHTML.includes(next.getFullYear()+'년 '+(next.getMonth()+1)+'월'));
+  api.changeConsultationMonth(-1);
+  api.changeConsultationMonth(-1);
+  const prev=new Date(now.getFullYear(),now.getMonth()-1,1);
+  assert.ok(panel.innerHTML.includes(prev.getFullYear()+'년 '+(prev.getMonth()+1)+'월'));
+  assert.match(panel.innerHTML,/recordAcademyRuleChip">11개월/);
+  assert.ok(requests.includes('task-'+prev.getFullYear()+'-'+prev.getMonth()));
+  api.changeConsultationMonth(0);
+  assert.match(panel.innerHTML,/이번 달 상담이 필요한 학생/);
+});

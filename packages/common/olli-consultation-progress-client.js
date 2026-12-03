@@ -40,10 +40,10 @@
   function summaryMonthsForTask(task) {
     return task?.ruleKey==='after_1'?1:task?.ruleKey==='after_3'?3:task?.ruleKey==='every_6'?6:12;
   }
-  function primaryTask(student,requestedMonths=0) {
+  function primaryTask(student,requestedMonths=0,referenceDate) {
     const taskLoader=global.getConsultationDueTasksForStudent;
     if(typeof taskLoader!=='function')return null;
-    let tasks=(taskLoader(student)||[]).filter(t=>t?.key&&VALID_TASK_RULES.has(t.ruleKey));
+    let tasks=(taskLoader(student,referenceDate)||[]).filter(t=>t?.key&&VALID_TASK_RULES.has(t.ruleKey));
     const months=Number(requestedMonths)||0;
     if(months)tasks=tasks.filter(t=>summaryMonthsForTask(t)===months);
     // Newest due month wins. Annual reviews take priority if multiple rules
