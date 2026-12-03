@@ -629,9 +629,9 @@ async function runAcademyConsultationSummaryAutoCheck() {
         if (!sameAcademy()) break;
         window.OlliPcStudentManagement?.applyConsultationInspection?.(student,task,result,academyId);
         const status = result.status === 'ready'?'ready':'insufficient';
-        if(status==='generating') pendingGeneration = true;
+        if(result.status==='generating') pendingGeneration = true;
         // 서버에서 '생성중'이라도 이미 저장된 준비완료 기록을 가리지 않습니다.
-        if (status !== 'generating' || getAcademyConsultationSummaryItem(student, summaryMonths).status !== 'ready') {
+        if (result.status !== 'generating' || getAcademyConsultationSummaryItem(student, summaryMonths).status !== 'ready') {
           setAcademyConsultationSummaryItem(key,{
             status,feedbackId:status==='ready'?result.feedbackId:null,
             mode:result.mode||'',content:status==='ready'?String(result.content||''):'',

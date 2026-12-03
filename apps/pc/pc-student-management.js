@@ -391,7 +391,8 @@
         if(!task?.key||!core?.checkSummaryStatus)
           throw new Error('상담 공통 서버 조회를 준비하지 못했습니다.');
         const material=inspectedMaterial || await core.checkSummaryStatus(student,task);
-        const status=material.status;
+        const status=material.status === 'generating' ? 'insufficient' : material.status;
+        if (material.status === 'generating' && (consultationStatusCache.get(key)||global.OlliConsultationServer?.readCachedStatus?.(key))?.status === 'ready') return material;
         let hasLegacyCandidate=false;
         // Inspecting a consultation only verifies whether its summary was linked.
         // The status "insufficient" does NOT imply a linkable historical record.
@@ -444,6 +445,7 @@
     if (!task?.key || visibleTask?.key !== task.key || !isCurrentConsultationMonth(referenceDate)) return;
     const key = consultationStatusKey(student, labels, referenceDate);
     const previous = consultationStatusCache.get(key);
+    if (material.status === 'generating' && previous?.status === 'ready') return;
     if (material.status === 'ready') {
       if (previous?.status !== 'ready') updateConsultationStatusChip(student, labels, 'ready', material.reason || '', false, referenceDate, key);
     } else if (previous?.status !== 'insufficient') {
@@ -530,6 +532,11 @@
     renderTodoCard();
     renderConsultationPanel(due);
     bindRows();
+    // A new academy needs its own work data even when it is opened via cached-view navigation.
+    if (academyChanged) {
+      loadServerTodos({ render:true }).catch(() => {});
+      loadMaterialOrders({ render:true }).catch(() => {});
+    }
   }
 
   // Completed items remain reversible for 24 hours; historical records stay on the server.
@@ -592,8 +599,9 @@
     const form = '<form class="pcAcademyTodoForm" onsubmit="pcAddAcademyTodo(event)"><input id="pcAcademyTodoInput" type="text" maxlength="80" autocomplete="off" placeholder="할 일을 입력해 주세요"><button type="submit">추가</button></form>';
     const existingList = host.querySelector?.('.pcAcademyTodoList');
     if (!existingList) {
-      host.innerHTML = header + form + '<div class="pcAcademyTodoList"></div>';
-      updateMarkup(host.querySelector?.('.pcAcademyTodoList'), rows);
+      host.innerHTML = header + form + '<div class="pcAcademyTodoList">'+rows+'</div>';
+      const newList = host.querySelector?.('.pcAcademyTodoList');
+      if (newList) renderedMarkup.set(newList, rows);
     } else {
       const existingHeader = host.querySelector('.pcAcademyTodoHeader');
       const headerKey = recurringButton+'|'+remaining;
@@ -766,8 +774,8 @@
     if (!context.academyId || !context.sessionToken) {
       const now = new Date().toISOString();
       const next = [{ id: 'todo_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2, 7), text, completed: false, created_at: now, completed_at: '' }, ...legacyTodos()];
-      if (input) input.value = '';
       await persistTodos(next);
+      if (input) input.value = '';
       renderTodoCard();
       setTimeout(() => document.getElementById('pcAcademyTodoInput')?.focus(), 0);
       return;
@@ -853,9 +861,12 @@
     selectedConsultationMonth = null;
     app.showRecordRoomImmediately('academy');
     app.updateRecordLayout();
+    const sameAcademy = renderedAcademyId === (typeof getOlliCurrentAcademyId === 'function' ? getOlliCurrentAcademyId() : '');
     renderDashboard();
-    loadServerTodos({ render:true }).catch(() => {});
-    loadMaterialOrders({ render:true }).catch(() => {});
+    if (sameAcademy) {
+      loadServerTodos({ render:true }).catch(() => {});
+      loadMaterialOrders({ render:true }).catch(() => {});
+    }
     refreshVisibleConsultationStatuses();
     // 통계는 서버를 직접 조회하며 학생 목록 로컬 캐시를 수정하지 않습니다.
     refreshServerStats();
@@ -919,8 +930,6 @@
     dashboard.__olliPcStudentManagementObserver.observe(dashboard, { childList: true, subtree: true });
     if (typeof currentRecordView !== 'undefined' && currentRecordView === 'academy') {
       renderDashboard();
-      loadServerTodos({render:true}).catch(()=>{});
-      loadMaterialOrders({render:true}).catch(()=>{});
     }
   }
 
