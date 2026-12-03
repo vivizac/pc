@@ -1544,6 +1544,19 @@
     return `<div class="olliTtCell ${division} merged halfHour${holiday ? ' holiday' : ''}" ${attrs}>${teacherHead}${cellContentsHtml(division, date, time, '', memo)}</div>`;
   }
 
+  function isPickupAbsentToday(item, date, classTime) {
+    if (!isToday(date) || !clean(item.student_id)) return false;
+    const matchesStudent = (row) => clean(row.student_id) === clean(item.student_id);
+    const divisions = ['elementary', 'kinder'];
+    const regular = divisions.flatMap((division) => slotRegulars(division, date, classTime, '')).filter(matchesStudent);
+    if (!regular.length || regular.some((row) => temporaryMoveSource(row, date, oneTimeSessions()))) return false;
+    // A real makeup or trial at this slot still needs its transport.
+    if (divisions.some((division) => slotMakeups(division, date, classTime, '').some(matchesStudent))) return false;
+    return regular.every((row) => timetableAttendanceSessionStatus(
+      row.student_id, date, Number(row.time_slot), classGroupOf(row), 'regular'
+    ) === 'absent');
+  }
+
   function pickupCellHtml(date, classTime) {
     // Do not show both a real source card and a ghost on earlier weekdays
     // within the same transition week.
@@ -1564,7 +1577,8 @@
         .some((source) => clean(source.target_pickup_id) === clean(item.id)
           && isMoveTransitionWeek(source.move_effective_date, date));
       const newCardClass = isTimetableNewCard('pickups', item.id) ? ' olliTtNewCard' : '';
-      return `<div draggable="true" data-tt-drag-kind="pickup" data-tt-drag-id="${esc(item.id)}" data-tt-drag-date="${dateKey(date)}" class="olliTtPickupCard${newCardClass}${movedTarget ? ' olliTtMovedTarget' : ''}" data-tt-pickup-manage="${esc(item.id)}" data-tt-pickup-date="${dateKey(date)}"><strong class="olliTtPickupStudentName"><span>${esc(item.student_name)}</span>${dropoffMark}</strong><span>${esc(pickupKind + pickupPlace)} ${esc(pickupTime)}</span></div>`;
+      const pickupAbsent = isPickupAbsentToday(item, date, classTime);
+      return `<div draggable="true" data-tt-drag-kind="pickup" data-tt-drag-id="${esc(item.id)}" data-tt-drag-date="${dateKey(date)}" class="olliTtPickupCard${newCardClass}${movedTarget ? ' olliTtMovedTarget' : ''}${pickupAbsent ? ' olliTtPickupAbsent' : ''}"${pickupAbsent ? ' title="오늘 결석 · 픽업 제외"' : ''} data-tt-pickup-manage="${esc(item.id)}" data-tt-pickup-date="${dateKey(date)}"><strong class="olliTtPickupStudentName"><span>${esc(item.student_name)}</span>${dropoffMark}</strong><span>${esc(pickupKind + pickupPlace)} ${esc(pickupTime)}</span></div>`;
     }).join('');
     const movedSourceHtml = sourceGhosts.map((item) => {
       const onlyDropoff = item.is_dropoff === true;
@@ -3712,6 +3726,7 @@
     }
     const card = button.closest('.olliTtStudent');
     const wasAttended = !!(card && card.classList.contains('attended'));
+    const wasAbsent = !!(card && card.classList.contains('absent'));
     if (wasAttended) {
       const student = studentById(button.dataset.studentId);
       const studentName = clean(student && student.name) || clean(button.textContent) || '학생';
@@ -3755,6 +3770,7 @@
         );
         card.classList.toggle('attended', resolvedStatus === 'present' || resolvedStatus === 'makeup');
         card.classList.toggle('absent', resolvedStatus === 'absent');
+        if (wasAbsent !== (resolvedStatus === 'absent')) renderTimetable();
       }
     } catch (error) {
       if (card) {
