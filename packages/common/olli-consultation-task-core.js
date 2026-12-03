@@ -110,11 +110,10 @@ function consultationSecondMonday(year, monthIndex){
   const first=new Date(year,monthIndex,1);
   return new Date(year,monthIndex,1+((1-first.getDay()+7)%7)+7);
 }
-function consultationFirstEligibleMonth(enrolled,firstLessonDate){
+function consultationFirstEligibleMonth(enrolled){
   if(!(enrolled instanceof Date)||Number.isNaN(enrolled.getTime()))return null;
-  const lesson=firstLessonDate instanceof Date&&!Number.isNaN(firstLessonDate.getTime())&&firstLessonDate>=enrolled
-    ?firstLessonDate:enrolled;
-  const threeWeeks=new Date(lesson.getFullYear(),lesson.getMonth(),lesson.getDate()+21);
+  // Student registration is authoritative. Timetable effective dates are not enrollment.
+  const threeWeeks=new Date(enrolled.getFullYear(),enrolled.getMonth(),enrolled.getDate()+21);
   let due=new Date(enrolled.getFullYear(),enrolled.getMonth()+1,1);
   while(consultationSecondMonday(due.getFullYear(),due.getMonth())<threeWeeks){
     due=new Date(due.getFullYear(),due.getMonth()+1,1);
@@ -176,7 +175,7 @@ function calculateOlliConsultationTasks(student, context = {}){
     if (!activeKeys.has(option.key)) return;
     if (option.type === 'once') {
       const dueDate=option.key==='after_1'
-        ?consultationFirstEligibleMonth(enrolled,context.firstLessonDate)
+        ?consultationFirstEligibleMonth(enrolled)
         :consultationAddMonths(enrolled,option.month);
       if(dueDate)pushTask(option,dueDate,option.month);
       return;

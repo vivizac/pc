@@ -223,8 +223,8 @@ function getOlliConsultationRulesLabel(type){
   return `초등부 ${elementary} / 유치부 ${kinder}`;
 }
 
-// Academy-scoped, read-only calendar facts used by the shared consultation
-// policy. No student feedback or schedule state is written here.
+// Compatibility read for existing PC/mobile callers. The server now returns
+// registration dates; consultation calculation below uses the student profile.
 const olliConsultationFirstLessonsByAcademy=new Map();
 const olliConsultationFirstLessonInFlight=new Map();
 async function loadOlliConsultationFirstLessonsFromServer(){
@@ -240,7 +240,7 @@ async function loadOlliConsultationFirstLessonsFromServer(){
     if(JSON.stringify(previous||{})!==JSON.stringify(dates))refreshOlliConsultationViews();
     return true;
   })().catch(error=>{
-    console.warn('상담 첫 수업일 확인 실패:',error);
+    console.warn('상담 등록일 확인 실패:',error);
     return false;
   }).finally(()=>olliConsultationFirstLessonInFlight.delete(academyId));
   olliConsultationFirstLessonInFlight.set(academyId,promise);
@@ -250,11 +250,6 @@ function getConsultationDueTasksForStudent(student, referenceDate = new Date()){
   if (getStudentStatus(student) !== 'active') return [];
   return calculateOlliConsultationTasks(student, {
     enrolled: getStudentEnrollmentDateForStats(student),
-    firstLessonDate:(()=>{
-      const academyId=ensureOlliConsultationContext();
-      const raw=olliConsultationFirstLessonsByAcademy.get(academyId)?.[String(student?.id||'')];
-      return /^20\d{2}-\d{2}-\d{2}$/.test(String(raw||''))?new Date(raw+'T00:00:00'):null;
-    })(),
     now: referenceDate,
     rules: getOlliConsultationRules(student?.type)
   });
