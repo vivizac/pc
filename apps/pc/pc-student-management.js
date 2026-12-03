@@ -622,9 +622,9 @@
   // 상담 대상 여부와 상담 피드백 범위는 규칙을 따르되, 학생 카드에는 실제 재원 개월 수를 표시합니다.
   function consultationTenureChips(student, dueLabels, referenceDate = new Date()) {
     try {
-      const enrolled = typeof getStudentEnrollmentDateForStats === 'function'
-        ? getStudentEnrollmentDateForStats(student)
-        : null;
+      const enrolled = typeof getOlliConsultationBasisDate === 'function'
+        ? getOlliConsultationBasisDate(student)
+        : (typeof getStudentEnrollmentDateForStats === 'function' ? getStudentEnrollmentDateForStats(student) : null);
       const elapsedMonths = typeof monthsBetweenByCalendar === 'function'
         ? monthsBetweenByCalendar(enrolled, referenceDate)
         : NaN;
@@ -689,7 +689,7 @@
       // Verify access to the server registration-date data before the batch.
       if(typeof global.loadOlliConsultationFirstLessonsFromServer!=='function'
         || !await global.loadOlliConsultationFirstLessonsFromServer())
-        throw new Error('학생 등록일을 서버에서 확인할 수 없습니다.');
+        throw new Error('상담 기준일을 서버에서 확인할 수 없습니다.');
       const due=consultationStudents();
       if(!due.length){alert('이번 달 상담예정학생이 없습니다.');return;}
       if(!global.OlliConsultationServer?.generateDueSummaries)
