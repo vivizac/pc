@@ -550,7 +550,8 @@
     return inactive && studentStatus(inactive) === 'paused' ? inactive : null;
   }
   function isReservedPausedEnrollment(item) {
-    return clean(item?.student_status) === 'paused' || studentStatus(studentByAnyId(item?.student_id)) === 'paused';
+    const authoritative = clean(item?.student_status);
+    return authoritative ? authoritative === 'paused' : studentStatus(studentByAnyId(item?.student_id)) === 'paused';
   }
   function divisionOf(student) { return clean(student && (student.type || student.division)) === 'kinder' ? 'kinder' : 'elementary'; }
   function divisionLabel(division) { return division === 'kinder' ? '유치부' : '초등부'; }
@@ -1351,7 +1352,7 @@
     const request = service.loadWeek(week).then((data) => {
       if (currentSyncAcademyId() !== academyId || capacityAcademyId !== academyId) return;
       capacityWeeks.set(week, data);
-      if (state.dialog && state.dialog.kind === 'move'
+      if (state.dialog && state.dialog.kind === 'regularSettings'
         && (dateKey(mondayOf(state.dialog.effectiveDate)) === week
           || scheduledMoveRows(state.dialog.studentId).some((change) => dateKey(mondayOf(change.effective_date)) === week))) renderDialog();
     }).catch((error) => {
@@ -1506,13 +1507,14 @@
       const sessionKey = dateKey(date);
       const currentDayKey = todayKey();
       const rosterStudent = studentByAnyId(item.student_id);
-      const pausedFrom = clean(item.paused_at || (rosterStudent && rosterStudent.paused_at)).slice(0, 10);
+      const pausedFrom = lifecycleDateKey(item.paused_at || (rosterStudent && rosterStudent.paused_at));
       const pausedStudent = isReservedPausedEnrollment(item) && (!pausedFrom || sessionKey >= pausedFrom);
       const absent = sessionKey === currentDayKey && attendanceStatus === 'absent';
       const mutedAbsence = sessionKey !== currentDayKey && attendanceStatus === 'absent';
       const attended = isToday(date) && attendanceStatus === 'present';
       const secondSessionMark = isSecondWeeklySession(item, date) ? '<strong class="olliTtSecondSessionMark" aria-label="주 2회차">▲</strong>' : '';
-      const pauseBadge = pausedStudent ? '<span class="olliTtPauseBadge">휴원</span>' : '';
+      const pendingLabel = clean(item.lifecycle_effective_date) && sessionKey >= clean(item.lifecycle_effective_date) ? ({paused:'휴원 예정',withdrawn:'퇴원 예정',active:'재등록 예정'})[clean(item.lifecycle_pending_status)] : '';
+      const pauseBadge = pendingLabel ? `<span class="olliTtPauseBadge">${esc(pendingLabel)}</span>` : (pausedStudent ? '<span class="olliTtPauseBadge">휴원</span>' : '');
       const newCardClass = isTimetableNewCard('enrollments', item.id, date) ? ' olliTtNewCard' : '';
       // The corner N badge is painted by the card itself, not inside the name.
       const studentNameHtml = movedTarget ? `<span class="olliTtMovedTargetName">${esc(item.student_name)}</span>` : esc(item.student_name);
@@ -2148,7 +2150,7 @@
     const entry = event.target.closest('[data-tt-entry]');
     if (entry) {
       event.stopPropagation();
-      if (entry.dataset.ttEntry === 'regular') openMove(entry.dataset.studentId, entry.dataset.enrollmentId, entry.dataset.sessionDate);
+      if (entry.dataset.ttEntry === 'regular') openRegularCardSettings(entry.dataset.studentId, entry.dataset.enrollmentId, entry.dataset.sessionDate);
       else if (entry.dataset.ttEntry === 'wait') openWait(entry.dataset.waitlistId, entry.dataset.sessionDate);
       else if (entry.dataset.ttEntry === 'makeup') openMakeup(entry.dataset.makeupId);
       return;
@@ -2248,259 +2250,183 @@
     card.style.top = Math.max(margin, Math.min(top, viewportHeight - rect.height - margin)) + 'px';
   }
 
+  let lifecycleDraft = null;
+  let lifecycleBusy = false;
+  const lifecycleLabels = { active:'재등록', paused:'휴원', withdrawn:'퇴원' };
+  function validLifecycleDate(value) {
+    const key = clean(value);
+    return /^\d{4}-\d{2}-\d{2}$/.test(key) && dateKey(parseDate(key)) === key;
+  }
+  function lifecycleDateKey(value) {
+    const str = clean(value);
+    if (!str) return '';
+    if (validLifecycleDate(str)) return str;
+    const date = new Date(str);
+    if (!Number.isFinite(date.getTime())) return '';
+    const parts = new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(date);
+    const val = type => parts.find(p=>p.type===type)?.value||'';
+    return val('year')+'-'+val('month')+'-'+val('day');
+  }
+
   function ensureSidebarStudentActionMenu() {
     let overlay = document.getElementById('olliTtStudentActionOverlay');
     if (overlay) return overlay;
     overlay = document.createElement('div');
     overlay.id = 'olliTtStudentActionOverlay';
     overlay.className = 'olliTtStudentActionOverlay';
-    overlay.setAttribute('aria-hidden', 'true');
-    overlay.innerHTML = `
-      <div class="olliTtStudentActionCard" role="dialog" aria-modal="true" aria-labelledby="olliTtStudentActionTitle">
-        <div data-tt-student-action-main>
-          <div class="olliTtStudentActionTitle" id="olliTtStudentActionTitle">학생 관리</div>
-          <button type="button" class="olliTtStudentActionBtn" data-tt-student-action="active">
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 12h12"></path><path d="M12 6v12"></path></svg>
-            <span>재등록</span>
-          </button>
-          <button type="button" class="olliTtStudentActionBtn" data-tt-student-action="paused">
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 5v14"></path><path d="M14 5v14"></path></svg>
-            <span>휴원</span>
-          </button>
-          <button type="button" class="olliTtStudentActionBtn" data-tt-student-action="withdrawn">
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"></path><path d="M4 12h10"></path><path d="M16 5h3a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-3"></path></svg>
-            <span>퇴원</span>
-          </button>
-          <button type="button" class="olliTtStudentActionBtn danger" data-tt-student-action="delete">
-            <svg aria-hidden="true" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>
-            <span>삭제</span>
-          </button>
-          <button type="button" class="olliTtStudentActionCancelBtn" data-tt-student-action-close>취소</button>
-        </div>
-        <div class="olliTtPauseChoice" data-tt-pause-choice hidden>
-          <div class="olliTtStudentActionTitle" data-tt-pause-title>휴원</div>
-          <div class="olliTtPauseChoiceGuide">휴원 중에도 현재 수업 자리를 비워둘 수 있어요.<br>짧은 휴원이라면 자리를 유지해야 다른 학생이 등록되지 않습니다.</div>
-          <button type="button" class="olliTtPauseChoiceBtn" data-tt-pause-schedule="keep">
-            <strong>시간표 유지</strong><span>현재 요일·시간을 그대로 예약해 둡니다.</span>
-          </button>
-          <button type="button" class="olliTtPauseChoiceBtn remove" data-tt-pause-schedule="remove">
-            <strong>시간표에서 삭제</strong><span>오늘부터 정규수업 자리를 비웁니다.</span>
-          </button>
-          <button type="button" class="olliTtStudentActionCancelBtn" data-tt-pause-choice-cancel>취소</button>
-        </div>
-      </div>`;
-    overlay.addEventListener('click', (event) => {
-      if (event.target === overlay || event.target.closest('[data-tt-student-action-close]') || event.target.closest('[data-tt-pause-choice-cancel]')) {
-        closeSidebarStudentActionMenu();
-        return;
-      }
-      const pauseButton = event.target.closest('[data-tt-pause-schedule]');
-      if (pauseButton) {
-        applyPausedStudentChoice(pauseButton.dataset.ttPauseSchedule);
-        return;
-      }
-      const actionButton = event.target.closest('[data-tt-student-action]');
-      if (actionButton) runSidebarStudentAction(actionButton.dataset.ttStudentAction);
+    overlay.setAttribute('aria-hidden','true');
+    overlay.innerHTML = '<div class="olliTtStudentActionCard" role="dialog" aria-modal="true" aria-labelledby="olliTtStudentActionTitle"><div data-tt-lifecycle-body></div></div>';
+    overlay.addEventListener('click',event => {
+      if (lifecycleBusy) return;
+      if (event.target===overlay || event.target.closest('[data-tt-student-action-close]')) {closeSidebarStudentActionMenu();return;}
+      const back=event.target.closest('[data-tt-lifecycle-back]');
+      if(back){lifecycleDraft.action='';renderSidebarLifecycle();return;}
+      const action=event.target.closest('[data-tt-student-action]');
+      if(action&&!action.disabled){runSidebarStudentAction(action.dataset.ttStudentAction);return;}
+      const scope=event.target.closest('[data-tt-pause-schedule]');
+      if(scope&&!scope.disabled){saveDatedStudentStatus(scope.dataset.ttPauseSchedule==='remove');return;}
+      const save=event.target.closest('[data-tt-lifecycle-save]');
+      if(save&&!save.disabled){saveDatedStudentStatus(lifecycleDraft?.action==='withdrawn');return;}
+      const cancel=event.target.closest('[data-tt-lifecycle-cancel]');
+      if(cancel&&!cancel.disabled)cancelDatedStudentStatus();
     });
-    overlay.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') closeSidebarStudentActionMenu();
+    overlay.addEventListener('input',event=>{
+      if(event.target.matches('[data-tt-lifecycle-date]')&&lifecycleDraft) lifecycleDraft.date=event.target.value;
     });
+    overlay.addEventListener('keydown',event=>{if(event.key==='Escape'&&!lifecycleBusy)closeSidebarStudentActionMenu();});
     document.body.appendChild(overlay);
-    global.addEventListener('resize', positionSidebarStudentActionMenu);
-    document.addEventListener('scroll', (event) => {
-      if (!overlay.contains(event.target)) positionSidebarStudentActionMenu();
-    }, true);
-    if (typeof ResizeObserver !== 'undefined') {
-      const observer = new ResizeObserver(positionSidebarStudentActionMenu);
-      observer.observe(overlay.querySelector('.olliTtStudentActionCard'));
-    }
+    global.addEventListener('resize',positionSidebarStudentActionMenu);
+    document.addEventListener('scroll',event=>{if(!overlay.contains(event.target))positionSidebarStudentActionMenu();},true);
+    if(typeof ResizeObserver!=='undefined')new ResizeObserver(positionSidebarStudentActionMenu).observe(overlay.querySelector('.olliTtStudentActionCard'));
     return overlay;
   }
 
-  function resetSidebarStudentActionMenuView(overlay, student) {
-    if (!overlay) return;
-    const main = overlay.querySelector('[data-tt-student-action-main]');
-    const choice = overlay.querySelector('[data-tt-pause-choice]');
-    if (main) main.hidden = false;
-    if (choice) choice.hidden = true;
-    const title = overlay.querySelector('#olliTtStudentActionTitle');
-    if (title) title.textContent = `${clean(student && student.name) || '학생'} 관리`;
+  function renderSidebarLifecycle() {
+    const draft=lifecycleDraft;
+    const overlay=ensureSidebarStudentActionMenu();
+    const host=overlay.querySelector('[data-tt-lifecycle-body]');
+    if(!draft||!host)return;
+    const title=`<div class="olliTtStudentActionTitle" id="olliTtStudentActionTitle">${esc(draft.name)} ${esc(lifecycleLabels[draft.action]||'관리')}</div>`;
+    const close='<button type="button" class="olliTtStudentActionCancelBtn" data-tt-student-action-close>닫기</button>';
+    const disabled=lifecycleBusy?' disabled':'';
+    if(!draft.server){
+      host.innerHTML=title+`<div class="olliTtPauseChoiceGuide">${esc(draft.error||'서버 학생 상태 확인 중…')}</div>`+close;
+    }else if(draft.server.pending){
+      const p=draft.server.pending;
+      host.innerHTML=title+`<div class="olliTtPauseChoiceGuide"><strong>${esc(lifecycleLabels[p.target_status])} ${p.state==='blocked'?'처리 보류':'예약'}</strong><br>${esc(p.effective_date)}${p.target_status==='paused'?(p.release_seats?' · 자리 비우기':' · 자리 유지'):''}${p.message?'<br>'+esc(p.message):''}</div><button type="button" class="olliTtStudentActionBtn danger" data-tt-lifecycle-cancel${disabled}>예약 취소</button>`+close;
+    }else if(!draft.action){
+      const status=draft.server.status;
+      const actions=[['paused','휴원'],['withdrawn','퇴원'],['active','재등록']].map(([target,label])=>`<button type="button" class="olliTtStudentActionBtn${target==='withdrawn'?' danger':''}" data-tt-student-action="${target}"${lifecycleBusy||status===target||(status==='withdrawn'&&target==='paused')?' disabled':''}>${label}</button>`).join('');
+      host.innerHTML=title+actions+(draft.cardAction?'':'<button type="button" class="olliTtStudentActionBtn danger" data-tt-student-action="delete">삭제</button>')+close;
+    }else{
+      const action=draft.action;
+      const guide=action==='paused'?'휴원 시작일을 선택하고 정규수업 자리를 유지할지 선택해 주세요.':action==='withdrawn'?'퇴원 시작일부터 정규수업 자리를 비웁니다. 기존 수업·출석·피드백 기록은 삭제하지 않습니다.':'재등록일부터 재원으로 전환합니다. 휴원 중 유지한 정규수업 자리는 그대로 사용하고, 퇴원 또는 자리 제거 후에는 수업칸에서 새로 등록합니다.';
+      const buttons=action==='paused'?`<button type="button" class="olliTtPauseChoiceBtn" data-tt-pause-schedule="keep"${disabled}><strong>시간표 유지</strong><span>현재 정규수업 자리를 유지합니다.</span></button><button type="button" class="olliTtPauseChoiceBtn remove" data-tt-pause-schedule="remove"${disabled}><strong>시간표에서 삭제</strong><span>선택한 날짜부터 정규수업 자리를 비웁니다.</span></button>`:`<button type="button" class="olliTtStudentActionBtn${action==='withdrawn'?' danger':''}" data-tt-lifecycle-save${disabled}>${esc(lifecycleLabels[action])} 저장</button>`;
+      host.innerHTML=title+`<label class="olliTtLifecycleDate"><span>${esc(lifecycleLabels[action])} 적용일</span><input type="date" data-tt-lifecycle-date value="${esc(draft.date)}"${disabled}></label><div class="olliTtPauseChoiceGuide">${guide}<br>미래 날짜는 예약으로 저장되며 그 날짜가 되기 전에는 상태와 자리를 변경하지 않습니다.</div>`+(draft.error?`<div class="olliTtPauseChoiceGuide" role="alert">${esc(draft.error)}</div>`:'')+buttons+'<button type="button" class="olliTtStudentActionCancelBtn" data-tt-lifecycle-back>뒤로</button>'+close;
+    }
+    positionSidebarStudentActionMenu();
   }
 
   function closeSidebarStudentActionMenu() {
-    state.sidebarActionStudentId = '';
-    sidebarStudentActionAnchor = null;
-    const overlay = document.getElementById('olliTtStudentActionOverlay');
-    if (!overlay) return;
-    overlay.classList.remove('show', 'anchored');
-    overlay.setAttribute('aria-hidden', 'true');
-    document.querySelectorAll('[data-tt-roster-actions][aria-expanded="true"]').forEach((button) => button.setAttribute('aria-expanded', 'false'));
+    if(lifecycleBusy)return;
+    lifecycleDraft=null;
+    state.sidebarActionStudentId='';
+    sidebarStudentActionAnchor=null;
+    const overlay=document.getElementById('olliTtStudentActionOverlay');
+    if(!overlay)return;
+    overlay.classList.remove('show','anchored');
+    overlay.setAttribute('aria-hidden','true');
+    document.querySelectorAll('[data-tt-roster-actions][aria-expanded="true"]').forEach(button=>button.setAttribute('aria-expanded','false'));
   }
 
-  function openSidebarStudentActionMenu(studentId, event) {
-    event?.preventDefault?.();
-    event?.stopPropagation?.();
-    const student = studentByAnyId(studentId);
-    if (!student) return;
-    state.sidebarActionStudentId = clean(studentId);
-    const overlay = ensureSidebarStudentActionMenu();
-    resetSidebarStudentActionMenuView(overlay, student);
-    sidebarStudentActionAnchor = event?.target?.closest?.('[data-tt-roster-actions]')
-      || Array.from(document.querySelectorAll('[data-tt-roster-actions]')).find((button) => clean(button.dataset.ttRosterActions) === state.sidebarActionStudentId)
-      || null;
-    overlay.classList.toggle('anchored', !!sidebarStudentActionAnchor);
-    overlay.classList.add('show');
-    overlay.setAttribute('aria-hidden', 'false');
-    positionSidebarStudentActionMenu();
-    document.querySelectorAll('[data-tt-roster-actions]').forEach((button) => {
-      button.setAttribute('aria-expanded', clean(button.dataset.ttRosterActions) === state.sidebarActionStudentId ? 'true' : 'false');
-    });
-    requestAnimationFrame(() => overlay.querySelector('[data-tt-student-action]')?.focus?.({ preventScroll: true }));
-  }
-
-  function openPauseScheduleChoice(student) {
-    const overlay = ensureSidebarStudentActionMenu();
-    const main = overlay.querySelector('[data-tt-student-action-main]');
-    const choice = overlay.querySelector('[data-tt-pause-choice]');
-    if (main) main.hidden = true;
-    if (choice) choice.hidden = false;
-    const title = overlay.querySelector('[data-tt-pause-title]');
-    if (title) title.textContent = `${clean(student && student.name) || '학생'} 휴원`;
-    positionSidebarStudentActionMenu();
-    requestAnimationFrame(() => overlay.querySelector('[data-tt-pause-schedule="keep"]')?.focus?.({ preventScroll: true }));
-  }
-
-  function futureOrCurrentStudentEnrollments(studentId) {
-    const today = todayKey();
-    return studentEnrollments(studentId).filter((item) => {
-      const start = clean(item && item.effective_from);
-      const end = clean(item && item.effective_to);
-      return !end || end >= today || (start && start >= today);
-    });
-  }
-
-  async function removeStudentTimetableForPause(studentId) {
-    const today = todayKey();
-    // The action may originate from the personality roster while the timetable is not mounted.
-    const currentWeek = dateKey(mondayOf(new Date()));
-    const freshWeek = await service.loadWeek(currentWeek);
-    if (freshWeek) {
-      state.data = freshWeek;
-      state.dataWeek = currentWeek;
-    }
-    const rows = futureOrCurrentStudentEnrollments(studentId);
-    if (!rows.length) return { removed: 0, cancelledChanges: 0 };
-
-    const scheduled = changes().filter((item) => clean(item.student_id) === clean(studentId) && clean(item.status) === 'scheduled');
-    const targetEnrollmentIds = new Set(scheduled.map((item) => clean(item.target_enrollment_id)).filter(Boolean));
-    const cancelled = new Set();
-
-    for (const change of scheduled) {
-      const id = clean(change.id);
-      if (!id || cancelled.has(id)) continue;
-      await service.cancelChange(id);
-      cancelled.add(id);
-    }
-
-    let removed = 0;
-    for (const row of rows) {
-      const enrollmentId = clean(row.id);
-      if (!enrollmentId || targetEnrollmentIds.has(enrollmentId)) continue;
-      const start = clean(row.effective_from);
-      const removalDate = start && start > today ? start : today;
-      await service.removeEnrollment(studentId, enrollmentId, removalDate);
-      removed += 1;
-    }
-    return { removed, cancelledChanges: cancelled.size };
-  }
-
-  async function applyPausedStudentChoice(scope) {
-    const studentId = clean(state.sidebarActionStudentId);
-    const student = studentByAnyId(studentId);
-    if (!student || (scope !== 'keep' && scope !== 'remove')) return;
-
-    const statusFn = typeof global.setStudentStatusById === 'function'
-      ? global.setStudentStatusById
-      : (typeof setStudentStatusById === 'function' ? setStudentStatusById : null);
-    if (!statusFn) {
-      alert('학생 휴원 기능을 불러오지 못했습니다.');
-      return;
-    }
-
-    closeSidebarStudentActionMenu();
+  async function openSidebarStudentActionMenu(studentId,event,options={}) {
+    event?.preventDefault?.();event?.stopPropagation?.();
+    if(lifecycleBusy)return;
+    const student=studentByAnyId(studentId);
+    if(!student)return;
+    state.sidebarActionStudentId=clean(studentId);
+    const draft={studentId:clean(studentId),name:clean(student.name),academyId:currentSyncAcademyId(),date:validLifecycleDate(options.date)?options.date:todayKey(),action:lifecycleLabels[options.action]?options.action:'',cardAction:Boolean(options.action),server:null,error:''};
+    lifecycleDraft=draft;
+    const overlay=ensureSidebarStudentActionMenu();
+    sidebarStudentActionAnchor=event?.target?.closest?.('[data-tt-roster-actions]')||null;
+    overlay.classList.toggle('anchored',!!sidebarStudentActionAnchor);
+    overlay.classList.add('show');overlay.setAttribute('aria-hidden','false');
+    if(sidebarStudentActionAnchor)sidebarStudentActionAnchor.setAttribute('aria-expanded','true');
+    renderSidebarLifecycle();
     try {
-      await statusFn(studentId, 'paused', { closeActionMenu: false });
+      const data=await service.getStudentLifecycle(draft.studentId);
+      if(lifecycleDraft!==draft||draft.academyId!==currentSyncAcademyId())return;
+      draft.server=data;
+      if(draft.action===data.status||(data.status==='withdrawn'&&draft.action==='paused'))draft.action='';
+    }catch(error){if(lifecycleDraft===draft)draft.error=clean(error?.message||error)||'학생 상태 조회 실패';}
+    if(lifecycleDraft===draft)renderSidebarLifecycle();
+  }
 
-      if (scope === 'remove') {
-        const result = await withSaving(() => removeStudentTimetableForPause(studentId));
-        if (result === null) {
-          notify(`${clean(student.name)} 학생은 휴원 처리되었지만 시간표 자리는 유지되었습니다.`);
-        } else {
-          notify(`${clean(student.name)} 학생을 휴원 처리하고 시간표에서 제외했어요.`);
-        }
-      } else {
-        notify(`${clean(student.name)} 학생을 휴원 처리하고 기존 수업 자리를 유지했어요.`);
-      }
-
-      state.sidebarInactiveOpen.paused = false;
-      await refreshStudentsFromServer({ skipLifecycleSync: true });
-      if (global.OlliPcCore?.state?.section === 'attendance') global.OlliPcAttendance?.renderList?.();
-      else {
-        renderSidebar();
-        if (state.pane === 'attendance') renderAttendanceRegister();
-        else renderTimetable();
-      }
-    } catch (error) {
-      console.error('학생 휴원 처리 실패:', error);
-      alert(error?.message || '학생 휴원 처리를 완료하지 못했습니다.');
+  async function refreshAfterDatedStatus() {
+    await refreshStudentsFromServer({skipLifecycleSync:true});
+    if(global.OlliPcCore?.state?.section==='attendance')global.OlliPcAttendance?.renderList?.();
+    if(state.active&&state.view==='schedule'){
+      if(state.pane==='attendance')await loadAttendanceRegister();
+      else {capacityWeeks.clear();await refreshWeekAfterMutation();}
     }
+  }
+
+  async function saveDatedStudentStatus(releaseSeats) {
+    const draft=lifecycleDraft;
+    if(lifecycleBusy||!draft?.server||!lifecycleLabels[draft.action]||draft.server.pending)return;
+    if(!validLifecycleDate(draft.date)){draft.error='유효한 적용 날짜를 선택해 주세요.';renderSidebarLifecycle();return;}
+    if(draft.academyId!==currentSyncAcademyId()){closeSidebarStudentActionMenu();alert('학원이 변경되었습니다. 다시 열어 주세요.');return;}
+    if(typeof global.getPendingStudentStatusMap==='function'&&global.getPendingStudentStatusMap()[draft.studentId]){
+      draft.error='이 학생의 이전 상태 저장이 아직 동기화되지 않았습니다. 동기화 완료 후 다시 시도해 주세요.';renderSidebarLifecycle();return;
+    }
+    if(!global.confirm(`${draft.name} 학생을 ${draft.date}부터 ${lifecycleLabels[draft.action]} 처리${draft.date>todayKey()?' 예약':''}할까요?`))return;
+    lifecycleBusy=true;draft.error='';renderSidebarLifecycle();
+    try {
+      const result=await service.submitStudentLifecycle({studentId:draft.studentId,targetStatus:draft.action,effectiveDate:draft.date,releaseSeats,expectedStatus:draft.server.status,expectedChangedAt:draft.server.status_changed_at||null});
+      if(draft.academyId!==currentSyncAcademyId())return;
+      if(result.state==='blocked'){
+        draft.server=await service.getStudentLifecycle(draft.studentId);
+        return;
+      }
+      const label=lifecycleLabels[draft.action];
+      lifecycleBusy=false;closeSidebarStudentActionMenu();
+      await refreshAfterDatedStatus();
+      notify(`${draft.name} 학생 ${label}${result.state==='pending'?' 예약':' 처리'}가 저장되었습니다.`);
+    }catch(error){if(lifecycleDraft===draft)draft.error=clean(error?.message||error)||'학생 상태 저장 실패';else alert(clean(error?.message||error));}
+    finally{lifecycleBusy=false;if(lifecycleDraft===draft)renderSidebarLifecycle();}
+  }
+
+  async function cancelDatedStudentStatus() {
+    const draft=lifecycleDraft;
+    if(lifecycleBusy||!draft?.server?.pending||draft.academyId!==currentSyncAcademyId())return;
+    if(!global.confirm('학생 상태 변경 예약을 취소할까요?'))return;
+    lifecycleBusy=true;renderSidebarLifecycle();
+    try{
+      await service.cancelStudentLifecycle(draft.studentId,draft.server.pending.id);
+      if(lifecycleDraft===draft&&draft.academyId===currentSyncAcademyId()){
+        draft.server=await service.getStudentLifecycle(draft.studentId);draft.action='';draft.error='';
+      }
+      notify('학생 상태 변경 예약을 취소했습니다.');
+      await refreshAfterDatedStatus();
+    }catch(error){if(lifecycleDraft===draft)draft.error=clean(error?.message||error);}
+    finally{lifecycleBusy=false;if(lifecycleDraft===draft)renderSidebarLifecycle();}
   }
 
   async function runSidebarStudentAction(action) {
-    const studentId = clean(state.sidebarActionStudentId);
-    if (!studentId) return;
-    const student = studentByAnyId(studentId);
-    if (!student) {
+    const draft=lifecycleDraft;
+    if(!draft?.server||lifecycleBusy||draft.academyId!==currentSyncAcademyId())return;
+    if(action==='delete'){
+      if(draft.server.pending){alert('학생 상태 예약을 먼저 취소해 주세요.');return;}
+      if(!global.confirm('삭제 시 통계에서 제외됩니다.\n실제 수업한 학생은 퇴원으로 처리해 주세요.'))return;
+      const deleteFn=typeof global.deleteStudentById==='function'?global.deleteStudentById:null;
+      if(!deleteFn){alert('학생 삭제 기능을 불러오지 못했습니다.');return;}
       closeSidebarStudentActionMenu();
+      try{await deleteFn(draft.studentId);await refreshAfterDatedStatus();}
+      catch(error){alert(clean(error?.message||error)||'학생 삭제 실패');}
       return;
     }
-
-    try {
-      if (action === 'paused') {
-        openPauseScheduleChoice(student);
-        return;
-      }
-
-      if (action === 'delete') {
-        const ok = confirm('삭제 시 통계에서 제외됩니다.\n실제 수업한 학생은 퇴원으로 처리해 주세요.');
-        if (!ok) return;
-        const deleteFn = typeof global.deleteStudentById === 'function'
-          ? global.deleteStudentById
-          : (typeof deleteStudentById === 'function' ? deleteStudentById : null);
-        if (!deleteFn) throw new Error('학생 삭제 기능을 불러오지 못했습니다.');
-        closeSidebarStudentActionMenu();
-        await deleteFn(studentId);
-      } else {
-        const status = action === 'withdrawn' ? 'withdrawn' : 'active';
-        const statusFn = typeof global.setStudentStatusById === 'function'
-          ? global.setStudentStatusById
-          : (typeof setStudentStatusById === 'function' ? setStudentStatusById : null);
-        if (!statusFn) throw new Error('학생 재원 상태 변경 기능을 불러오지 못했습니다.');
-        closeSidebarStudentActionMenu();
-        await statusFn(studentId, status, { closeActionMenu: false });
-        if (status === 'withdrawn') state.sidebarInactiveOpen.withdrawn = false;
-      }
-      await refreshStudentsFromServer({ skipLifecycleSync: true });
-      if (global.OlliPcCore?.state?.section === 'attendance') global.OlliPcAttendance?.renderList?.();
-      else {
-        renderSidebar();
-        if (state.pane === 'attendance') renderAttendanceRegister();
-        else renderTimetable();
-      }
-    } catch (error) {
-      console.error('사이드바 학생 관리 실패:', error);
-      alert(error?.message || '학생 관리 작업을 완료하지 못했습니다.');
-    }
+    if(!lifecycleLabels[action]||draft.server.pending||draft.server.status===action||(draft.server.status==='withdrawn'&&action==='paused'))return;
+    draft.action=action;draft.error='';renderSidebarLifecycle();
   }
 
   function activateSidebarStudentCard(card) {
@@ -2508,8 +2434,8 @@
     const student = studentByAnyId(card.dataset.ttSidebarStudent);
     if (!student) return;
     if (state.pane === 'schedule') {
-      if (studentStatus(student) === 'withdrawn') return;
-      openMove(card.dataset.ttSidebarStudent);
+      if (studentStatus(student) !== 'active') { openSidebarStudentActionMenu(student.id); return; }
+      openRegularCardSettings(card.dataset.ttSidebarStudent);
       return;
     }
     state.sidebarQuery = clean(student.name);
@@ -2606,14 +2532,14 @@
     return studentEnrollments(studentId).filter((item) => !clean(item.effective_to) || clean(item.effective_to) >= today);
   }
 
-  function moveSourceEnrollment(dialog) {
-    if (!dialog || dialog.kind !== 'move') return null;
+  function regularCardEnrollment(dialog) {
+    if (!dialog || dialog.kind !== 'regularSettings') return null;
     return enrollments().find((item) => clean(item.id) === clean(dialog.sourceEnrollmentId)) || null;
   }
 
-  function syncMoveAbsenceState(dialog) {
-    const source = moveSourceEnrollment(dialog);
-    if (!source || !clean(dialog.effectiveDate)) {
+  function syncRegularCardAbsenceState(dialog) {
+    const source = regularCardEnrollment(dialog);
+    if (!source || !validLifecycleDate(dialog.effectiveDate) || !enrollmentActiveOn(source,parseDate(dialog.effectiveDate))) {
       dialog.absenceSelected = false;
       dialog.originalAbsenceSelected = false;
       return;
@@ -2629,31 +2555,24 @@
     dialog.originalAbsenceSelected = status === 'absent';
   }
 
-  function openMove(studentId, enrollmentId, clickedDate) {
-    const student = studentById(studentId);
+  function openRegularCardSettings(studentId, enrollmentId, clickedDate) {
+    const student = studentByAnyId(studentId) || studentById(studentId);
     if (!student) return;
     const rows = currentStudentEnrollments(studentId);
-    const source = rows.find((item) => clean(item.id) === clean(enrollmentId)) || rows.find((item) => enrollmentEffectiveOn(item, currentWeekEndDate())) || rows[0];
-    const targetWeekday = source ? Number(source.weekday) : 1;
-    const timeOptions = timeOptionsFor(divisionOf(student), targetWeekday);
-    const sourceTime = source ? Number(source.time_slot) : null;
+    const source = enrollmentId
+      ? studentEnrollments(studentId).find(item => clean(item.id) === clean(enrollmentId))
+      : rows.find(item => enrollmentEffectiveOn(item, currentWeekEndDate())) || rows[0];
     const requestedDate = clean(clickedDate);
-    const effectiveDate = /^\d{4}-\d{2}-\d{2}$/.test(requestedDate) ? requestedDate : todayKey();
+    const effectiveDate = validLifecycleDate(requestedDate)
+      ? requestedDate : (source ? upcomingDateForWeekday(source.weekday) : todayKey());
     state.dialog = {
-      kind: 'move', studentId: clean(studentId), actionType: 'move',
-      sourceEnrollmentId: source ? clean(source.id) : '',
-      targetWeekday,
-      targetTime: timeOptions.includes(sourceTime) ? sourceTime : timeOptions[0],
-      targetClassGroup: isHalfHourMode() ? 'A' : (source ? classGroupOf(source) : 'A'),
-      effectiveDate,
-      note: '',
-      absenceSelected: false,
-      originalAbsenceSelected: false
+      kind: 'regularSettings', studentId: clean(studentId),
+      sourceEnrollmentId: source ? clean(source.id) : '', effectiveDate,
+      note: '', absenceSelected: false, originalAbsenceSelected: false
     };
-    syncMoveAbsenceState(state.dialog);
+    syncRegularCardAbsenceState(state.dialog);
     openOverlay();
-    fetchCapacityWeek(state.dialog.effectiveDate);
-    scheduledMoveRows(studentId).forEach((change) => fetchCapacityWeek(change.effective_date));
+    scheduledMoveRows(studentId).forEach(change => fetchCapacityWeek(change.effective_date));
   }
 
   function openAdd(dataset) {
@@ -2889,109 +2808,44 @@
     return `<div class="olliTtTeacherToggleRow">${teacherChoiceHtml(dialog)}${dailyTeacherChoiceHtml(dialog)}</div>`;
   }
 
-  function moveDialogHtml(dialog) {
-    const student = studentById(dialog.studentId);
-    const rows = currentStudentEnrollments(dialog.studentId).sort((a, b) => Number(a.weekday) - Number(b.weekday) || Number(a.time_slot) - Number(b.time_slot));
-    const scheduledRows = changes().filter((item) => clean(item.student_id) === clean(dialog.studentId) && item.status === 'scheduled');
-    const moveRows = scheduledMoveRows(dialog.studentId);
-    const legacyDeleteRows = scheduledRows.filter((item) => clean(item.change_type) === 'remove'
-      && rows.some((row) => clean(row.id) === clean(item.source_enrollment_id)));
+  function regularCardSettingsHtml(dialog) {
+    const student = studentByAnyId(dialog.studentId) || studentById(dialog.studentId);
+    if (!student) return dialogHead('!', '학생 정보를 찾지 못했습니다.', '');
+    const rows = currentStudentEnrollments(dialog.studentId).sort((a,b) => Number(a.weekday)-Number(b.weekday) || Number(a.time_slot)-Number(b.time_slot));
     const division = divisionOf(student);
-    const timeOptions = timeOptionsFor(division, dialog.targetWeekday);
-    const capacity = capacityFor(division);
+    const status = studentStatus(student);
     const weekReferenceDate = sessionOrderReferenceDate();
-    const currentRows = rows.filter((item) => enrollmentEffectiveOn(item, weekReferenceDate));
-    const hasTwoCurrentSessions = currentRows.length === 2;
-    const selectedEffectiveDate = clean(dialog.effectiveDate) || todayKey();
-    const isReservedAction = isReservedMoveDate(selectedEffectiveDate);
-    const sourceHtml = rows.length ? rows.map((item) => {
+    const currentRows = rows.filter(item => enrollmentEffectiveOn(item, weekReferenceDate));
+    const source = regularCardEnrollment(dialog);
+    const currentStatusButtons = [
+      ['paused','휴원'], ['withdrawn','퇴원'], ['active','재등록']
+    ].map(([target,label]) => `<button type="button" class="olliTtChoice olliTtLifecycleChoice" data-tt-lifecycle-action="${target}"${status === target || (status === 'withdrawn' && target === 'paused') ? ' disabled' : ''}>${label}</button>`).join('');
+    const sourceHtml = rows.length ? rows.map(item => {
       const current = enrollmentEffectiveOn(item, weekReferenceDate);
       const selected = clean(item.id) === clean(dialog.sourceEnrollmentId);
-      const schedule = `${weekdayLabel(item.weekday)}요일 · ${scheduleSlotLabel(division, item.time_slot, item.class_group, item.weekday)}${classGroupLabel(division, item.class_group) ? ` · ${classGroupLabel(division, item.class_group)}` : ''}`;
-      const order = hasTwoCurrentSessions && current ? (isSecondWeeklySession(item, weekReferenceDate) ? 2 : 1) : 0;
-      const orderHtml = order ? `<div class="olliTtSessionOrder" role="group" aria-label="${esc(schedule)} 회차 설정"><button type="button" class="${order === 1 ? 'active' : ''}" data-tt-session-order="1" data-enrollment-id="${esc(item.id)}">1회차</button><button type="button" class="${order === 2 ? 'active' : ''}" data-tt-session-order="2" data-enrollment-id="${esc(item.id)}">2회차</button></div>` : '';
-      const deleteLabel = '삭제';
-      return `<div class="olliTtEnrollmentRow${order ? ' hasSessionOrder' : ''}"><button type="button" class="olliTtEnrollmentChoice ${selected ? 'active' : ''}" data-tt-source="${esc(item.id)}"><strong>${schedule}</strong></button>${orderHtml}<button type="button" class="olliTtEnrollmentDelete" data-tt-remove-enrollment="${esc(item.id)}" aria-label="${esc(schedule)} 삭제">${deleteLabel}</button></div>`;
+      const schedule = `${weekdayLabel(item.weekday)}요일 · ${scheduleSlotLabel(division,item.time_slot,item.class_group,item.weekday)}${classGroupLabel(division,item.class_group) ? ' · '+classGroupLabel(division,item.class_group) : ''}`;
+      const order = currentRows.length === 2 && current ? (isSecondWeeklySession(item,weekReferenceDate) ? 2 : 1) : 0;
+      const orderHtml = order ? `<div class="olliTtSessionOrder" role="group" aria-label="${esc(schedule)} 회차 설정"><button type="button" class="${order===1?'active':''}" data-tt-session-order="1" data-enrollment-id="${esc(item.id)}">1회차</button><button type="button" class="${order===2?'active':''}" data-tt-session-order="2" data-enrollment-id="${esc(item.id)}">2회차</button></div>` : '';
+      return `<div class="olliTtEnrollmentRow${order?' hasSessionOrder':''}"><div class="olliTtEnrollmentChoice${selected?' active':''}"><strong>${esc(schedule)}</strong></div>${orderHtml}<button type="button" class="olliTtEnrollmentDelete" data-tt-remove-enrollment="${esc(item.id)}" aria-label="${esc(schedule)} 삭제">삭제</button></div>`;
     }).join('') : '<div class="olliTtStatusNotice">현재 등록된 정규 수업이 없습니다.</div>';
-    const dayHtml = DAYS.slice(0, getTimetableWeekDays()).map((day, index) => `<button type="button" class="olliTtChoice ${dialog.targetWeekday === index + 1 ? 'active' : ''}" data-tt-target-day="${index + 1}">${day}</button>`).join('');
-    const timeHtml = isHalfHourMode() && !(division === 'elementary' && Number(dialog.targetWeekday) === 6)
-      ? (HALF_HOUR_SLOTS[division] || []).map((slot) => {
-        const count = countAt(division, dialog.targetWeekday, slot.time, dialog.effectiveDate, '', dialog.actionType === 'makeup');
-        const full = capacity && count !== null && count >= capacity;
-        const active = Number(dialog.targetTime) === Number(slot.time);
-        return `<button type="button" class="olliTtChoice ${active ? 'active' : ''} ${full ? 'full' : ''}" data-tt-target-time="${slot.time}">${slot.label}${capacity ? `<small>${count === null ? '확인 중' : count}/${capacity}${full ? ' · 대기' : ''}</small>` : ''}</button>`;
-      }).join('')
-      : (division === 'kinder'
-        ? timeOptions.map((time) => {
-          const split = isClassSplit(division, dialog.targetWeekday, time, dialog.effectiveDate);
-          const groups = split ? ['A', 'B'] : ['A'];
-          return groups.map((group) => {
-            const count = countAt(division, dialog.targetWeekday, time, dialog.effectiveDate, group, dialog.actionType === 'makeup');
-            const full = capacity && count !== null && count >= capacity;
-            const active = Number(dialog.targetTime) === Number(time)
-              && classGroupOf({ class_group: dialog.targetClassGroup }) === group;
-            const label = split ? `${time}시 ${group}반` : `${time}시 합반`;
-            return `<button type="button" class="olliTtChoice olliTtKinderTimeClassChoice ${active ? 'active' : ''} ${full ? 'full' : ''}" data-tt-kinder-time-class data-time="${time}" data-class-group="${group}">${label}${capacity ? `<small>${count === null ? '확인 중' : count}/${capacity}${full ? ' · 대기' : ''}</small>` : ''}</button>`;
-          }).join('');
-        }).join('')
-        : timeOptions.map((time) => {
-          const count = countAt(
-            division,
-            dialog.targetWeekday,
-            time,
-            dialog.effectiveDate,
-            dialog.targetClassGroup,
-            dialog.actionType === 'makeup'
-          );
-          const full = capacity && count !== null && count >= capacity;
-          return `<button type="button" class="olliTtChoice ${dialog.targetTime === time ? 'active' : ''} ${full ? 'full' : ''}" data-tt-target-time="${time}">${scheduleSlotLabel(division, time, dialog.targetClassGroup, dialog.targetWeekday)}${capacity ? `<small>${count === null ? '확인 중' : count}/${capacity}${full ? ' · 대기' : ''}</small>` : ''}</button>`;
-        }).join(''));
-    const moveStatusHtml = moveRows.length ? `<div class="olliTtField"><div class="olliTtFieldHead"><span>수업 이동 예약</span></div><div class="olliTtEnrollmentList">${moveRows.map((item) => {
-      const source = moveReservationEnrollment(item, 'source');
-      const target = moveReservationEnrollment(item, 'target');
-      const sourceText = moveReservationSlotText(item, source, division);
-      const targetText = moveReservationSlotText(item, target, division);
+    const moveRows = scheduledMoveRows(dialog.studentId);
+    const moveStatusHtml = moveRows.length ? `<div class="olliTtField"><div class="olliTtFieldHead"><span>수업 이동 예약</span></div><div class="olliTtEnrollmentList">${moveRows.map(item => {
+      const sourceText = moveReservationSlotText(item, moveReservationEnrollment(item,'source'), division);
+      const targetText = moveReservationSlotText(item, moveReservationEnrollment(item,'target'), division);
       return `<div class="olliTtMoveReservationRow"><span class="olliTtMoveReservationSlot"><small>이동 전</small><strong>${esc(sourceText)}</strong></span><span aria-hidden="true">→</span><span class="olliTtMoveReservationSlot"><small>이동 후</small><strong>${esc(targetText)}</strong></span><button type="button" class="olliTtEnrollmentDelete" data-tt-cancel-change="${esc(item.id)}">이동 예약 취소</button></div>`;
     }).join('')}</div></div>` : '';
-    const legacyDeleteHtml = legacyDeleteRows.length ? `<div class="olliTtField"><div class="olliTtFieldHead"><span>기존 삭제 예약</span><small>이전 방식으로 저장된 예약입니다. 새 삭제는 즉시 처리됩니다.</small></div><div class="olliTtEnrollmentList">${legacyDeleteRows.map((item) => {
-      const scheduledSource = rows.find((row) => clean(row.id) === clean(item.source_enrollment_id));
-      const sourceText = scheduledSource ? `${weekdayLabel(scheduledSource.weekday)}요일 ${scheduleSlotLabel(division, scheduledSource.time_slot, scheduledSource.class_group, scheduledSource.weekday)}` : '수업';
-      return `<button type="button" class="olliTtEnrollmentChoice" data-tt-cancel-change="${esc(item.id)}"><strong>${shortDate(item.effective_date)} · 기존 삭제 예약 · ${esc(sourceText)}</strong><span>예약 취소</span></button>`;
-    }).join('')}</div></div>` : '';
-    const scheduledHtml = moveStatusHtml + legacyDeleteHtml;
-    const isMakeup = dialog.actionType === 'makeup';
-    const absenceChangedForSave = dialog.actionType === 'move'
-      && Boolean(dialog.absenceSelected) !== Boolean(dialog.originalAbsenceSelected);
-    const moveSaveLabel = dialog.actionType === 'move'
-      ? (absenceChangedForSave
-        ? (dialog.absenceSelected ? '결석 저장' : '결석 취소')
-        : '수업 이동')
-      : '저장';
-    const effectiveDateLabel = dialog.actionType === 'move' ? '수업 이동 적용일' : '적용 날짜';
-    const effectiveDateGuide = dialog.actionType === 'move'
-      ? (isReservedAction ? '선택한 주의 시간표에 이동 결과가 미리 반영됩니다.' : '이번 주 안의 이동은 즉시 반영됩니다.')
-      : '';
-    const showAbsenceMemo = dialog.actionType === 'move' && Boolean(clean(dialog.sourceEnrollmentId));
-    const absenceMemoHtml = showAbsenceMemo
-      ? `<div class="olliTtAbsenceRow"><label class="olliTtAddMemo olliTtMoveMemo"><span>메모</span><textarea data-tt-move-note maxlength="500" placeholder="메모를 입력하세요">${esc(dialog.note || '')}</textarea></label><button type="button" class="olliTtAbsenceBtn${dialog.absenceSelected ? ' active' : ''}" data-tt-absence-toggle aria-pressed="${dialog.absenceSelected ? 'true' : 'false'}">결석</button></div>`
-      : '';
-    const headerGuide = `${divisionLabel(division)} · 현재 수업 ${studentScheduleText(student.id) || '없음'}`;
-    const modeCards = '<div class="olliTtModeTabs" role="tablist" aria-label="수업 설정 방식">'
-      + `<button type="button" class="olliTtModeTab ${dialog.actionType === 'move' ? 'active' : ''}" data-tt-action-type="move">수업 이동</button>`
-      + `<button type="button" class="olliTtModeTab ${dialog.actionType === 'add' ? 'active' : ''}" data-tt-action-type="add">수업 추가</button>`
-      + `<button type="button" class="olliTtModeTab ${dialog.actionType === 'makeup' ? 'active' : ''}" data-tt-action-type="makeup">보강</button>`
-      + '</div>'
-      + (dialog.actionType === 'move' ? `<div class="olliTtCurrentLessons"><div class="olliTtCurrentLessonsHead"><span>현재 정규수업</span><small>이동할 수업을 선택하세요</small></div><div class="olliTtEnrollmentList">${sourceHtml}</div></div>` : '');
-    return dialogHead('↗', `${student.name} 수업 설정`, headerGuide)
-      + '<div class="olliTtDialogBody">'
-      + '<div class="olliTtField"><div class="olliTtFieldHead"><span>설정 방식</span></div>' + modeCards + '</div>'
-      + scheduledHtml
-      + (isMakeup ? `<div class="olliTtField"><div class="olliTtFieldHead"><span>보강 날짜</span></div><input type="date" class="olliTtDateInput" data-tt-effective-date min="${todayKey()}" value="${esc(dialog.effectiveDate)}"></div>` : `<div class="olliTtField"><div class="olliTtFieldHead"><span>새 요일</span></div><div class="olliTtChoiceGrid">${dayHtml}</div></div>`)
-      + `<div class="olliTtField"><div class="olliTtFieldHead"><span>${isMakeup ? '보강 시간' : '새 시간'}</span></div><div class="olliTtChoiceGrid times${division === 'kinder' ? ' kinderTimeGroups' : (isHalfHourMode() ? '' : ' elementaryFullHours')}">${timeHtml}</div></div>`
-      + (division === 'kinder' || isHalfHourMode() ? '' : classGroupChoiceHtml(division, dialog.targetClassGroup, dialog.targetWeekday, dialog.targetTime, dialog.effectiveDate, true))
-      + (isMakeup ? '' : `<div class="olliTtField"><div class="olliTtFieldHead"><span>${effectiveDateLabel}</span>${effectiveDateGuide ? `<small>${effectiveDateGuide}</small>` : ''}</div><input type="date" class="olliTtDateInput" data-tt-effective-date min="${todayKey()}" value="${esc(dialog.effectiveDate)}"></div>`)
-      + absenceMemoHtml
-      + `<div class="olliTtDialogActions"><button type="button" class="olliTtDialogCancel" data-tt-dialog-close>취소</button><button type="button" class="olliTtDialogPrimary" data-tt-save-move>${isMakeup ? '보강 등록' : moveSaveLabel}</button></div></div>`;
+    const legacyDeleteRows = changes().filter(item => clean(item.student_id) === clean(dialog.studentId) && item.status === 'scheduled' && clean(item.change_type) === 'remove' && rows.some(row => clean(row.id) === clean(item.source_enrollment_id)));
+    const legacyDeleteHtml = legacyDeleteRows.length ? `<div class="olliTtField"><div class="olliTtFieldHead"><span>기존 삭제 예약</span></div><div class="olliTtEnrollmentList">${legacyDeleteRows.map(item=>`<button type="button" class="olliTtEnrollmentChoice" data-tt-cancel-change="${esc(item.id)}"><strong>${shortDate(item.effective_date)} · 기존 삭제 예약</strong><span>예약 취소</span></button>`).join('')}</div></div>` : '';
+    const showMemo = status === 'active' && source && validLifecycleDate(dialog.effectiveDate) && enrollmentActiveOn(source,parseDate(dialog.effectiveDate)) && !regularMoveInWeek(source.id,parseDate(dialog.effectiveDate),'source') && !temporaryMoveSource(source,parseDate(dialog.effectiveDate),oneTimeSessions());
+    const changed = Boolean(dialog.absenceSelected) !== Boolean(dialog.originalAbsenceSelected);
+    const saveLabel = changed ? (dialog.absenceSelected?'결석 저장':'결석 취소') : '메모 저장';
+    const memoHtml = showMemo ? `<div class="olliTtAbsenceRow"><label class="olliTtAddMemo olliTtMoveMemo"><span>${esc(koreanDate(dialog.effectiveDate,true))} 메모</span><textarea data-tt-move-note maxlength="500" placeholder="메모를 입력하세요">${esc(dialog.note||'')}</textarea></label><button type="button" class="olliTtAbsenceBtn${dialog.absenceSelected?' active':''}" data-tt-absence-toggle aria-pressed="${dialog.absenceSelected?'true':'false'}">결석</button></div>` : '';
+    return dialogHead('☰', `${student.name} 학생 관리`, `${divisionLabel(division)} · ${koreanDate(dialog.effectiveDate,true)}`)
+      + '<div class="olliTtDialogBody"><div class="olliTtField"><div class="olliTtFieldHead"><span>학생 상태</span><small>선택한 수업 날짜가 기본 적용일입니다.</small></div><div class="olliTtLifecycleButtons">'+currentStatusButtons+'</div></div>'
+      + '<div class="olliTtCurrentLessons"><div class="olliTtCurrentLessonsHead"><span>현재 정규수업</span></div><div class="olliTtEnrollmentList">'+sourceHtml+'</div></div>'
+      + moveStatusHtml + legacyDeleteHtml + memoHtml
+      + '<div class="olliTtDialogActions"><button type="button" class="olliTtDialogCancel" data-tt-dialog-close>닫기</button>'
+      + (showMemo ? `<button type="button" class="olliTtDialogPrimary" data-tt-save-regular-memo${changed||clean(dialog.note)?'':' disabled'}>${saveLabel}</button>` : '') + '</div></div>';
   }
 
   function isGuestAddType(addType) {
@@ -3418,14 +3272,12 @@
     if (!dialog || !state.dialog) return;
     dialog.classList.toggle('olliTtHistoryDialog', state.dialog.kind === 'history');
     dialog.classList.toggle('olliTtRestoreDialog', state.dialog.kind === 'restoreConfirm');
-    dialog.classList.toggle('olliTtMoveDialog', state.dialog.kind === 'move');
-    dialog.classList.toggle('olliTtMoveOrAddMode', state.dialog.kind === 'move' && (state.dialog.actionType === 'move' || state.dialog.actionType === 'add'));
-    dialog.classList.toggle('olliTtMakeupMode', state.dialog.kind === 'move' && state.dialog.actionType === 'makeup');
+    dialog.classList.toggle('olliTtMoveDialog', state.dialog.kind === 'regularSettings');
     dialog.classList.toggle('olliTtMemoManageDialog', state.dialog.kind === 'memoManage');
     dialog.classList.toggle('olliTtAddDialog', state.dialog.kind === 'add');
     dialog.classList.toggle('olliTtPickupDialog', state.dialog.kind === 'pickupAdd' || state.dialog.kind === 'pickupManage');
     if (state.dialog.kind === 'dragMoveChoice') dialog.innerHTML = dragMoveChoiceHtml(state.dialog);
-    else if (state.dialog.kind === 'move') dialog.innerHTML = moveDialogHtml(state.dialog);
+    else if (state.dialog.kind === 'regularSettings') dialog.innerHTML = regularCardSettingsHtml(state.dialog);
     else if (state.dialog.kind === 'add') dialog.innerHTML = addDialogHtml(state.dialog);
     else if (state.dialog.kind === 'memoManage') dialog.innerHTML = memoManageDialogHtml(state.dialog);
     else if (state.dialog.kind === 'wait') dialog.innerHTML = waitDialogHtml(state.dialog);
@@ -3451,50 +3303,18 @@
       dialog.addEventListener('keydown', handleDialogStudentSearchKeydown);
       bindAddStudentPointerSelection(dialog);
     }
-    dialog.querySelectorAll('[data-tt-action-type]').forEach((button) => button.addEventListener('click', () => {
-      const nextAction = button.dataset.ttActionType;
-      state.dialog.actionType = nextAction;
-      if (state.dialog.kind === 'move' && nextAction === 'move' && !state.dialog.sourceEnrollmentId) {
-        const source = activeWeeklySessions(state.dialog.studentId, new Date())[0] || currentStudentEnrollments(state.dialog.studentId)[0];
-        if (source) {
-          state.dialog.sourceEnrollmentId = clean(source.id);
-          state.dialog.targetWeekday = Number(source.weekday);
-          state.dialog.targetTime = Number(source.time_slot);
-          state.dialog.targetClassGroup = classGroupOf(source);
-        }
-      }
-      if (state.dialog.kind === 'move' && state.dialog.actionType === 'makeup') {
-        let selectedDate = parseDate(state.dialog.effectiveDate);
-        if (selectedDate.getDay() === 0) selectedDate = addDays(selectedDate, 1);
-        state.dialog.effectiveDate = dateKey(selectedDate);
-        state.dialog.targetWeekday = selectedDate.getDay();
-        const student = studentById(state.dialog.studentId);
-        const options = student ? timeOptionsFor(divisionOf(student), state.dialog.targetWeekday) : [];
-        if (!options.includes(state.dialog.targetTime)) state.dialog.targetTime = options[0];
-        if (student && !isClassSplit(divisionOf(student), state.dialog.targetWeekday, state.dialog.targetTime, state.dialog.effectiveDate)) state.dialog.targetClassGroup = 'A';
-      } else if (state.dialog.kind === 'move' && state.dialog.actionType === 'move') {
-        syncMoveAbsenceState(state.dialog);
-      }
-      renderDialog();
-    }));
-    dialog.querySelectorAll('[data-tt-source]').forEach((button) => button.addEventListener('click', () => {
-      state.dialog.sourceEnrollmentId = button.dataset.ttSource;
-      const source = enrollments().find((item) => clean(item.id) === clean(button.dataset.ttSource));
-      if (source && state.dialog && state.dialog.kind === 'move') {
-        state.dialog.actionType = 'move';
-        state.dialog.targetWeekday = Number(source.weekday);
-        state.dialog.targetTime = Number(source.time_slot);
-        state.dialog.targetClassGroup = classGroupOf(source);
-        state.dialog.note = '';
-        syncMoveAbsenceState(state.dialog);
-      }
-      renderDialog();
+    dialog.querySelectorAll('[data-tt-lifecycle-action]').forEach(button => button.addEventListener('click', () => {
+      const draft = state.dialog;
+      if (!draft || draft.kind !== 'regularSettings' || state.saving || button.disabled) return;
+      const action = clean(button.dataset.ttLifecycleAction);
+      closeDialog();
+      openSidebarStudentActionMenu(draft.studentId, null, { date:draft.effectiveDate, action });
     }));
 
     dialog.querySelectorAll('[data-tt-session-order]').forEach((button) => button.addEventListener('click', async (event) => {
       event.preventDefault();
       event.stopPropagation();
-      if (!state.dialog || state.dialog.kind !== 'move') return;
+      if (!state.dialog || state.dialog.kind !== 'regularSettings') return;
       const studentId = state.dialog.studentId;
       const enrollmentId = button.dataset.enrollmentId;
       const sessionOrder = Number(button.dataset.ttSessionOrder);
@@ -3503,43 +3323,12 @@
       try {
         if (await setWeeklySessionOrder(studentId, enrollmentId, sessionOrder)) {
           renderTimetable();
-          if (state.dialog && state.dialog.kind === 'move') renderDialog();
+          if (state.dialog && state.dialog.kind === 'regularSettings') renderDialog();
         }
       } catch (error) {
         alert(error && (error.message || error) || '수업 회차 저장에 실패했습니다.');
-        if (state.dialog && state.dialog.kind === 'move') renderDialog();
+        if (state.dialog && state.dialog.kind === 'regularSettings') renderDialog();
       }
-    }));
-    dialog.querySelectorAll('[data-tt-target-day]').forEach((button) => button.addEventListener('click', () => {
-      state.dialog.targetWeekday = Number(button.dataset.ttTargetDay);
-      if (state.dialog.kind === 'move' && state.dialog.actionType === 'move') {
-        // Keep a previously chosen future week when changing the target weekday.
-        state.dialog.effectiveDate = dateKey(alignDateToWeekdayOnOrAfter(
-          state.dialog.effectiveDate || todayKey(), state.dialog.targetWeekday
-        ));
-      }
-      const student = studentById(state.dialog.studentId);
-      if (student) {
-        const timeOptions = timeOptionsFor(divisionOf(student), state.dialog.targetWeekday);
-        if (!timeOptions.includes(state.dialog.targetTime)) state.dialog.targetTime = timeOptions[0];
-        if (isHalfHourMode() || !isClassSplit(divisionOf(student), state.dialog.targetWeekday, state.dialog.targetTime, state.dialog.effectiveDate)) state.dialog.targetClassGroup = 'A';
-      }
-      if (state.dialog.kind === 'move' && state.dialog.actionType === 'move') syncMoveAbsenceState(state.dialog);
-      renderDialog();
-      fetchCapacityWeek(state.dialog.effectiveDate);
-    }));
-    dialog.querySelectorAll('[data-tt-target-time]').forEach((button) => button.addEventListener('click', () => {
-      state.dialog.targetTime = Number(button.dataset.ttTargetTime);
-      const student = studentById(state.dialog.studentId);
-      if (isHalfHourMode()) state.dialog.targetClassGroup = 'A';
-      else if (student && !isClassSplit(divisionOf(student), state.dialog.targetWeekday, state.dialog.targetTime, state.dialog.effectiveDate)) state.dialog.targetClassGroup = 'A';
-      renderDialog();
-    }));
-    dialog.querySelectorAll('[data-tt-kinder-time-class]').forEach((button) => button.addEventListener('click', () => {
-      if (!state.dialog || state.dialog.kind !== 'move') return;
-      state.dialog.targetTime = Number(button.dataset.time);
-      state.dialog.targetClassGroup = classGroupOf({ class_group: button.dataset.classGroup });
-      renderDialog();
     }));
     dialog.querySelectorAll('[data-tt-target-class]').forEach((button) => button.addEventListener('click', () => {
       state.dialog.targetClassGroup = button.dataset.ttTargetClass;
@@ -3568,23 +3357,6 @@
       state.dialog.overrideTeacherMemberId = clean(button.dataset.ttDailyTeacher);
       renderDialog();
     }));
-    const effective = dialog.querySelector('[data-tt-effective-date]');
-    if (effective) effective.addEventListener('change', () => {
-      let selectedDate = parseDate(effective.value || todayKey());
-      if (state.dialog.kind === 'move' && state.dialog.actionType === 'makeup') {
-        if (selectedDate.getDay() === 0) selectedDate = addDays(selectedDate, 1);
-        state.dialog.targetWeekday = selectedDate.getDay();
-        const student = studentById(state.dialog.studentId);
-        const options = student ? timeOptionsFor(divisionOf(student), state.dialog.targetWeekday) : [];
-        if (!options.includes(state.dialog.targetTime)) state.dialog.targetTime = options[0];
-      }
-      // A calendar selection must remain exactly the date the user picked.
-      // The save handler validates a weekday mismatch instead of silently moving it.
-      state.dialog.effectiveDate = dateKey(selectedDate);
-      if (state.dialog.kind === 'move' && state.dialog.actionType === 'move') syncMoveAbsenceState(state.dialog);
-      renderDialog();
-      fetchCapacityWeek(state.dialog.effectiveDate);
-    });
     bindAddStudentField(dialog);
     dialog.querySelectorAll('[data-tt-add-type]').forEach((button) => button.addEventListener('click', () => {
       if (!state.dialog || state.dialog.kind !== 'add') return;
@@ -3710,25 +3482,27 @@
       renderDialog();
     }));
     const moveNote = dialog.querySelector('[data-tt-move-note]');
+    const saveRegularMemoButton = dialog.querySelector('[data-tt-save-regular-memo]');
+    const syncRegularMemoButton = () => {
+      if (!saveRegularMemoButton || state.dialog?.kind !== 'regularSettings') return;
+      const changed = Boolean(state.dialog.absenceSelected) !== Boolean(state.dialog.originalAbsenceSelected);
+      saveRegularMemoButton.disabled = !changed && !clean(state.dialog.note);
+      saveRegularMemoButton.textContent = changed ? (state.dialog.absenceSelected ? '결석 저장' : '결석 취소') : '메모 저장';
+    };
     if (moveNote) moveNote.addEventListener('input', () => {
-      if (state.dialog && state.dialog.kind === 'move') state.dialog.note = moveNote.value;
+      if (state.dialog?.kind !== 'regularSettings') return;
+      state.dialog.note = moveNote.value;
+      syncRegularMemoButton();
     });
     const absenceToggle = dialog.querySelector('[data-tt-absence-toggle]');
     if (absenceToggle) absenceToggle.addEventListener('click', () => {
-      if (!state.dialog || state.dialog.kind !== 'move' || state.dialog.actionType !== 'move') return;
+      if (state.dialog?.kind !== 'regularSettings') return;
       state.dialog.absenceSelected = !state.dialog.absenceSelected;
       absenceToggle.classList.toggle('active', state.dialog.absenceSelected);
       absenceToggle.setAttribute('aria-pressed', state.dialog.absenceSelected ? 'true' : 'false');
-      const saveButton = dialog.querySelector('[data-tt-save-move]');
-      if (saveButton) {
-        const absenceChanged = Boolean(state.dialog.absenceSelected) !== Boolean(state.dialog.originalAbsenceSelected);
-        saveButton.textContent = absenceChanged
-          ? (state.dialog.absenceSelected ? '결석 저장' : '결석 취소')
-          : '수업 이동';
-      }
+      syncRegularMemoButton();
     });
-    const saveMoveButton = dialog.querySelector('[data-tt-save-move]');
-    if (saveMoveButton) saveMoveButton.addEventListener('click', saveMove);
+    if (saveRegularMemoButton) saveRegularMemoButton.addEventListener('click', saveRegularCardMemo);
     const memoEdit = dialog.querySelector('[data-tt-memo-edit]');
     if (memoEdit) memoEdit.addEventListener('input', () => { if (state.dialog && state.dialog.kind === 'memoManage') state.dialog.memo = memoEdit.value; });
     const saveMemoButton = dialog.querySelector('[data-tt-save-memo]');
@@ -3901,145 +3675,42 @@
     }
   }
 
-  async function saveMove() {
+  async function saveRegularCardMemo() {
     const dialog = state.dialog;
-    if (!dialog || dialog.kind !== 'move') return;
-    if (dialog.actionType === 'move' && !dialog.sourceEnrollmentId) {
-      alert('이동할 기존 수업을 선택해 주세요.');
-      return;
-    }
-
-    const selectedDate = clean(dialog.effectiveDate);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(selectedDate) || selectedDate < todayKey()) {
-      alert('오늘 이후의 적용 날짜를 선택해 주세요.');
-      return;
-    }
-    if (dialog.actionType === 'move' && parseDate(selectedDate).getDay() !== Number(dialog.targetWeekday)) {
-      alert('선택한 수업 요일과 적용 날짜의 요일이 다릅니다. 날짜 또는 새 요일을 다시 선택해 주세요.');
-      return;
-    }
+    if (!dialog || dialog.kind !== 'regularSettings') return;
     const student = studentById(dialog.studentId);
-    const source = moveSourceEnrollment(dialog);
-    const rawNote = dialog.actionType === 'move' ? clean(dialog.note) : '';
-    const studentName = clean(student && student.name);
-    const statusPrefix = studentName && dialog.absenceSelected ? `[${studentName}][결석] : ` : '';
-    const note = rawNote
-      ? (statusPrefix
-        ? (rawNote.startsWith(statusPrefix) ? rawNote : `${statusPrefix}${rawNote}`)
-        : (studentName && !rawNote.startsWith(studentName) ? `${studentName} ${rawNote}` : rawNote))
-      : '';
-    const absenceChanged = dialog.actionType === 'move'
-      && Boolean(dialog.absenceSelected) !== Boolean(dialog.originalAbsenceSelected);
-    const hasAttendanceMemoWork = Boolean(note || absenceChanged);
-    const moveTargetChanged = dialog.actionType === 'move' && source
-      && (Number(source.weekday) !== Number(dialog.targetWeekday)
-        || Number(source.time_slot) !== Number(dialog.targetTime)
-        || classGroupOf(source) !== classGroupOf({ class_group: dialog.targetClassGroup }));
-
-    if (hasAttendanceMemoWork && moveTargetChanged) {
-      alert('결석 또는 메모 저장과 수업이동은 한 번에 처리할 수 없습니다. 결석·메모를 먼저 저장한 뒤 수업이동을 진행해 주세요.');
+    const source = regularCardEnrollment(dialog);
+    const selectedDate = clean(dialog.effectiveDate);
+    if (!student || studentStatus(student) !== 'active' || !source || !validLifecycleDate(selectedDate)
+      || !enrollmentActiveOn(source,parseDate(selectedDate))
+      || regularMoveInWeek(source.id,parseDate(selectedDate),'source')
+      || temporaryMoveSource(source,parseDate(selectedDate),oneTimeSessions())) {
+      alert('선택한 날짜의 실제 정규수업을 다시 확인해 주세요.');
       return;
     }
-
-    if (hasAttendanceMemoWork) {
-      if (!source) {
-        alert('메모 또는 결석 처리할 기존 수업을 찾지 못했습니다.');
-        return;
-      }
-      const sessionDate = parseDate(dialog.effectiveDate);
-      if (Number(source.weekday) !== Number(sessionDate.getDay()) || !enrollmentEffectiveOn(source, sessionDate)) {
-        alert('적용 날짜를 선택한 정규수업이 있는 날짜로 선택해 주세요.');
-        return;
-      }
-      if (absenceChanged && typeof service.setAttendanceSessionStatus !== 'function') {
-        alert('결석 저장 모듈을 찾지 못했습니다. 페이지를 새로고침해 주세요.');
-        return;
-      }
-    }
-
-    const firstClassPostponement = dialog.actionType === 'move' && source && !moveTargetChanged
-      && !hasAttendanceMemoWork && clean(dialog.effectiveDate) > clean(source.effective_from || '');
-    const shouldRunScheduleAction = dialog.actionType !== 'move' || moveTargetChanged || !hasAttendanceMemoWork;
-    const combined = await withSaving(async () => {
-      let actionResult = null;
-      let memoSaved = false;
-      let absenceSaved = false;
+    const rawNote = clean(dialog.note);
+    const studentName = clean(student.name);
+    const statusPrefix = studentName && dialog.absenceSelected ? `[${studentName}][결석] : ` : '';
+    const note = rawNote ? (statusPrefix ? (rawNote.startsWith(statusPrefix)?rawNote:statusPrefix+rawNote) : (studentName&&!rawNote.startsWith(studentName)?studentName+' '+rawNote:rawNote)) : '';
+    const absenceChanged = Boolean(dialog.absenceSelected) !== Boolean(dialog.originalAbsenceSelected);
+    if (!note && !absenceChanged) return;
+    const result = await withSaving(async () => {
       const errors = [];
-
-      if (shouldRunScheduleAction) {
-        actionResult = firstClassPostponement
-          ? await service.postponeFirstClass(source.id, dialog.effectiveDate)
-          : dialog.actionType === 'makeup'
-            ? await service.addMakeup(dialog.studentId, dialog.effectiveDate, dialog.targetTime, '', dialog.targetClassGroup)
-            : await service.changeSchedule({
-            studentId: dialog.studentId,
-            sourceEnrollmentId: dialog.actionType === 'move' ? dialog.sourceEnrollmentId : null,
-            targetWeekday: dialog.targetWeekday,
-            targetTimeSlot: dialog.targetTime,
-            targetClassGroup: dialog.targetClassGroup,
-            effectiveDate: dialog.effectiveDate,
-            changeType: dialog.actionType,
-            allowWait: true
-          });
-        if (dialog.actionType !== 'makeup' && actionResult && actionResult.result !== 'scheduled' && actionResult.result !== 'waitlisted') {
-          await refreshStudentsFromServer();
-        }
-      }
-
-      if (note && source) {
-        try {
-          await saveCellMemoText(divisionOf(student), dialog.effectiveDate, Number(source.time_slot), note, classGroupOf(source), null);
-          memoSaved = true;
-        } catch (error) {
-          errors.push(clean(error && (error.message || error)) || '시간표 메모 저장 실패');
-        }
-      }
-
-      if (absenceChanged && source) {
-        try {
-          await service.setAttendanceSessionStatus({
-            studentId: dialog.studentId,
-            sessionDate: dialog.effectiveDate,
-            sessionKind: 'regular',
-            timeSlot: Number(source.time_slot),
-            classGroup: classGroupOf(source),
-            status: dialog.absenceSelected ? 'absent' : 'blank'
-          });
-          absenceSaved = true;
-        } catch (error) {
-          errors.push(clean(error && (error.message || error)) || '결석 상태 저장 실패');
-        }
-      }
-
-      return { actionResult, memoSaved, absenceSaved, errors };
+      let memoSaved=false, absenceSaved=false;
+      if (note) try {
+        await saveCellMemoText(divisionOf(student),dialog.effectiveDate,Number(source.time_slot),note,classGroupOf(source),null);
+        memoSaved=true;
+      } catch(error) { errors.push(clean(error?.message||error)||'시간표 메모 저장 실패'); }
+      if (absenceChanged) try {
+        await service.setAttendanceSessionStatus({studentId:dialog.studentId,sessionDate:selectedDate,sessionKind:'regular',timeSlot:Number(source.time_slot),classGroup:classGroupOf(source),status: dialog.absenceSelected ? 'absent' : 'blank'});
+        absenceSaved=true;
+      } catch(error) { errors.push(clean(error?.message||error)||'결석 상태 저장 실패'); }
+      if (!memoSaved && !absenceSaved) throw new Error(errors.join('\n'));
+      return {memoSaved,absenceSaved,errors};
     });
-
-    if (!combined) return;
-
-    if (combined.actionResult) {
-      if (dialog.actionType === 'makeup') notify(`${student.name} 학생의 보강을 등록했어요.`);
-      else if (combined.actionResult.result === 'start_date_updated') notify(`${student.name} 학생의 첫 수업일을 ${shortDate(dialog.effectiveDate)}로 변경했어요.`);
-      else if (combined.actionResult.result === 'waitlisted') notify(`${student.name} 학생을 대기로 등록했어요.`);
-      else if (dialog.actionType === 'move' && combined.actionResult.result === 'scheduled' && isReservedMoveDate(dialog.effectiveDate)) {
-        notify(`${student.name} 학생의 수업 이동이 ${shortDate(dialog.effectiveDate)}부터 반영되도록 설정했어요.`);
-      } else if (dialog.actionType === 'move') {
-        notify(`${student.name} 학생의 이번 주 수업을 이동했어요.`);
-      } else if (combined.actionResult.result === 'scheduled') {
-        notify(`${student.name} 학생의 시간표 변경을 ${shortDate(dialog.effectiveDate)}부터 예약했어요.`);
-      } else notify(`${student.name} 학생의 시간표를 변경했어요.`);
-    } else if (combined.absenceSaved && dialog.absenceSelected && combined.memoSaved) {
-      notify(`${student.name} 학생의 결석과 메모를 저장했어요.`);
-    } else if (combined.absenceSaved && dialog.absenceSelected) {
-      notify(`${student.name} 학생을 결석 처리했어요.`);
-    } else if (combined.absenceSaved && !dialog.absenceSelected) {
-      notify(`${student.name} 학생의 결석 처리를 해제했어요.`);
-    } else if (combined.memoSaved) {
-      notify('시간표 메모를 저장했어요.');
-    }
-
-    if (combined.errors && combined.errors.length) {
-      alert(`일부 내용은 저장됐지만 다음 항목은 저장하지 못했습니다.\n${combined.errors.join('\n')}`);
-    }
+    if (!result) return;
+    notify(result.absenceSaved ? `${student.name} 학생의 결석 상태를 저장했어요.` : '시간표 메모를 저장했어요.');
+    if (result.errors.length) alert('일부 내용은 저장됐지만 다음 항목은 저장하지 못했습니다.\n'+result.errors.join('\n'));
   }
 
   async function withOpenDialogSaving(task) {
@@ -4612,7 +4283,7 @@ ${combined.memoError}`);
 
   async function removeSelectedEnrollment(enrollmentId) {
     const dialog = state.dialog;
-    if (!dialog || dialog.kind !== 'move') return;
+    if (!dialog || dialog.kind !== 'regularSettings') return;
     const selectedEnrollmentId = clean(enrollmentId || dialog.sourceEnrollmentId);
     if (!selectedEnrollmentId) return;
     const student = studentById(dialog.studentId);
@@ -4687,7 +4358,7 @@ ${combined.memoError}`);
     actions.insertAdjacentHTML('beforebegin', studentInfoPanelHtml(student));
     const panel = card.querySelector('.olliTtStudentInfoPanel');
     const button = panel && panel.querySelector('.olliTtStudentInfoManage');
-    if (button) button.addEventListener('click', () => openMove(student.id));
+    if (button) button.addEventListener('click', () => openRegularCardSettings(student.id));
   }
 
   function refreshOpenStudentInfoPanel() {
@@ -4741,8 +4412,9 @@ ${combined.memoError}`);
     }
     global.olliPcSetAttendanceView = setView;
     global.olliTtRenderScheduleHeader = renderWorkspaceHeader;
-    global.olliTtOpenStudentSchedule = openMove;
+    global.olliTtOpenStudentSchedule = openRegularCardSettings;
     global.olliTtOpenStudentActions = openSidebarStudentActionMenu;
+    global.olliTtOpenDatedStudentAction = (studentId, action, date) => openSidebarStudentActionMenu(studentId,null,{action,date});
     global.olliTtShowSchedulePane = () => setPane('schedule');
     global.olliTtRefreshSchedule = refreshScheduleFromServer;
     syncAttendanceActive();

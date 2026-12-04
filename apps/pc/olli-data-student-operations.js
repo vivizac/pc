@@ -156,7 +156,10 @@ async function setStudentStatusById(studentId, status, options = {}) {
 
 async function setSelectedStudentStatus(status) {
   if (!selectedStudentActionId) return null;
-  return setStudentStatusById(selectedStudentActionId, status, { closeActionMenu: true });
+  const studentId=selectedStudentActionId;
+  if (typeof window.olliTtOpenDatedStudentAction !== 'function') { alert('학생 상태 날짜 설정을 불러오지 못했습니다.'); return null; }
+  closeStudentActionMenu();
+  return window.olliTtOpenDatedStudentAction(studentId,status);
 }
 
 async function reactivateStudentById(studentId) {
