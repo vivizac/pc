@@ -35,7 +35,7 @@ test('session-order reference follows the visible future week for upcoming regis
 
 test('popup and save use the same effective date, not today', () => {
   const setter = timetable.slice(timetable.indexOf('  async function setWeeklySessionOrder('), timetable.indexOf('  function cellMemoInfo('));
-  const popup = timetable.slice(timetable.indexOf('  function moveDialogHtml('), timetable.indexOf('  function teacherControlsHtml(', timetable.indexOf('  function moveDialogHtml(')) === -1 ? undefined : timetable.indexOf('  function teacherControlsHtml(', timetable.indexOf('  function moveDialogHtml(')));
+  const popup = timetable.slice(timetable.indexOf('  function regularCardSettingsHtml('), timetable.indexOf('  function teacherControlsHtml(', timetable.indexOf('  function regularCardSettingsHtml(')) === -1 ? undefined : timetable.indexOf('  function teacherControlsHtml(', timetable.indexOf('  function regularCardSettingsHtml(')));
   assert.match(setter, /const date = sessionOrderReferenceDate\(\)/);
   assert.match(setter, /activeWeeklySessions\(studentId, date\)/);
   assert.match(setter, /service\.setSessionOrder\(studentId, enrollmentId, Number\(order\), dateKey\(date\)\)/);

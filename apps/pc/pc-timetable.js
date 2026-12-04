@@ -2313,7 +2313,7 @@
       host.innerHTML=title+`<div class="olliTtPauseChoiceGuide">${esc(draft.error||'서버 학생 상태 확인 중…')}</div>`+close;
     }else if(draft.server.pending){
       const p=draft.server.pending;
-      host.innerHTML=title+`<div class="olliTtPauseChoiceGuide"><strong>${esc(lifecycleLabels[p.target_status])} ${p.state==='blocked'?'처리 보류':'예약'}</strong><br>${esc(p.effective_date)}${p.target_status==='paused'?(p.release_seats?' · 자리 비우기':' · 자리 유지'):''}${p.message?'<br>'+esc(p.message):''}</div><button type="button" class="olliTtStudentActionBtn danger" data-tt-lifecycle-cancel${disabled}>예약 취소</button>`+close;
+      host.innerHTML=title+`<div class="olliTtPauseChoiceGuide"><strong>${esc(lifecycleLabels[p.target_status])} ${p.state==='blocked'?'처리 보류':'예약'}</strong><br>${esc(p.effective_date)}${p.target_status==='paused'?(p.release_seats?' · 자리 비우기':' · 자리 유지'):''}${p.message?'<br>'+esc(p.message):''}${draft.error?'<br>'+esc(draft.error):''}</div><button type="button" class="olliTtStudentActionBtn danger" data-tt-lifecycle-cancel${disabled}>예약 취소</button>`+close;
     }else if(!draft.action){
       const status=draft.server.status;
       const actions=[['paused','휴원'],['withdrawn','퇴원'],['active','재등록']].map(([target,label])=>`<button type="button" class="olliTtStudentActionBtn${target==='withdrawn'?' danger':''}" data-tt-student-action="${target}"${lifecycleBusy||status===target||(status==='withdrawn'&&target==='paused')?' disabled':''}>${label}</button>`).join('');
@@ -2364,7 +2364,7 @@
 
   async function refreshAfterDatedStatus() {
     await refreshStudentsFromServer({skipLifecycleSync:true});
-    if(global.OlliPcCore?.state?.section==='attendance')global.OlliPcAttendance?.renderList?.();
+    if(global.OlliPcCore?.state?.section==='attendance'){global.OlliPcAttendance?.renderList?.();global.OlliPcAttendance?.refreshSelected?.();}
     if(state.active&&state.view==='schedule'){
       if(state.pane==='attendance')await loadAttendanceRegister();
       else {capacityWeeks.clear();await refreshWeekAfterMutation();}
