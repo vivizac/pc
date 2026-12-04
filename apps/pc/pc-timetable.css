@@ -330,7 +330,7 @@ body.olliPcSidebarCollapsed #recordRoomScreen .olliTtSection { --olli-tt-student
   vertical-align:1px;
 }
 
-#recordRoomScreen .olliTtStudent:hover { transform: translateY(-1px); box-shadow: 0 5px 12px rgba(26, 38, 58, .09); }
+#recordRoomScreen .olliTtStudent:hover { box-shadow: 0 5px 12px rgba(26, 38, 58, .09); }
 #recordRoomScreen .olliTtStudentTag { float: right; margin-left: 3px; padding: 1px 3px; border: 0; border-radius: 999px; color: #fff; font: 800 calc(7px * var(--olli-text-scale)) 'Pretendard', sans-serif; cursor: pointer; }
 #recordRoomScreen button.olliTtStudentTag { flex: 0 0 auto; margin: 3px 2px 3px 3px; }
 #recordRoomScreen .olliTtStudent.makeup .olliTtStudentTag { background: #338d74; }
@@ -1577,9 +1577,15 @@ body.olliPcSidebarCollapsed #recordRoomScreen .olliTtSection { --olli-tt-student
 
 
 /* PC 시간표 카드의 직접 드래그 이동 — 저장 전에 기존 카드를 제거하지 않습니다. */
-#recordRoomScreen .olliTtStudent[draggable="true"],
+#recordRoomScreen .olliTtStudent[draggable="true"] { cursor:pointer; }
 #recordRoomScreen .olliTtPickupCard[draggable="true"] { cursor:grab; }
-#recordRoomScreen .olliTtStudent.olliTtDragging,
+#recordRoomScreen .olliTtStudent.olliTtDragReady {
+  position:relative; z-index:3; transform:translateY(-3px);
+  box-shadow:0 6px 15px rgba(26,38,58,.19); cursor:grabbing;
+}
+#recordRoomScreen .olliTtStudent.olliTtDragReady > button { cursor:grabbing; }
+#recordRoomScreen .olliTtStudent.olliTtDragging { opacity:.48; cursor:grabbing; transform:translateY(-3px); }
+#recordRoomScreen .olliTtStudent.olliTtDragging > button { cursor:grabbing; }
 #recordRoomScreen .olliTtPickupCard.olliTtDragging { opacity:.48; cursor:grabbing; }
 #recordRoomScreen .olliTtCell.olliTtDragTarget,
 #recordRoomScreen .olliTtClassLane.olliTtDragTarget,
