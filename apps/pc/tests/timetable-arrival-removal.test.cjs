@@ -7,12 +7,12 @@ const css = fs.readFileSync('pc-timetable.css', 'utf8');
 const service = fs.readFileSync('pc-timetable-service.js', 'utf8');
 const sql = fs.readFileSync('../../supabase/migrations/20261010024659_remove_pickup_arrival.sql', 'utf8');
 
-test('move dialog retains white selected surfaces and dark active session', () => {
+test('regular settings retains white selected surfaces and dark active session', () => {
   assert.match(css, /\.olliTtEnrollmentChoice\.active \{ border-color: #0A84FF; color: #0877df; background: #fff; \}/);
   assert.match(css, /\.olliTtSessionOrder button\.active \{ color: #fff; background: #454c56;/);
-  assert.match(css, /\.olliTtChoice\.active:is\(\[data-tt-target-day\],\[data-tt-target-time\],\[data-tt-kinder-time-class\]\)/);
+  assert.doesNotMatch(css, /\.olliTtChoice\.active:is\(\[data-tt-target-day\],\[data-tt-target-time\],\[data-tt-kinder-time-class\]\)/);
   assert.match(css, /\.olliTtChoiceGrid\.times\.elementaryFullHours \{ grid-template-columns: repeat\(6,/);
-  assert.match(ui, /elementaryFullHours/);
+  assert.doesNotMatch(ui, /data-tt-target-day|data-tt-target-time|data-tt-kinder-time-class/);
 });
 
 test('arrival deletion button is present only for registered arrivals', () => {

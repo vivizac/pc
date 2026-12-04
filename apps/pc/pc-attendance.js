@@ -557,21 +557,10 @@ function recordModeTabsHtml() {
       ? studentOrId
       : (typeof findStudentById === 'function' ? findStudentById(studentOrId) : null);
     if (!student || !inactiveStudentStatus(student)) return;
-    if (!global.confirm('재등록 하시겠습니까?')) return;
-    if (typeof global.reactivateStudentById !== 'function') {
-      alert('재등록 기능을 불러오지 못했습니다. 학생관리에서 다시 시도해 주세요.');
-      return;
+    if (typeof global.olliTtOpenDatedStudentAction !== 'function') {
+      alert('재등록 날짜 설정을 불러오지 못했습니다.'); return;
     }
-    try {
-      await global.reactivateStudentById(student.id);
-      state.selectedStudentId = '';
-      state.loadToken += 1;
-      renderList();
-      renderEmptyDetail();
-      if (typeof global.showPushToast === 'function') global.showPushToast(`${student.name} 학생을 재등록했어요.`);
-    } catch (error) {
-      alert(`재등록에 실패했어요.\n\n${error?.message || error}`);
-    }
+    return global.olliTtOpenDatedStudentAction(student.id,'active');
   }
 
   function renderLoadingDetail(student) {

@@ -13,7 +13,7 @@ function section(text, start, end) {
 }
 const load = section(ui, '  async function loadWeek(realtimeContext, options = {}) {', '\n  function enrollments()');
 const refresh = section(ui, '  async function refreshWeekAfterMutation() {', '\n  async function withSaving(task)');
-const save = section(ui, '  async function withSaving(task) {', '\n  async function saveMove()');
+const save = section(ui, '  async function withSaving(task) {', '\n  async function saveRegularCardMemo()');
 
 function deferred() {
   let resolve, reject;

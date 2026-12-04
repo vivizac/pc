@@ -37,10 +37,11 @@ test('weekly pickups apply now in this week and preserve history; daily and futu
   assert.match(pickup, /'effective_date', v_apply_date, 'target_date', p_target_date/);
 });
 
-test('drag and dialog keep their existing authenticated RPC paths and report actual application', () => {
+test('drag and cell registration keep authenticated RPC paths and report actual application', () => {
   assert.match(ui, /service\.changeSchedule\(\{/);
   assert.match(ui, /effectiveDate:target\.date/);
-  assert.match(ui, /effectiveDate: dialog\.effectiveDate/);
+  assert.match(ui, /function saveAdd\(/);
+  assert.doesNotMatch(ui, /data-tt-target-day|data-tt-target-time/);
   assert.match(ui, /service\.movePickup\(source\.id, source\.date, target\.date, target\.time\)/);
   assert.match(ui, /storedEffectiveDate = clean\(result\.effective_date\) \|\| target\.date/);
   assert.match(service, /effectiveDate: clean\(result && result\.effective_date\) \|\| params\.effective_date/);

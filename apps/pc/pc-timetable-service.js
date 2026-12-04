@@ -161,6 +161,20 @@
     return Object.assign({ p_session_token: sessionToken, p_academy_id: academyId }, extra || {});
   }
 
+  async function getStudentLifecycle(studentId) {
+    return rpc('olli_student_lifecycle_get',contextPayload({p_student_id:clean(studentId)}));
+  }
+  async function submitStudentLifecycle(options) {
+    return rpc('olli_student_lifecycle_submit',contextPayload({
+      p_student_id:clean(options.studentId),p_target_status:clean(options.targetStatus),
+      p_effective_date:clean(options.effectiveDate),p_release_seats:options.releaseSeats===true,
+      p_expected_status:clean(options.expectedStatus),p_expected_changed_at:options.expectedChangedAt||null
+    }));
+  }
+  async function cancelStudentLifecycle(studentId,requestId) {
+    return rpc('olli_student_lifecycle_cancel',contextPayload({p_student_id:clean(studentId),p_request_id:clean(requestId)}));
+  }
+
   async function loadSyncRevision() {
     return rpc('olli_schedule_sync_revision', contextPayload());
   }
@@ -734,6 +748,9 @@
     activeStudents,
     currentAcademyId,
     loadSyncRevision,
+    getStudentLifecycle,
+    submitStudentLifecycle,
+    cancelStudentLifecycle,
     legacyPairs,
     getCachedWeek,
     getCachedAttendanceMonth,

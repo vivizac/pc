@@ -1095,24 +1095,7 @@ body.olliPcSidebarCollapsed #recordRoomScreen .olliTtSection { --olli-tt-student
 .olliTtTypeBtn { min-height: 46px; padding: 7px 10px; border: 1px solid #e0e5ea; border-radius: 12px; display: flex; align-items: center; justify-content: center; color: #59616c; background: #fff; text-align: center; font: 760 calc(12px * var(--olli-text-scale)) 'Pretendard', sans-serif; cursor: pointer; }
 .olliTtTypeBtn:hover { border-color: #c7def3; color: #0877df; background: #f7fbff; }
 .olliTtTypeBtn.active { border-color: #0A84FF; color: #0877df; background: #edf6ff; box-shadow: inset 0 0 0 1px rgba(10,132,255,.04); }
-.olliTtModeCards { display: grid; grid-template-columns: minmax(0, 2.15fr) minmax(132px, .95fr); gap: 8px; align-items: stretch; }
-.olliTtModeCardStack { min-width: 0; height: 196px; display: grid; grid-template-rows: 1fr 1fr; gap: 8px; }
-.olliTtModeCard { height: 196px; min-width: 0; border: 1px solid #dfe4e9; border-radius: 15px; display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box; background: #fff; }
-.olliTtModeCardStack .olliTtModeCard { height: auto; min-height: 0; }
-.olliTtModeCard.active { border-color: #0A84FF; background: #f7fbff; box-shadow: 0 0 0 2px rgba(10,132,255,.06); }
-.olliTtModeCardButton { width: 100%; min-height: 52px; padding: 0 14px; border: 0; color: #4d5662; background: transparent; text-align: left; font: 800 calc(13px * var(--olli-text-scale)) 'Pretendard', sans-serif; cursor: pointer; }
-.olliTtModeCard.move > .olliTtModeCardButton { flex: 0 0 52px; }
-.olliTtModeCard.simple > .olliTtModeCardButton { min-height: 0; flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; }
-.olliTtModeCard.active > .olliTtModeCardButton { color: #0877df; }
-.olliTtModeCardBody { min-height: 0; padding: 0 10px 10px; display: flex; flex: 1; flex-direction: column; }
-.olliTtModeCardBody > span { margin: 0 4px 8px; display: block; color: #555f6b; font-size: calc(11px * var(--olli-text-scale)); font-weight: 780; }
-.olliTtModeCardBody .olliTtEnrollmentList { min-height: 0; overflow-y: auto; }
-.olliTtModeTabs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
-.olliTtModeTab { min-height:46px; border:1px solid #e0e5ea; border-radius:12px; color:#59616c; background:#fff; font:760 calc(12px * var(--olli-text-scale)) 'Pretendard',sans-serif; cursor:pointer; }
-.olliTtModeTab:hover { border-color:#c7def3; color:#0877df; background:#f7fbff; }
-.olliTtModeTab.active { border-color:#0A84FF; color:#0877df; background:#edf6ff; }
 .olliTtCurrentLessons { margin-top:12px; padding:13px; border:1px solid #e6eaee; border-radius:14px; background:#fafbfc; }
-#olliTtDialog.olliTtMoveDialog .olliTtChoice.active:is([data-tt-target-day],[data-tt-target-time],[data-tt-kinder-time-class]) { border-color:#454c56 !important; color:#fff !important; background:#454c56 !important; }
 .olliTtCurrentLessonsHead { margin:0 2px 9px; display:flex; align-items:center; justify-content:space-between; gap:12px; }
 .olliTtCurrentLessonsHead span { color:#343a43; font-size:calc(12px * var(--olli-text-scale)); font-weight:780; }
 .olliTtCurrentLessonsHead small { color:#9ba2ab; font-size:calc(9px * var(--olli-text-scale)); font-weight:600; }
@@ -1177,12 +1160,10 @@ body.olliPcSidebarCollapsed #recordRoomScreen .olliTtSection { --olli-tt-student
 #olliTtDialog.olliTtMoveDialog .olliTtDialogBody { min-height:0; padding-bottom:0; flex:1; overflow-y:auto; }
 #olliTtDialog.olliTtMoveDialog .olliTtDialogActions { position:sticky; z-index:2; bottom:0; margin:18px -26px 0; padding-top:12px; padding-bottom:14px; }
 /* 수업 이동·수업 추가·보강 전환 시에도 팝업 외곽 크기는 동일하게 유지한다. */
-#olliTtDialog.olliTtMoveDialog.olliTtMoveOrAddMode,
-#olliTtDialog.olliTtMoveDialog.olliTtMakeupMode { height:min(760px,calc(100vh - 48px)); max-height:calc(100vh - 48px); }
-#olliTtDialog.olliTtMoveDialog.olliTtMoveOrAddMode .olliTtDialogBody,
-#olliTtDialog.olliTtMoveDialog.olliTtMakeupMode .olliTtDialogBody { overflow-y:auto; }
-#olliTtDialog.olliTtMoveDialog.olliTtMoveOrAddMode .olliTtField { margin-top:16px; }
-#olliTtDialog.olliTtMoveDialog.olliTtMoveOrAddMode .olliTtDialogBody > .olliTtField:first-child { margin-top:8px; }
+#olliTtDialog.olliTtMoveDialog { height:min(760px,calc(100vh - 48px)); max-height:calc(100vh - 48px); }
+#olliTtDialog.olliTtMoveDialog .olliTtDialogBody { overflow-y:auto; }
+#olliTtDialog.olliTtMoveDialog .olliTtField { margin-top:16px; }
+#olliTtDialog.olliTtMoveDialog .olliTtDialogBody > .olliTtField:first-child { margin-top:8px; }
 
 .olliTtMemoDeletePreview { margin-top: 8px; padding: 16px; border: 1px solid #dfe4e9; border-radius: 16px; background: #fff; color: #3f4752; }
 .olliTtMemoDeletePreview > span { display: block; margin-bottom: 8px; color: #8d949d; font-size: calc(11px * var(--olli-text-scale)); font-weight: 780; }
@@ -1254,7 +1235,6 @@ body.olliPcSidebarCollapsed #recordRoomScreen .olliTtSection { --olli-tt-student
   .olliTtDialogBody { padding: 0 20px 20px; }
   .olliTtChoiceGrid { grid-template-columns: repeat(3, minmax(0,1fr)); }
   .olliTtChoiceGrid.times { grid-template-columns: repeat(4, minmax(0,1fr)); }
-  .olliTtModeCards { grid-template-columns: minmax(0, 2fr) minmax(112px, .9fr); }
   .olliTtEnrollmentRow.hasSessionOrder { grid-template-columns: minmax(0,1fr) auto; }
   .olliTtEnrollmentRow.hasSessionOrder .olliTtSessionOrder { grid-column: 1 / 2; grid-row: 2; height: 40px; }
   .olliTtEnrollmentRow.hasSessionOrder .olliTtEnrollmentDelete { grid-column: 2; grid-row: 1 / span 2; height: 100%; }
@@ -1263,9 +1243,9 @@ body.olliPcSidebarCollapsed #recordRoomScreen .olliTtSection { --olli-tt-student
   .olliTtPickupForm label:last-child { grid-column: 1 / -1; }
   .olliTtDialogActions { margin: 22px -20px -20px; padding: 16px 20px 19px; }
   #olliTtDialog.olliTtMoveDialog .olliTtDialogActions { bottom: -20px; }
-  #olliTtDialog.olliTtMoveDialog.olliTtMoveOrAddMode { height: calc(100vh - 32px); max-height: calc(100vh - 32px); }
-  #olliTtDialog.olliTtMoveDialog.olliTtMoveOrAddMode .olliTtDialogBody { overflow-y: auto; }
-  #olliTtDialog.olliTtMoveDialog.olliTtMoveOrAddMode .olliTtDialogActions { position: sticky; bottom: -20px; }
+  #olliTtDialog.olliTtMoveDialog { height: calc(100vh - 32px); max-height: calc(100vh - 32px); }
+  #olliTtDialog.olliTtMoveDialog .olliTtDialogBody { overflow-y: auto; }
+  #olliTtDialog.olliTtMoveDialog .olliTtDialogActions { position: sticky; bottom: -20px; }
 }
 
 /* 초등부 1시·6시는 실제 콘텐츠 높이만큼, 2~5시는 남은 높이를 나눠 사용 */
@@ -1607,3 +1587,12 @@ body.olliPcSidebarCollapsed #recordRoomScreen .olliTtSection { --olli-tt-student
   background:#eaf5ff !important;
   box-shadow:inset 0 0 0 2px #0a84ff !important;
 }
+
+/* Student lifecycle action UI shared by the regular card and personality roster. */
+.olliTtLifecycleButtons { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+.olliTtLifecycleChoice { min-height:44px; }
+.olliTtLifecycleChoice[data-tt-lifecycle-action="withdrawn"] { color:#c34a4a; }
+.olliTtLifecycleChoice:disabled,.olliTtStudentActionBtn:disabled,.olliTtPauseChoiceBtn:disabled { opacity:.42; cursor:default; }
+.olliTtLifecycleDate { display:flex; flex-direction:column; gap:6px; margin:10px 18px; font-size:calc(12px * var(--olli-text-scale)); }
+.olliTtLifecycleDate input { width:100%; min-height:42px; padding:6px 9px; border:1px solid #dce1e7; border-radius:10px; background:#fff; color:#24272c; font:inherit; }
+.olliTtStudentActionCard { max-height:calc(100vh - 110px); overflow-y:auto; }

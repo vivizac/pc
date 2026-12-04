@@ -1,0 +1,45 @@
+name: Validate dated student lifecycle
+on:
+  pull_request:
+    paths:
+      - 'supabase/migrations/*dated_student_lifecycle.sql'
+      - 'apps/pc/pc-timetable.js'
+      - 'packages/common/olli-command-schedule-common.js'
+      - 'apps/mobile/olli-attendance-phone-adapter.js'
+      - 'apps/pc/tests/timetable-dated-student-lifecycle-db.test.sql'
+      - 'tests/dated-student-lifecycle.test.cjs'
+      - '.github/workflows/validate-dated-student-lifecycle.yml'
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture-only
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Syntax and client contracts
+        run: |
+          node --check apps/pc/pc-timetable.js
+          node --check apps/mobile/olli-attendance-phone-adapter.js
+          node --check packages/common/olli-command-schedule-common.js
+          node --test tests/dated-student-lifecycle.test.cjs
+      - name: Real PostgreSQL isolated lifecycle test
+        env:
+          DB_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$DB_CONTAINER" mkdir -p /tmp/olli/apps/pc/tests /tmp/olli/supabase/migrations
+          docker cp apps/pc/tests/timetable-dated-student-lifecycle-db.test.sql "$DB_CONTAINER:/tmp/olli/apps/pc/tests/"
+          docker cp supabase/migrations/20261204073246_dated_student_lifecycle.sql "$DB_CONTAINER:/tmp/olli/supabase/migrations/"
+          docker exec "$DB_CONTAINER" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f /tmp/olli/apps/pc/tests/timetable-dated-student-lifecycle-db.test.sql

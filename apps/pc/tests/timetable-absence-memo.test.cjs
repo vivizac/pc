@@ -28,7 +28,7 @@ test('class settings reuse timetable memo and save session-specific absence', ()
   assert.match(code, /data-tt-absence-toggle/);
   assert.match(code, /setAttendanceSessionStatus\(\{/);
   assert.match(code, /status: dialog\.absenceSelected \? 'absent' : 'blank'/);
-  assert.match(code, /saveCellMemoText\(divisionOf\(student\), dialog\.effectiveDate/);
+  assert.match(code, /saveCellMemoText\(divisionOf\(student\),\s*dialog\.effectiveDate/);
 });
 
 test('week and attendance register both receive session override rows', () => {
@@ -84,9 +84,9 @@ test('future absence cards use the same gray treatment as holiday student cards 
 
 test('class-setting memo prefixes the student name without duplication', () => {
   const code = source('pc-timetable.js');
-  assert.match(code, /const rawNote = dialog\.actionType === 'move' \? clean\(dialog\.note\) : ''/);
+  assert.match(code, /const rawNote = clean\(dialog\.note\)/);
   assert.match(code, /!rawNote\.startsWith\(studentName\)/);
-  assert.match(code, /\$\{studentName\} \$\{rawNote\}/);
+  assert.match(code, /studentName\s*\+\s*' '\s*\+\s*rawNote/);
 });
 
 test('class-setting memo row keeps the same vertical spacing as other fields', () => {
