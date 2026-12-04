@@ -474,6 +474,8 @@
     const regularSessions = new Map();
     const makeup = new Map();
     (Array.isArray(week?.enrollments) ? week.enrollments : []).forEach(row => {
+      // Reserved paused seats count toward capacity, not today's attendance roster.
+      if (clean(row?.student_status) === 'paused') return;
       const studentId = clean(row?.student_id);
       if (!studentId || Number(row?.weekday) !== weekday || !isEnrollmentActiveOnDate(row, targetDateKey)) return;
       const item = { student_id: studentId, time_slot: Number(row?.time_slot), class_group: clean(row?.class_group) || 'A', source: 'server_regular' };

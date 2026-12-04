@@ -141,6 +141,7 @@
           && Number(row && row.time_slot) === Number(timeSlot)
           && classGroup(row && row.class_group) === group
           && rowEffectiveOn(row, dateKey)
+          && clean(row && row.student_status) !== 'paused'
           && clean(row && row.student_id)
         )
         .map(row => clean(row && row.student_id))
