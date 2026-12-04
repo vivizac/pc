@@ -159,12 +159,14 @@
   };
 
   function clean(value) { return String(value == null ? '' : value).trim(); }
+  const composingStudentSearchInputs = new WeakSet();
+  const retiredStudentSearchInputs = new WeakSet();
   function bindImeSafeSearch(input, updateValue, rerender, focusSelector) {
     if (!input) return;
-    let composing = false;
-    let skipNextInput = false;
+    let endedValue = null;
     const applyValue = () => {
-      updateValue(clean(input.value));
+      if (retiredStudentSearchInputs.has(input)) return;
+      if (updateValue(clean(input.value)) === false) return;
       rerender();
       if (!focusSelector) return;
       requestAnimationFrame(() => {
@@ -175,17 +177,21 @@
         }
       });
     };
-    input.addEventListener('compositionstart', () => { composing = true; });
+    input.addEventListener('compositionstart', () => {
+      composingStudentSearchInputs.add(input);
+      endedValue = null;
+    });
     input.addEventListener('compositionend', () => {
-      composing = false;
-      skipNextInput = true;
+      composingStudentSearchInputs.delete(input);
+      endedValue = clean(input.value);
       applyValue();
     });
     input.addEventListener('input', (event) => {
-      if (composing || event.isComposing) return;
-      if (skipNextInput) {
-        skipNextInput = false;
-        return;
+      if (composingStudentSearchInputs.has(input) || event.isComposing) return;
+      if (endedValue !== null) {
+        const duplicate = endedValue === clean(input.value);
+        endedValue = null;
+        if (duplicate) return;
       }
       applyValue();
     });
@@ -206,8 +212,11 @@
     }
 
     const student = studentById(studentId);
-    if (!student) return false;
+    if (!student || (state.dialog.kind === 'add' && divisionOf(student) !== state.dialog.division)) return false;
 
+    const selectedDialog = state.dialog;
+    const previousInput = document.getElementById('olliTtDialog')?.querySelector(searchSelector);
+    if (previousInput) retiredStudentSearchInputs.add(previousInput);
     state.dialog.studentId = studentId;
     state.dialog.query = clean(student.name);
     if (state.dialog.kind === 'pickupAdd') {
@@ -216,9 +225,10 @@
     renderDialog();
 
     requestAnimationFrame(() => {
+      if (state.dialog !== selectedDialog || state.dialog.studentId !== studentId || state.dialog.query !== clean(student.name)) return;
       const nextDialog = document.getElementById('olliTtDialog');
       const nextInput = nextDialog && nextDialog.querySelector(searchSelector);
-      if (!nextInput) return;
+      if (!nextInput || clean(nextInput.value) !== clean(student.name)) return;
       nextInput.value = clean(student.name);
       nextInput.blur();
     });
@@ -228,7 +238,7 @@
   function handleDialogStudentSearchKeydown(event) {
     const input = event && event.target;
     if (!input || !input.matches || !input.matches('.olliTtStudentSearch[type="search"]')) return;
-    if (event.isComposing || !clean(input.value)) return;
+    if (event.isComposing || event.keyCode === 229 || composingStudentSearchInputs.has(input) || !clean(input.value)) return;
     if (!['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) return;
 
     const field = input.closest('.olliTtField');
@@ -239,6 +249,7 @@
 
     let index = buttons.findIndex((button) => button.classList.contains('keyboardActive'));
     if (event.key === 'Enter') {
+      if (index < 0 && buttons.length === 1) index = 0;
       if (index < 0) return;
       event.preventDefault();
       event.stopPropagation();
@@ -256,6 +267,48 @@
       button.setAttribute('aria-selected', active ? 'true' : 'false');
     });
     buttons[index].scrollIntoView({ block:'nearest' });
+  }
+
+  // Keep the search focused until a real tap/click completes. On iPad a blur
+  // can hide the focus-within list before click; pointer capture preserves a
+  // touch target even if IME completion replaces the results. Scrolling or a
+  // cancelled gesture must never confirm a student.
+  function bindAddStudentPointerSelection(dialogElement) {
+    let press = null;
+    const candidate = (event) => {
+      const button = event.target?.closest?.('[data-tt-add-student]');
+      return button && state.dialog?.kind === 'add' ? button : null;
+    };
+    dialogElement.addEventListener('pointerdown', (event) => {
+      if (event.isPrimary === false) return;
+      press = null;
+      const button = candidate(event);
+      if (!button || event.button !== 0) return;
+      event.preventDefault();
+      if (event.pointerType !== 'touch' && event.pointerType !== 'pen') return;
+      press = { button, draft: state.dialog, pointerId: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
+      try { dialogElement.setPointerCapture(event.pointerId); } catch (_) { /* click remains available */ }
+    }, true);
+    dialogElement.addEventListener('mousedown', (event) => {
+      if (event.button === 0 && candidate(event)) event.preventDefault();
+    }, true);
+    dialogElement.addEventListener('pointermove', (event) => {
+      if (press?.pointerId === event.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) press.moved = true;
+    }, true);
+    dialogElement.addEventListener('pointercancel', (event) => {
+      if (press?.pointerId === event.pointerId) press = null;
+    }, true);
+    dialogElement.addEventListener('lostpointercapture', (event) => {
+      if (press?.pointerId === event.pointerId) press = null;
+    }, true);
+    dialogElement.addEventListener('pointerup', (event) => {
+      if (!press || press.pointerId !== event.pointerId) return;
+      const pending = press;
+      press = null;
+      if (pending.draft !== state.dialog || pending.moved || Math.hypot(event.clientX - pending.x, event.clientY - pending.y) > 10) return;
+      if (!service.activeStudents().some(student => clean(student.id) === clean(pending.button.dataset.ttAddStudent) && divisionOf(student) === pending.draft.division)) return;
+      if (commitDialogStudentSelection(pending.button)) event.preventDefault();
+    }, true);
   }
 
   let activeClockPicker = null;
@@ -495,6 +548,9 @@
     if (active) return active;
     const inactive = studentByAnyId(id);
     return inactive && studentStatus(inactive) === 'paused' ? inactive : null;
+  }
+  function isReservedPausedEnrollment(item) {
+    return clean(item?.student_status) === 'paused' || studentStatus(studentByAnyId(item?.student_id)) === 'paused';
   }
   function divisionOf(student) { return clean(student && (student.type || student.division)) === 'kinder' ? 'kinder' : 'elementary'; }
   function divisionLabel(division) { return division === 'kinder' ? '유치부' : '초등부'; }
@@ -1322,7 +1378,7 @@
     const sessionKey = dateKey(date);
     const absenceRows = Array.isArray(data.attendance_overrides) ? data.attendance_overrides : [];
     const absentRegularCount = includeAbsenceVacancy ? regular.filter((item) =>
-      absenceRows.some((mark) => clean(mark.student_id) === clean(item.student_id)
+      !isReservedPausedEnrollment(item) && absenceRows.some((mark) => clean(mark.student_id) === clean(item.student_id)
         && clean(mark.session_date) === sessionKey
         && Number(mark.time_slot) === Number(item.time_slot)
         && classGroupOf(mark) === classGroupOf(item)
@@ -1450,8 +1506,8 @@
       const sessionKey = dateKey(date);
       const currentDayKey = todayKey();
       const rosterStudent = studentByAnyId(item.student_id);
-      const pausedFrom = clean(rosterStudent && rosterStudent.paused_at).slice(0, 10);
-      const pausedStudent = studentStatus(rosterStudent) === 'paused' && (!pausedFrom || sessionKey >= pausedFrom);
+      const pausedFrom = clean(item.paused_at || (rosterStudent && rosterStudent.paused_at)).slice(0, 10);
+      const pausedStudent = isReservedPausedEnrollment(item) && (!pausedFrom || sessionKey >= pausedFrom);
       const absent = sessionKey === currentDayKey && attendanceStatus === 'absent';
       const mutedAbsence = sessionKey !== currentDayKey && attendanceStatus === 'absent';
       const attended = isToday(date) && attendanceStatus === 'present';
@@ -1460,7 +1516,7 @@
       const newCardClass = isTimetableNewCard('enrollments', item.id, date) ? ' olliTtNewCard' : '';
       // The corner N badge is painted by the card itself, not inside the name.
       const studentNameHtml = movedTarget ? `<span class="olliTtMovedTargetName">${esc(item.student_name)}</span>` : esc(item.student_name);
-      return `<div draggable="true" data-tt-drag-kind="regular" data-tt-drag-id="${esc(item.id)}" data-tt-drag-date="${sessionKey}" class="olliTtStudent regular ${division}${newCardClass}${movedTarget ? ' olliTtMovedTarget' : ''}${attended ? ' attended' : ''}${absent ? ' absent' : ''}${mutedAbsence ? ' absenceUpcoming' : ''}${pausedStudent ? ' pausedStudent' : ''}"><button type="button" class="olliTtAttendanceBtn" data-tt-attendance="regular" data-student-id="${esc(item.student_id)}" data-session-date="${sessionKey}" data-time="${attendanceTime}" data-class-group="${esc(entryClassGroup)}">${studentNameHtml}${pauseBadge}${secondSessionMark}</button><button type="button" class="olliTtStudentMore" data-tt-entry="regular" data-student-id="${esc(item.student_id)}" data-enrollment-id="${esc(item.id)}" data-session-date="${sessionKey}" aria-label="${esc(item.student_name)} 수업 설정">☰</button></div>`;
+      return `<div draggable="true" data-tt-drag-kind="regular" data-tt-drag-id="${esc(item.id)}" data-tt-drag-date="${sessionKey}" class="olliTtStudent regular ${division}${newCardClass}${movedTarget ? ' olliTtMovedTarget' : ''}${attended ? ' attended' : ''}${absent ? ' absent' : ''}${mutedAbsence ? ' absenceUpcoming' : ''}${pausedStudent ? ' pausedStudent' : ''}"><button type="button" class="olliTtAttendanceBtn" data-tt-attendance="regular" data-student-id="${esc(item.student_id)}" data-session-date="${sessionKey}" data-time="${attendanceTime}" data-class-group="${esc(entryClassGroup)}"${pausedStudent ? ' disabled aria-disabled="true"' : ''}>${studentNameHtml}${pauseBadge}${secondSessionMark}</button><button type="button" class="olliTtStudentMore" data-tt-entry="regular" data-student-id="${esc(item.student_id)}" data-enrollment-id="${esc(item.id)}" data-session-date="${sessionKey}" aria-label="${esc(item.student_name)} 수업 설정">☰</button></div>`;
     }).join('');
     const movedSourceHtml = movedSources.map((item) => {
       const sessionKey = dateKey(date);
@@ -2964,7 +3020,8 @@
 
   function addPickerHtml(dialog) {
     const students = service.activeStudents().filter((student) => divisionOf(student) === dialog.division && (!dialog.query || clean(student.name).includes(dialog.query)));
-    return students.length ? students.map((student) => `<button type="button" class="olliTtPickerStudent ${clean(student.id) === dialog.studentId ? 'active' : ''}" data-tt-add-student="${esc(student.id)}"><strong>${esc(student.name)}</strong><span>${esc(studentScheduleText(student.id)) || '수업 없음'}</span></button>`).join('') : '<div class="olliTtQuickEmpty">학생을 찾지 못했습니다.</div>';
+    const soleCandidate = Boolean(clean(dialog.query) && students.length === 1 && !dialog.studentId);
+    return students.length ? students.map((student) => `<button type="button" class="olliTtPickerStudent ${clean(student.id) === dialog.studentId ? 'active' : (soleCandidate ? 'keyboardActive' : '')}" data-tt-add-student="${esc(student.id)}"><strong>${esc(student.name)}</strong><span>${esc(studentScheduleText(student.id)) || '수업 없음'}</span></button>`).join('') : '<div class="olliTtQuickEmpty">학생을 찾지 못했습니다.</div>';
   }
 
   function addStudentFieldHtml(dialog) {
@@ -3005,12 +3062,30 @@
 
   function bindAddStudentField(dialogElement) {
     if (!dialogElement || !state.dialog || state.dialog.kind !== 'add') return;
-    bindImeSafeSearch(
-      dialogElement.querySelector('[data-tt-add-search]'),
-      (value) => { if (state.dialog && state.dialog.kind === 'add') state.dialog.query = value; },
-      () => renderAddPickerResults(dialogElement),
-      null
-    );
+    const input = dialogElement.querySelector('[data-tt-add-search]');
+    const draft = state.dialog;
+    const isCurrentInput = () => state.dialog === draft && dialogElement.querySelector('[data-tt-add-search]') === input && !retiredStudentSearchInputs.has(input);
+    const clearEditedSelection = (value) => {
+      if (!draft.studentId) return false;
+      const selected = studentById(draft.studentId);
+      if (selected && clean(selected.name) === value) return false;
+      draft.studentId = '';
+      syncAddSaveButton(dialogElement);
+      return true;
+    };
+    if (input) {
+      // Invalidate stale IDs immediately, including during Korean composition.
+      input.addEventListener('input', () => {
+        if (isCurrentInput()) clearEditedSelection(clean(input.value));
+      });
+      bindImeSafeSearch(input, (value) => {
+        if (!isCurrentInput()) return false;
+        const cleared = clearEditedSelection(value);
+        if (!cleared && draft.query === value) return false;
+        draft.query = value;
+        return true;
+      }, () => renderAddPickerResults(dialogElement), null);
+    }
     dialogElement.querySelectorAll('[data-tt-add-student]').forEach((button) => button.addEventListener('click', () => {
       commitDialogStudentSelection(button);
     }));
@@ -3374,6 +3449,7 @@
     if (!dialog.__olliStudentSearchKeyboardBound) {
       dialog.__olliStudentSearchKeyboardBound = true;
       dialog.addEventListener('keydown', handleDialogStudentSearchKeydown);
+      bindAddStudentPointerSelection(dialog);
     }
     dialog.querySelectorAll('[data-tt-action-type]').forEach((button) => button.addEventListener('click', () => {
       const nextAction = button.dataset.ttActionType;
