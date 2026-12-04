@@ -7,6 +7,8 @@ on:
       - 'apps/pc/index.html'
       - 'apps/pc/pc-timetable.css'
       - 'apps/pc/tests/timetable-drag-drop.test.cjs'
+      - 'apps/pc/tests/timetable-student-selection.test.cjs'
+      - 'apps/pc/tests/timetable-makeup-class-change.test.cjs'
       - 'apps/pc/tests/timetable-same-week-immediate-move.test.cjs'
       - 'apps/pc/tests/timetable-move-week-visual.test.cjs'
       - 'apps/pc/tests/timetable-move-reservation-cancel.test.cjs'
@@ -61,6 +63,8 @@ jobs:
           node --test tests/timetable-pickup-change-scope.test.cjs
           node --test tests/timetable-new-card-badge.test.cjs
           node --test tests/timetable-one-time-wait-manage.test.cjs
+          node --test tests/timetable-student-selection.test.cjs
+          node --test tests/timetable-makeup-class-change.test.cjs
   temporary-move-db:
     runs-on: ubuntu-latest
     permissions:
