@@ -41,7 +41,7 @@ test('popup and save use the same effective date, not today', () => {
   assert.match(setter, /service\.setSessionOrder\(studentId, enrollmentId, Number\(order\), dateKey\(date\)\)/);
   assert.doesNotMatch(setter, /todayKey\(\)/);
   assert.match(popup, /const weekReferenceDate = sessionOrderReferenceDate\(\)/);
-  assert.match(popup, /enrollmentEffectiveOn\(item, weekReferenceDate\)/);
+  assert.match(popup, /enrollmentEffectiveOn\(item,\s*weekReferenceDate\)/);
 });
 
 test('stale or invalid session selection reports a failure instead of silently doing nothing', () => {

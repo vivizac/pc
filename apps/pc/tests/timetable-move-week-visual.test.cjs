@@ -128,5 +128,5 @@ test('elementary regular and temporary moved-source cards have white background 
   assert.match(sharedRule, /background: #eff9ff;/);
   assert.match(js, /class="olliTtStudent regular \$\{division\} olliTtMovedSource"[^>]*일시변경/);
   assert.match(js, /class="olliTtStudent regular \$\{division\} olliTtMovedSource"[^>]*수업이동/);
-  assert.match(html, /pc-timetable\.css\?v=[^"]+-elementary-source-white-20261203"/);
+  assert.match(html, /pc-timetable\.css\?v=[^"]+-elementary-source-white-20261203[^\"]*"/);
 });
