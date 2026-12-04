@@ -41,5 +41,5 @@ jobs:
         run: |
           docker exec "$DB_CONTAINER" mkdir -p /tmp/olli/apps/pc/tests /tmp/olli/supabase/migrations
           docker cp apps/pc/tests/timetable-dated-student-lifecycle-db.test.sql "$DB_CONTAINER:/tmp/olli/apps/pc/tests/"
-          docker cp supabase/migrations/20261204065754_dated_student_lifecycle.sql "$DB_CONTAINER:/tmp/olli/supabase/migrations/"
+          docker cp supabase/migrations/20261204073246_dated_student_lifecycle.sql "$DB_CONTAINER:/tmp/olli/supabase/migrations/"
           docker exec "$DB_CONTAINER" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f /tmp/olli/apps/pc/tests/timetable-dated-student-lifecycle-db.test.sql
