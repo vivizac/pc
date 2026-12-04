@@ -150,6 +150,8 @@
     dialog: null,
     dragSource: null,
     dragHoverTarget: null,
+    cardPress: null,
+    suppressCardPressClickUntil: 0,
     suppressDraggedClickUntil: 0,
     saving: false,
     historyLoadToken: 0,
@@ -634,6 +636,11 @@
       root.setAttribute('aria-live', 'polite');
       host.insertBefore(root, document.getElementById('pcAcademyDetailPanel'));
       root.addEventListener('click', onTimetableClick);
+      root.addEventListener('pointerdown', onTimetableCardPress, true);
+      document.addEventListener('pointermove', onTimetableCardPressMove, true);
+      document.addEventListener('pointerup', onTimetableCardPressEnd, true);
+      document.addEventListener('pointercancel', onTimetableCardPressEnd, true);
+      global.addEventListener('blur', cancelTimetableCardPress);
       root.addEventListener('dragstart', onTimetableDragStart);
       root.addEventListener('dragover', onTimetableDragOver);
       root.addEventListener('dragleave', onTimetableDragLeave);
@@ -684,6 +691,7 @@
     const ui = ensureUi();
     if (!ui) return;
     if (!state.active) {
+      cancelTimetableCardPress();
       ui.root.classList.remove('show');
       const screen = document.getElementById('recordRoomScreen');
       if (screen) screen.classList.remove('olliPcAttendanceScheduleView');
@@ -1737,6 +1745,7 @@
     const previousTop = state.scheduleDivision === 'elementary' && ui.root.dataset.ttRenderedWeek === week
       ? previousScroll?.scrollTop || 0 : 0;
     renderScheduleHeader();
+    if (state.cardPress) cancelTimetableCardPress(true);
     ui.root.innerHTML = sectionHtml(state.scheduleDivision);
     ui.root.dataset.ttRenderedWeek = week;
     if (previousTop) {
@@ -1843,7 +1852,55 @@
 
   // Native PC drag-and-drop is an additional input route into the existing
   // schedule RPCs. Never move DOM cards optimistically: the server commits first.
+  const TIMETABLE_CARD_HOLD_MS = 250;
+  const TIMETABLE_CARD_HOLD_SLOP = 6;
+
+  function cancelTimetableCardPress(suppressClick = false) {
+    const press = state.cardPress;
+    if (!press) return;
+    global.clearTimeout(press.timer);
+    press.card.classList.remove('olliTtDragReady');
+    state.cardPress = null;
+    if (suppressClick === true && (press.ready || press.rejected)) {
+      state.suppressCardPressClickUntil = Date.now() + 350;
+    }
+  }
+
+  function onTimetableCardPress(event) {
+    // Mouse only: retain the existing native touch/pen and pickup drag behavior.
+    cancelTimetableCardPress();
+    state.suppressCardPressClickUntil = 0;
+    const card = event.target?.closest('.olliTtStudent[data-tt-drag-kind]');
+    if (!card || event.pointerType !== 'mouse' || event.button !== 0
+      || state.saving || state.dialog || !state.active || state.pane !== 'schedule'
+      || card.closest('[data-holiday="1"]') || !dragSourceForCard(card)) return;
+    const press = {card, pointerId:event.pointerId, x:event.clientX, y:event.clientY, ready:false, rejected:false, timer:0};
+    state.cardPress = press;
+    press.timer = global.setTimeout(() => {
+      if (state.cardPress !== press || press.rejected || !card.isConnected
+        || state.saving || state.dialog || !state.active || state.pane !== 'schedule'
+        || !dragSourceForCard(card)) return;
+      press.ready = true;
+      card.classList.add('olliTtDragReady');
+    }, TIMETABLE_CARD_HOLD_MS);
+  }
+
+  function onTimetableCardPressMove(event) {
+    const press = state.cardPress;
+    if (!press || event.pointerId !== press.pointerId) return;
+    if (!(event.buttons & 1)) { cancelTimetableCardPress(true); return; }
+    if (!press.ready && Math.hypot(event.clientX-press.x,event.clientY-press.y)>TIMETABLE_CARD_HOLD_SLOP) {
+      press.rejected = true;
+      global.clearTimeout(press.timer);
+    }
+  }
+
+  function onTimetableCardPressEnd(event) {
+    if (state.cardPress?.pointerId === event.pointerId) cancelTimetableCardPress(true);
+  }
+
   function clearTimetableDrag() {
+    cancelTimetableCardPress();
     if (state.dragHoverTarget && state.dragHoverTarget.isConnected) {
       state.dragHoverTarget.classList.remove('olliTtDragTarget');
     }
@@ -1916,6 +1973,14 @@
     const card = event.target && event.target.closest('[data-tt-drag-kind]');
     if (!card || state.saving || state.dialog || !state.active || state.pane !== 'schedule'
       || card.closest('[data-holiday="1"]')) {
+      event.preventDefault();
+      return;
+    }
+    const press = state.cardPress;
+    if (press && press.card === card && !press.ready) {
+      press.rejected = true;
+      global.clearTimeout(press.timer);
+      state.suppressCardPressClickUntil = Date.now() + 350;
       event.preventDefault();
       return;
     }
@@ -2091,7 +2156,20 @@
     void saveDraggedTimetableMove(source, target);
   }
 
+  function timetableCardClickAction(event) {
+    const card = event.target.closest('.olliTtStudent');
+    if (!card || card.closest('[data-holiday="1"]') || card.hasAttribute('data-tt-move-source-ghost')
+      || event.target.closest('[data-tt-attendance],[data-tt-entry]')) return null;
+    const primary = card.querySelector('.olliTtAttendanceBtn:is([data-tt-attendance],[data-tt-entry])');
+    const secondary = card.querySelector('.olliTtStudentMore[data-tt-entry],.olliTtStudentTag[data-tt-entry]');
+    if (secondary && (event.clientX >= secondary.getBoundingClientRect().left || !primary)) return secondary;
+    return primary || secondary || null;
+  }
+
   function onTimetableClick(event) {
+    if (event.detail > 0 && Date.now() < state.suppressCardPressClickUntil) {
+      event.preventDefault(); event.stopPropagation(); return;
+    }
     if (Date.now() < state.suppressDraggedClickUntil && event.target.closest('[data-tt-drag-kind]')) {
       event.preventDefault();
       event.stopPropagation();
@@ -2135,7 +2213,10 @@
       event.stopPropagation();
       return;
     }
-    const attendanceButton = event.target.closest('[data-tt-attendance]');
+    // The painted card includes its padding and border. Route those pixels to
+    // the corresponding existing action instead of the surrounding empty cell.
+    const cardAction = timetableCardClickAction(event);
+    const attendanceButton = event.target.closest('[data-tt-attendance]') || cardAction?.closest('[data-tt-attendance]');
     if (attendanceButton) {
       event.stopPropagation();
       toggleAttendance(attendanceButton);
@@ -2147,7 +2228,7 @@
       openPickupManage(pickupManage.dataset.ttPickupManage, pickupManage.dataset.ttPickupDate);
       return;
     }
-    const entry = event.target.closest('[data-tt-entry]');
+    const entry = event.target.closest('[data-tt-entry]') || cardAction?.closest('[data-tt-entry]');
     if (entry) {
       event.stopPropagation();
       if (entry.dataset.ttEntry === 'regular') openRegularCardSettings(entry.dataset.studentId, entry.dataset.enrollmentId, entry.dataset.sessionDate);
@@ -2155,6 +2236,7 @@
       else if (entry.dataset.ttEntry === 'makeup') openMakeup(entry.dataset.makeupId);
       return;
     }
+    if (event.target.closest('.olliTtStudent')) { event.stopPropagation(); return; }
     const pickupCell = event.target.closest('[data-tt-pickup-cell]');
     if (pickupCell) {
       openPickupAdd(pickupCell.dataset);

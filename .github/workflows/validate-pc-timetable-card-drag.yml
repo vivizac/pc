@@ -7,6 +7,7 @@ on:
       - 'apps/pc/index.html'
       - 'apps/pc/pc-timetable.css'
       - 'apps/pc/tests/timetable-drag-drop.test.cjs'
+      - 'apps/pc/tests/timetable-card-hold.test.cjs'
       - 'apps/pc/tests/timetable-student-selection.test.cjs'
       - 'apps/pc/tests/timetable-makeup-class-change.test.cjs'
       - 'apps/pc/tests/timetable-same-week-immediate-move.test.cjs'
@@ -54,6 +55,7 @@ jobs:
       - name: Drag and existing schedule contracts
         run: |
           node --test tests/timetable-drag-drop.test.cjs
+          node --test tests/timetable-card-hold.test.cjs
           node --test tests/timetable-same-week-immediate-move.test.cjs
           node --test tests/timetable-move-week-visual.test.cjs
           node --test tests/timetable-move-reservation-cancel.test.cjs
