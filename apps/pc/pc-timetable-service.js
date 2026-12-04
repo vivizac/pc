@@ -171,6 +171,9 @@
       p_expected_status:clean(options.expectedStatus),p_expected_changed_at:options.expectedChangedAt||null
     }));
   }
+  async function undoStudentPause(studentId,expectedChangedAt) {
+    return rpc('olli_student_lifecycle_undo_pause',contextPayload({p_student_id:clean(studentId),p_expected_changed_at:expectedChangedAt||null}));
+  }
   async function cancelStudentLifecycle(studentId,requestId) {
     return rpc('olli_student_lifecycle_cancel',contextPayload({p_student_id:clean(studentId),p_request_id:clean(requestId)}));
   }
@@ -751,6 +754,7 @@
     getStudentLifecycle,
     submitStudentLifecycle,
     cancelStudentLifecycle,
+    undoStudentPause,
     legacyPairs,
     getCachedWeek,
     getCachedAttendanceMonth,
