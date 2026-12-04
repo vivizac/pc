@@ -67,6 +67,8 @@ function openStudentActionMenu(studentId, rowEl) {
   clearStudentRowSelection();
   const title = document.getElementById('studentActionTitle');
   if (title) title.textContent = `${student.name} 선택`;
+  const undoPause=document.getElementById('studentUndoPauseBtn');
+  if(undoPause)undoPause.style.display=getStudentStatus(student)==='paused'?'':'none';
   const overlay = document.getElementById('studentActionOverlay');
   if (overlay) overlay.classList.add('show');
 }

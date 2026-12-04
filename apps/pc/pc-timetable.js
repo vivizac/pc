@@ -2252,7 +2252,7 @@
 
   let lifecycleDraft = null;
   let lifecycleBusy = false;
-  const lifecycleLabels = { active:'재등록', paused:'휴원', withdrawn:'퇴원' };
+  const lifecycleLabels = { active:'재등록', paused:'휴원', withdrawn:'퇴원', undo_pause:'휴원 취소' };
   function validLifecycleDate(value) {
     const key = clean(value);
     return /^\d{4}-\d{2}-\d{2}$/.test(key) && dateKey(parseDate(key)) === key;
@@ -2313,16 +2313,22 @@
       host.innerHTML=title+`<div class="olliTtPauseChoiceGuide">${esc(draft.error||'서버 학생 상태 확인 중…')}</div>`+close;
     }else if(draft.server.pending){
       const p=draft.server.pending;
-      host.innerHTML=title+`<div class="olliTtPauseChoiceGuide"><strong>${esc(lifecycleLabels[p.target_status])} ${p.state==='blocked'?'처리 보류':'예약'}</strong><br>${esc(p.effective_date)}${p.target_status==='paused'?(p.release_seats?' · 자리 비우기':' · 자리 유지'):''}${p.message?'<br>'+esc(p.message):''}${draft.error?'<br>'+esc(draft.error):''}</div><button type="button" class="olliTtStudentActionBtn danger" data-tt-lifecycle-cancel${disabled}>예약 취소</button>`+close;
+      const undo=draft.server.status==='paused'&&p.target_status==='active'?`<button type="button" class="olliTtStudentActionBtn" data-tt-student-action="undo_pause"${disabled}>휴원 취소</button>`:'';
+      host.innerHTML=title+`<div class="olliTtPauseChoiceGuide"><strong>${esc(lifecycleLabels[p.target_status])} ${p.state==='blocked'?'처리 보류':'예약'}</strong><br>${esc(p.effective_date)}${p.target_status==='paused'?(p.release_seats?' · 자리 비우기':' · 자리 유지'):''}${p.message?'<br>'+esc(p.message):''}${draft.error?'<br>'+esc(draft.error):''}</div><button type="button" class="olliTtStudentActionBtn danger" data-tt-lifecycle-cancel${disabled}>예약 취소</button>`+undo+close;
     }else if(!draft.action){
       const status=draft.server.status;
-      const actions=[['paused','휴원'],['withdrawn','퇴원'],['active','재등록']].map(([target,label])=>`<button type="button" class="olliTtStudentActionBtn${target==='withdrawn'?' danger':''}" data-tt-student-action="${target}"${lifecycleBusy||status===target||(status==='withdrawn'&&target==='paused')?' disabled':''}>${label}</button>`).join('');
+      const choices=[['paused','휴원'],['withdrawn','퇴원'],['active','재등록']];
+      if(status==='paused')choices.push(['undo_pause','휴원 취소']);
+      const actions=choices.map(([target,label])=>`<button type="button" class="olliTtStudentActionBtn${target==='withdrawn'?' danger':''}" data-tt-student-action="${target}"${lifecycleBusy||status===target||(status==='withdrawn'&&target==='paused')?' disabled':''}>${label}</button>`).join('');
       host.innerHTML=title+actions+(draft.cardAction?'':'<button type="button" class="olliTtStudentActionBtn danger" data-tt-student-action="delete">삭제</button>')+close;
+    }else if(draft.action==='undo_pause'){
+      host.innerHTML=title+`<div class="olliTtPauseChoiceGuide">잘못 처리한 휴원을 취소합니다. 기존 수업 자리와 기록은 그대로 유지하고 재등록 이력은 만들지 않습니다.${draft.error?'<br>'+esc(draft.error):''}</div><button type="button" class="olliTtStudentActionBtn" data-tt-student-action="undo_pause"${disabled}>휴원 취소</button>`+close;
     }else{
       const action=draft.action;
       const guide=action==='paused'?'휴원 시작일을 선택하고 정규수업 자리를 유지할지 선택해 주세요.':action==='withdrawn'?'퇴원 시작일부터 정규수업 자리를 비웁니다. 기존 수업·출석·피드백 기록은 삭제하지 않습니다.':'재등록일부터 재원으로 전환합니다. 휴원 중 유지한 정규수업 자리는 그대로 사용하고, 퇴원 또는 자리 제거 후에는 수업칸에서 새로 등록합니다.';
       const buttons=action==='paused'?`<button type="button" class="olliTtPauseChoiceBtn" data-tt-pause-schedule="keep"${disabled}><strong>시간표 유지</strong><span>현재 정규수업 자리를 유지합니다.</span></button><button type="button" class="olliTtPauseChoiceBtn remove" data-tt-pause-schedule="remove"${disabled}><strong>시간표에서 삭제</strong><span>선택한 날짜부터 정규수업 자리를 비웁니다.</span></button>`:`<button type="button" class="olliTtStudentActionBtn${action==='withdrawn'?' danger':''}" data-tt-lifecycle-save${disabled}>${esc(lifecycleLabels[action])} 저장</button>`;
-      host.innerHTML=title+`<label class="olliTtLifecycleDate"><span>${esc(lifecycleLabels[action])} 적용일</span><input type="date" data-tt-lifecycle-date value="${esc(draft.date)}"${disabled}></label><div class="olliTtPauseChoiceGuide">${guide}<br>미래 날짜는 예약으로 저장되며 그 날짜가 되기 전에는 상태와 자리를 변경하지 않습니다.</div>`+(draft.error?`<div class="olliTtPauseChoiceGuide" role="alert">${esc(draft.error)}</div>`:'')+buttons+'<button type="button" class="olliTtStudentActionCancelBtn" data-tt-lifecycle-back>뒤로</button>'+close;
+      const dateField=action==='active'&&draft.fixedDate?`<div class="olliTtPauseChoiceGuide"><strong>${esc(draft.date)} 재등록</strong></div>`:`<label class="olliTtLifecycleDate"><span>${esc(lifecycleLabels[action])} 적용일</span><input type="date" data-tt-lifecycle-date value="${esc(draft.date)}"${disabled}></label>`;
+      host.innerHTML=title+dateField+`<div class="olliTtPauseChoiceGuide">${guide}<br>미래 날짜는 예약으로 저장되며 그 날짜가 되기 전에는 상태와 자리를 변경하지 않습니다.</div>`+(draft.error?`<div class="olliTtPauseChoiceGuide" role="alert">${esc(draft.error)}</div>`:'')+buttons+'<button type="button" class="olliTtStudentActionCancelBtn" data-tt-lifecycle-back>뒤로</button>'+close;
     }
     positionSidebarStudentActionMenu();
   }
@@ -2345,7 +2351,7 @@
     const student=studentByAnyId(studentId);
     if(!student)return;
     state.sidebarActionStudentId=clean(studentId);
-    const draft={studentId:clean(studentId),name:clean(student.name),academyId:currentSyncAcademyId(),date:validLifecycleDate(options.date)?options.date:todayKey(),action:lifecycleLabels[options.action]?options.action:'',cardAction:Boolean(options.action),server:null,error:''};
+    const draft={studentId:clean(studentId),name:clean(student.name),academyId:currentSyncAcademyId(),date:validLifecycleDate(options.date)?options.date:todayKey(),action:lifecycleLabels[options.action]?options.action:'',cardAction:Boolean(options.action),fixedDate:options.fromTimetable===true&&validLifecycleDate(options.date),server:null,error:''};
     lifecycleDraft=draft;
     const overlay=ensureSidebarStudentActionMenu();
     sidebarStudentActionAnchor=event?.target?.closest?.('[data-tt-roster-actions]')||null;
@@ -2357,7 +2363,9 @@
       const data=await service.getStudentLifecycle(draft.studentId);
       if(lifecycleDraft!==draft||draft.academyId!==currentSyncAcademyId())return;
       draft.server=data;
-      if(draft.action===data.status||(data.status==='withdrawn'&&draft.action==='paused'))draft.action='';
+      if(draft.action===data.status||(data.status==='withdrawn'&&draft.action==='paused')||(draft.action==='undo_pause'&&data.status!=='paused'))draft.action='';
+      if(draft.action==='undo_pause'&&data.status==='paused'&&(!data.pending||data.pending.target_status==='active')){await undoPausedStudent();return;}
+      if(draft.fixedDate&&draft.action==='active'&&!data.pending){await saveDatedStudentStatus(false,{closeOnCancel:true});return;}
     }catch(error){if(lifecycleDraft===draft)draft.error=clean(error?.message||error)||'학생 상태 조회 실패';}
     if(lifecycleDraft===draft)renderSidebarLifecycle();
   }
@@ -2371,15 +2379,15 @@
     }
   }
 
-  async function saveDatedStudentStatus(releaseSeats) {
+  async function saveDatedStudentStatus(releaseSeats,options={}) {
     const draft=lifecycleDraft;
-    if(lifecycleBusy||!draft?.server||!lifecycleLabels[draft.action]||draft.server.pending)return;
+    if(lifecycleBusy||!draft?.server||!['active','paused','withdrawn'].includes(draft.action)||draft.server.pending)return;
     if(!validLifecycleDate(draft.date)){draft.error='유효한 적용 날짜를 선택해 주세요.';renderSidebarLifecycle();return;}
     if(draft.academyId!==currentSyncAcademyId()){closeSidebarStudentActionMenu();alert('학원이 변경되었습니다. 다시 열어 주세요.');return;}
     if(typeof global.getPendingStudentStatusMap==='function'&&global.getPendingStudentStatusMap()[draft.studentId]){
       draft.error='이 학생의 이전 상태 저장이 아직 동기화되지 않았습니다. 동기화 완료 후 다시 시도해 주세요.';renderSidebarLifecycle();return;
     }
-    if(!global.confirm(`${draft.name} 학생을 ${draft.date}부터 ${lifecycleLabels[draft.action]} 처리${draft.date>todayKey()?' 예약':''}할까요?`))return;
+    if(!global.confirm(`${draft.name} 학생을 ${draft.date}부터 ${lifecycleLabels[draft.action]} 처리${draft.date>lifecycleDateKey(new Date().toISOString())?' 예약':''}할까요?`)){if(options.closeOnCancel)closeSidebarStudentActionMenu();return;}
     lifecycleBusy=true;draft.error='';renderSidebarLifecycle();
     try {
       const result=await service.submitStudentLifecycle({studentId:draft.studentId,targetStatus:draft.action,effectiveDate:draft.date,releaseSeats,expectedStatus:draft.server.status,expectedChangedAt:draft.server.status_changed_at||null});
@@ -2393,6 +2401,26 @@
       await refreshAfterDatedStatus();
       notify(`${draft.name} 학생 ${label}${result.state==='pending'?' 예약':' 처리'}가 저장되었습니다.`);
     }catch(error){if(lifecycleDraft===draft)draft.error=clean(error?.message||error)||'학생 상태 저장 실패';else alert(clean(error?.message||error));}
+    finally{lifecycleBusy=false;if(lifecycleDraft===draft)renderSidebarLifecycle();}
+  }
+
+  async function undoPausedStudent() {
+    const draft=lifecycleDraft;
+    if(lifecycleBusy||!draft?.server||draft.server.status!=='paused'||draft.academyId!==currentSyncAcademyId())return;
+    if(draft.server.pending&&draft.server.pending.target_status!=='active'){draft.error='다른 상태 변경 예약을 먼저 확인해 주세요.';renderSidebarLifecycle();return;}
+    draft.action='undo_pause';
+    if(typeof global.getPendingStudentStatusMap==='function'&&global.getPendingStudentStatusMap()[draft.studentId]){
+      draft.error='이전 상태 저장이 아직 동기화되지 않았습니다. 동기화 완료 후 다시 시도해 주세요.';renderSidebarLifecycle();return;
+    }
+    if(!global.confirm(`${draft.name} 학생의 휴원을 취소하고 원래 재원 상태로 되돌릴까요?${draft.server.pending?' 기존 재등록 예약도 함께 취소됩니다.':''}`)){closeSidebarStudentActionMenu();return;}
+    lifecycleBusy=true;draft.error='';renderSidebarLifecycle();
+    try{
+      await service.undoStudentPause(draft.studentId,draft.server.status_changed_at||null);
+      if(draft.academyId!==currentSyncAcademyId())return;
+      lifecycleBusy=false;closeSidebarStudentActionMenu();
+      await refreshAfterDatedStatus();
+      notify(`${draft.name} 학생의 휴원을 취소했습니다.`);
+    }catch(error){if(lifecycleDraft===draft)draft.error=clean(error?.message||error)||'휴원 취소 실패';else alert(clean(error?.message||error));}
     finally{lifecycleBusy=false;if(lifecycleDraft===draft)renderSidebarLifecycle();}
   }
 
@@ -2425,8 +2453,11 @@
       catch(error){alert(clean(error?.message||error)||'학생 삭제 실패');}
       return;
     }
+    if(action==='undo_pause'){await undoPausedStudent();return;}
     if(!lifecycleLabels[action]||draft.server.pending||draft.server.status===action||(draft.server.status==='withdrawn'&&action==='paused'))return;
-    draft.action=action;draft.error='';renderSidebarLifecycle();
+    draft.action=action;draft.error='';
+    if(action==='active'&&draft.fixedDate){await saveDatedStudentStatus(false,{closeOnCancel:true});return;}
+    renderSidebarLifecycle();
   }
 
   function activateSidebarStudentCard(card) {
@@ -2567,7 +2598,7 @@
       ? requestedDate : (source ? upcomingDateForWeekday(source.weekday) : todayKey());
     state.dialog = {
       kind: 'regularSettings', studentId: clean(studentId),
-      sourceEnrollmentId: source ? clean(source.id) : '', effectiveDate,
+      sourceEnrollmentId: source ? clean(source.id) : '', effectiveDate, fromTimetable:validLifecycleDate(requestedDate),
       note: '', absenceSelected: false, originalAbsenceSelected: false
     };
     syncRegularCardAbsenceState(state.dialog);
@@ -2817,9 +2848,9 @@
     const weekReferenceDate = sessionOrderReferenceDate();
     const currentRows = rows.filter(item => enrollmentEffectiveOn(item, weekReferenceDate));
     const source = regularCardEnrollment(dialog);
-    const currentStatusButtons = [
-      ['paused','휴원'], ['withdrawn','퇴원'], ['active','재등록']
-    ].map(([target,label]) => `<button type="button" class="olliTtChoice olliTtLifecycleChoice" data-tt-lifecycle-action="${target}"${status === target || (status === 'withdrawn' && target === 'paused') ? ' disabled' : ''}>${label}</button>`).join('');
+    const statusChoices = [['paused','휴원'], ['withdrawn','퇴원'], ['active','재등록']];
+    if(status==='paused')statusChoices.push(['undo_pause','휴원 취소']);
+    const currentStatusButtons = statusChoices.map(([target,label]) => `<button type="button" class="olliTtChoice olliTtLifecycleChoice" data-tt-lifecycle-action="${target}"${status === target || (status === 'withdrawn' && target === 'paused') ? ' disabled' : ''}>${label}</button>`).join('');
     const sourceHtml = rows.length ? rows.map(item => {
       const current = enrollmentEffectiveOn(item, weekReferenceDate);
       const selected = clean(item.id) === clean(dialog.sourceEnrollmentId);
@@ -3308,7 +3339,7 @@
       if (!draft || draft.kind !== 'regularSettings' || state.saving || button.disabled) return;
       const action = clean(button.dataset.ttLifecycleAction);
       closeDialog();
-      openSidebarStudentActionMenu(draft.studentId, null, { date:draft.effectiveDate, action });
+      openSidebarStudentActionMenu(draft.studentId, null, { date:draft.effectiveDate, action, fromTimetable:draft.fromTimetable });
     }));
 
     dialog.querySelectorAll('[data-tt-session-order]').forEach((button) => button.addEventListener('click', async (event) => {

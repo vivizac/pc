@@ -1590,6 +1590,7 @@ body.olliPcSidebarCollapsed #recordRoomScreen .olliTtSection { --olli-tt-student
 
 /* Student lifecycle action UI shared by the regular card and personality roster. */
 .olliTtLifecycleButtons { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+.olliTtLifecycleChoice[data-tt-lifecycle-action="undo_pause"] { grid-column:1 / -1; }
 .olliTtLifecycleChoice { min-height:44px; }
 .olliTtLifecycleChoice[data-tt-lifecycle-action="withdrawn"] { color:#c34a4a; }
 .olliTtLifecycleChoice:disabled,.olliTtStudentActionBtn:disabled,.olliTtPauseChoiceBtn:disabled { opacity:.42; cursor:default; }
