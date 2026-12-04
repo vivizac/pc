@@ -33,7 +33,7 @@ create function public.olli_account_id_from_session(text) returns uuid language 
 create function private.olli_schedule_has_temporary_move(uuid,uuid,uuid,date) returns boolean language sql as $$ select exists(select 1 from public.olli_schedule_one_time_sessions o where o.academy_id=$1 and o.student_id=$2 and o.session_type='makeup' and o.status<>'cancelled' and o.note='fixture move') $$;
 create function private.olli_schedule_sync_student(uuid,date) returns void language sql as $$ select $$;
 -- Compile all changed production definitions with synthetic relations and dependency stubs.
-\ir ../../../supabase/migrations/20261204050405_paused_retained_timetable_seats.sql
+\ir ../../../supabase/migrations/20261204060801_paused_retained_timetable_seats.sql
 do $test$
 declare
  a uuid:='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
