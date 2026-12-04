@@ -38,7 +38,7 @@ create role authenticated;
 create role service_role;
 create function private.olli_schedule_bump_sync_revision() returns trigger language plpgsql as $$ begin return new; end $$;
 \ir ../../../supabase/migrations/20261204073246_dated_student_lifecycle.sql
-\ir ../../../supabase/migrations/20261204092613_student_pause_undo.sql
+\ir ../../../supabase/migrations/20261204161412_student_pause_undo.sql
 do $$
 declare
  a uuid:='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
