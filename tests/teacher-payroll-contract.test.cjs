@@ -286,15 +286,17 @@ test('payday edits remain live through the pay date and freeze on the following 
 });
 
 
-test('owner can create a Team Chat payroll statement preview without marking a real statement sent', () => {
+test('owner opens statement directly without creating a Team Chat preview', () => {
+  const direct = read('supabase/migrations/20261207090000_teacher_payroll_direct_statement.sql');
   assert.match(common, /data-payroll-preview/);
-  assert.match(common, /명세서 미리보기/);
-  assert.match(common, /olli_teacher_payroll_statement_preview_send/);
-  assert.match(common, /if\(card\.dataset\.payrollFinalized!=='1'\)[\s\S]*saveTeacher\(card\)/);
-  assert.match(common, /openTeamChatAfterPayrollPreview/);
-  assert.match(payrollPreviewMigration, /create table if not exists private\.olli_teacher_payroll_statement_previews/);
-  assert.match(payrollPreviewMigration, /실제 선생님에게는 전송되지 않습니다/);
-  assert.doesNotMatch(payrollPreviewMigration, /statement_message_version=1/);
+  assert.match(common, /olli_teacher_payroll_statement_owner_get/);
+  assert.doesNotMatch(common, /openTeamChatAfterPayrollPreview|olli_teacher_payroll_statement_preview_send/);
+  const handler = common.slice(common.indexOf('async function previewTeacherStatement'),common.indexOf('async function open(){'));
+  assert.match(handler, /renderPayrollStatementModal\(payload\)/);
+  assert.match(direct, /m\.role='owner'/);
+  assert.match(direct, /m\.academy_id=p_academy_id/);
+  assert.match(direct, /n\.statement_snapshot/);
+  assert.doesNotMatch(direct, /insert into|update private|delete from/i);
 });
 
 test('preview Team Chat message is visible only to the owner who created it', () => {
@@ -310,7 +312,8 @@ test('preview message opens the same statement UI through a separate owner-only 
   assert.match(common, /olli_teacher_payroll_statement_preview_get/);
   assert.match(common, /payload\?\.preview===true/);
   // A preview must be visibly distinguished from an actual payment statement.
-  assert.match(common, /preview\s*\?\s*'<span class="olliPayrollStatementPreviewBadge">미리보기<\/span>'/);
+  assert.match(common, /olliPayrollStatementPreviewBadge/);
+  assert.match(common, /과거 상세내역 재계산/);
   assert.match(common, /const preview=payload\?\.preview===true/);
   assert.match(payrollPreviewMigration, /'preview',true/);
 });

@@ -1079,18 +1079,6 @@
     }
   }
 
-  async function openTeamChatAfterPayrollPreview(){
-    if(global.OlliPcTeamTalk?.open){
-      await global.OlliPcTeamTalk.open();
-      return true;
-    }
-    if(typeof global.openOlliTalkBetaPage==='function'){
-      await global.openOlliTalkBetaPage();
-      return true;
-    }
-    return false;
-  }
-
   async function previewTeacherStatement(card){
     if(!card || !isOwner()) return false;
     const teacherId=String(card.dataset.teacherId || '').trim();
@@ -1110,7 +1098,7 @@
         if(!saved) return false;
       }
 
-      const payload=await rpc('olli_teacher_payroll_statement_preview_send',{
+      const payload=await rpc('olli_teacher_payroll_statement_owner_get',{
         p_session_token:sessionToken(),
         p_academy_id:academyId(),
         p_teacher_member_id:teacherId,
@@ -1118,8 +1106,7 @@
       });
       if(!payload?.ok) throw new Error(payload?.message || '급여명세서 미리보기를 만들지 못했습니다.');
 
-      const opened=await openTeamChatAfterPayrollPreview();
-      if(!opened) alert('팀챗에 급여명세서 미리보기를 만들었습니다.');
+      renderPayrollStatementModal(payload);
       return true;
     }catch(error){
       console.warn('급여명세서 미리보기 생성 실패:',error);
@@ -1228,7 +1215,7 @@
     overlay.innerHTML='<section class="olliPayrollStatementPanel" role="dialog" aria-modal="true" aria-label="'+esc(payLabel+' 지급 급여명세서')+'">'
       + '<div class="olliPayrollStatementHead">'
       + '<div><div class="olliPayrollStatementTitle">' +esc(payLabel)+' 지급 급여명세서</div>'
-      + (preview ? '<span class="olliPayrollStatementPreviewBadge">미리보기</span>' : '')
+      + (preview ? '<span class="olliPayrollStatementPreviewBadge">'+(payload?.historical_details_unavailable===true?'과거 상세내역 재계산':'미리보기')+'</span>' : '')
       + '<div class="olliPayrollStatementSub">'+esc(teacherName)+(periodStart&&periodEnd?' · 계산기간 '+esc(periodStart+'~'+periodEnd):'')+'</div></div>'
       + '<button type="button" class="olliPayrollStatementClose" aria-label="닫기">×</button></div>'
       + '<div class="olliPayrollStatementScroll">'
