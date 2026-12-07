@@ -997,7 +997,7 @@
       card.querySelector('[data-payroll-deduction-mode]')?.addEventListener('change',()=>calculateCard(card));
       card.querySelector('[data-payroll-save]')?.addEventListener('click',()=>saveTeacher(card));
       card.querySelector('[data-payroll-preview]')?.addEventListener('click',()=>previewTeacherStatement(card));
-      calculateCard(card);
+      // Keep the authoritative server totals (including absence, management and substitutes).
     });
   }
 
@@ -1174,7 +1174,7 @@
         .sort((a,b)=>String(a?.date || '').localeCompare(String(b?.date || '')));
       if(!rows.length) return '';
       const workedRows=type==='regular'
-        ? rows.filter(item=>String(item?.status || '')==='normal' && Number(item?.hours || 0)>0)
+        ? rows.filter(item=>['normal','management'].includes(String(item?.status || '')) && Number(item?.hours || 0)>0)
         : rows.filter(item=>Number(item?.hours || 0)>0);
       const totalHours=workedRows.reduce((sum,item)=>sum+Math.max(0,Number(item?.hours || 0)),0);
       const dateHtml=rows.map(item=>{
@@ -1185,6 +1185,9 @@
         }
         if(type==='regular' && status==='absent'){
           return '<span class="olliPayrollStatementDate absent" aria-label="'+dayNumber+'일 결근일">'+dayNumber+'</span>';
+        }
+        if(type==='regular' && status==='management'){
+          return '<span class="olliPayrollStatementDate" title="관리 근무" aria-label="'+dayNumber+'일 관리 근무">'+dayNumber+'·관</span>';
         }
         return '<span class="olliPayrollStatementDate" aria-label="'+dayNumber+'일 출근일">'+dayNumber+'</span>';
       }).join('');

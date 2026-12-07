@@ -1603,3 +1603,25 @@ body.olliPcSidebarCollapsed #recordRoomScreen .olliTtSection { --olli-tt-student
 .olliTtLifecycleDate { display:flex; flex-direction:column; gap:6px; margin:10px 18px; font-size:calc(12px * var(--olli-text-scale)); }
 .olliTtLifecycleDate input { width:100%; min-height:42px; padding:6px 9px; border:1px solid #dce1e7; border-radius:10px; background:#fff; color:#24272c; font:inherit; }
 .olliTtStudentActionCard { max-height:calc(100vh - 110px); overflow-y:auto; }
+
+/* Date header opens the academy-wide teacher attendance dialog; no timetable row layout changes. */
+#recordRoomScreen .olliTtWorkDayHeader{display:flex;flex-direction:column;align-items:center;justify-content:center;border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;padding:0;min-width:0;width:100%}
+#recordRoomScreen .olliTtWorkDayHeader:focus-visible{outline:2px solid #4685ca;outline-offset:2px;border-radius:4px}
+#olliTtDialog.olliTtWorkDialog{width:min(460px,calc(100vw - 32px))}
+.olliTtWorkBody{display:flex;flex-direction:column;gap:10px}
+.olliTtWorkRow{border-bottom:1px solid #eef0f3;padding:8px 0 10px}
+.olliTtWorkLine{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.olliTtWorkLine>strong{font-size:14px;font-weight:700;min-width:0;overflow-wrap:anywhere}
+.olliTtWorkStatusGroup{display:flex;gap:4px;flex-shrink:0}
+.olliTtWorkStatus{font:inherit;font-size:12px;font-weight:650;white-space:nowrap;padding:7px 10px;border:1px solid #e7eaee;background:#f6f7f9;color:#7d8793;border-radius:8px;cursor:pointer}
+.olliTtWorkStatus.teaching.active{background:#e2edfa;color:#315f9b;border-color:#d1e0f5}
+.olliTtWorkStatus.management.active{background:#e0f1e7;color:#28794e;border-color:#cde7d8}
+.olliTtWorkStatus.absent.active{background:#fce4e4;color:#c94343;border-color:#f6cccc}
+.olliTtWorkStatus:disabled,.olliTtWorkBody button:disabled{opacity:.6;cursor:default}
+.olliTtWorkMeta{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-top:4px;color:#8b929c}
+.olliTtWorkMeta small{font-size:11px}
+.olliTtWorkMeta select,.olliTtWorkBody>[data-work-add]{border:1px solid #e2e6eb;border-radius:8px;background:#fff;font:inherit;font-size:12px;padding:7px;color:#374151}
+.olliTtWorkBody>[data-work-add]{width:100%;padding:10px}
+.olliTtWorkReset{border:0;background:transparent;color:#78828f;font:inherit;font-size:11px;cursor:pointer;padding:4px}
+.olliTtWorkBody [data-work-save]{background:#2675d7;color:#fff}
+.olliTtWorkBody [data-work-save]:disabled{background:#e6e9ed;color:#9aa1aa}

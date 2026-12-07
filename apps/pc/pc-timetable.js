@@ -1675,6 +1675,11 @@
     return `${grid}</div>`;
   }
 
+  function canSetTeacherWorkDay() {
+    try { return clean(global.getOlliCurrentRole?.() || localStorage.getItem('olli_current_member_role')) === 'owner'; }
+    catch (_) { return false; }
+  }
+
   function sectionHtml(division) {
     const halfHour = isHalfHourMode();
     const rows = halfHour ? (HALF_HOUR_SLOTS[division] || []) : TIME_SLOTS[division];
@@ -1696,7 +1701,7 @@
           ? '<svg class="olliTtPickupToggleIcon" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 12.5 10 7.5l5 5" /></svg>'
           : '<svg class="olliTtPickupToggleIcon" viewBox="0 0 20 20" aria-hidden="true"><path d="m5 7.5 5 5 5-5" /></svg>'}<strong>${dayText}</strong></button>`
         : `<strong>${dayText}</strong>`;
-      grid += `<div class="olliTtDay ${index === 5 ? 'olliTtSaturdayDay ' : ''}${isToday(date) ? 'today ' : ''}${holiday ? 'holiday' : ''}"${holidayName(date) ? ` title="${esc(holidayName(date))}"` : ''}>${dayHeading}<span>${dateText}</span>${toggle}</div>`;
+      grid += `<div class="olliTtDay ${index === 5 ? 'olliTtSaturdayDay ' : ''}${isToday(date) ? 'today ' : ''}${holiday ? 'holiday' : ''}"${holidayName(date) ? ` title="${esc(holidayName(date))}"` : ''}>${canSetTeacherWorkDay() && index !== 5 ? `<button type="button" class="olliTtWorkDayHeader" data-tt-work-day="${dateKey(date)}" aria-label="${dateText} 선생님 출근 설정">${dayHeading}<span>${dateText}</span></button>` : dayHeading + (canSetTeacherWorkDay() ? `<button type="button" class="olliTtWorkDayHeader" data-tt-work-day="${dateKey(date)}" aria-label="${dateText} 선생님 출근 설정"><span>${dateText}</span></button>` : `<span>${dateText}</span>`)}${toggle}</div>`;
     });
     rows.forEach((row) => {
       if (halfHour) {
@@ -2188,6 +2193,12 @@
         : '<svg class="olliTtPickupToggleIcon" viewBox="0 0 20 20" aria-hidden="true"><path d="m5 7.5 5 5 5-5" /></svg>'}<strong>토요일</strong>`;
       return;
     }
+    const workDay = event.target.closest('[data-tt-work-day]');
+    if (workDay) {
+      event.stopPropagation();
+      void openTeacherWorkDay(workDay.dataset.ttWorkDay);
+      return;
+    }
     const pickupToggle = event.target.closest('[data-tt-pickup-toggle]');
     if (pickupToggle) {
       state.pickupCollapsed = !state.pickupCollapsed;
@@ -2634,6 +2645,99 @@
     renderDialog();
     overlay.classList.add('show');
     requestAnimationFrame(() => overlay.focus());
+  }
+
+  async function openTeacherWorkDay(date) {
+    if (!canSetTeacherWorkDay() || state.saving) return;
+    const draft = {kind:'teacherWorkDay',date,loading:true,rows:[],changes:{},added:[],revision:'',holiday:false,error:''};
+    state.dialog=draft;
+    openOverlay();
+    try {
+      const data=await service.loadTeacherWorkDay(date);
+      if(state.dialog!==draft) return;
+      draft.rows=Array.isArray(data.rows)?data.rows:[];
+      draft.revision=data.revision;
+      draft.holiday=data.holiday===true;
+    } catch(error) {
+      if(state.dialog!==draft) return;
+      draft.error=error?.message || '출근 설정을 불러오지 못했습니다.';
+    } finally {
+      if(state.dialog===draft){draft.loading=false;renderDialog();}
+    }
+  }
+
+  function teacherWorkDayHtml(draft) {
+    const locked=Boolean(state.saving||draft.holiday||draft.loading||draft.error);
+    const statusNames={teaching:'수업',management:'관리',absent:'결근'};
+    const rows=draft.rows.filter(row=>row.status || draft.added.includes(row.id) || draft.changes[row.id]);
+    const available=draft.rows.filter(row=>!rows.includes(row)&&!row.locked);
+    const html=rows.map(row=>{
+      const change=draft.changes[row.id];
+      const status=change?change.status:row.status;
+      const scope=change?.scope || 'once';
+      const disabled=locked||row.locked?' disabled':'';
+      const buttons=Object.entries(statusNames).map(([value,label])=>'<button type="button" class="olliTtWorkStatus '+value+(status===value?' active':'')+'" data-work-status="'+value+'" data-work-id="'+esc(row.id)+'" aria-pressed="'+(status===value)+'"'+disabled+'>'+label+'</button>').join('');
+      const detail=row.locked?'급여 확정':change?.status==='auto'?'설정 취소 예정':row.automatic?'시간표 자동 등록':row.scope==='weekly'?'매주 정기 근무':row.scope==='once'?'해당 날짜만 근무':'';
+      const scopeField=change&&change.status!=='absent'&&!row.locked
+        ? '<select data-work-scope="'+esc(row.id)+'" aria-label="근무 형태"'+disabled+'><option value="once"'+(scope==='once'?' selected':'')+'>해당 날짜만 근무</option><option value="weekly"'+(scope==='weekly'?' selected':'')+'>매주 정기적으로 근무</option></select>':'';
+      const cancel=(!row.locked&&(row.rule_status&&row.rule_status!=='auto'||change))
+        ? '<button type="button" class="olliTtWorkReset" data-work-reset="'+esc(row.id)+'"'+disabled+'>설정 취소</button>':'';
+      return '<div class="olliTtWorkRow"><div class="olliTtWorkLine"><strong>'+esc(row.name||'선생님')+'</strong><div class="olliTtWorkStatusGroup">'+buttons+'</div></div>'
+        +'<div class="olliTtWorkMeta"><small>'+esc(detail)+'</small>'+scopeField+cancel+'</div></div>';
+    }).join('');
+    const selector=available.length?'<select data-work-add aria-label="선생님 선택"'+(locked?' disabled':'')+'><option value="">+ 선생님 추가</option>'+available.map(row=>'<option value="'+esc(row.id)+'">'+esc(row.name||'선생님')+'</option>').join('')+'</select>':'';
+    return dialogHead('✓','선생님 출근 설정',koreanDate(parseDate(draft.date),true)+' '+weekdayLabel(parseDate(draft.date).getDay())+'요일')
+      +'<div class="olliTtDialogBody olliTtWorkBody">'
+      +(draft.loading?'<div class="olliTtStatusNotice">불러오는 중입니다.</div>':'')
+      +(draft.error?'<div class="olliTtStatusNotice" role="alert">'+esc(draft.error)+'</div>':'')
+      +(draft.holiday?'<div class="olliTtStatusNotice">공휴일입니다. 정상수업으로 변경한 뒤 설정해 주세요.</div>':'')
+      +html+(!rows.length&&!draft.loading&&!draft.error?'<div class="olliTtStatusNotice">등록된 선생님이 없습니다.</div>':'')+selector
+      +'<div class="olliTtDialogActions"><button type="button" class="olliTtDialogCancel" data-tt-dialog-close'+(state.saving?' disabled':'')+'>닫기</button>'
+      +'<button type="button" class="olliTtDialogPrimary" data-work-save'+(locked||!Object.keys(draft.changes).length?' disabled':'')+'>'+(state.saving?'저장 중':'저장')+'</button></div></div>';
+  }
+
+  function bindTeacherWorkDay(dialog) {
+    const draft=state.dialog;
+    if(!draft||draft.kind!=='teacherWorkDay') return;
+    dialog.querySelector('[data-work-add]')?.addEventListener('change',event=>{
+      const id=event.target.value;
+      if(!id||state.saving)return;
+      draft.added.push(id);draft.changes[id]={id,status:'management',scope:'once'};renderDialog();
+    });
+    dialog.querySelectorAll('[data-work-status]').forEach(button=>button.addEventListener('click',()=>{
+      if(state.saving||button.disabled)return;
+      const id=button.dataset.workId,status=button.dataset.workStatus;
+      const existing=draft.changes[id];
+      draft.changes[id]={id,status,scope:status==='absent'?'once':existing?.scope||'once'};
+      renderDialog();
+    }));
+    dialog.querySelectorAll('[data-work-scope]').forEach(select=>select.addEventListener('change',()=>{
+      if(state.saving)return;
+      const change=draft.changes[select.dataset.workScope];
+      if(change)change.scope=select.value;
+      renderDialog();
+    }));
+    dialog.querySelectorAll('[data-work-reset]').forEach(button=>button.addEventListener('click',()=>{
+      if(state.saving||button.disabled)return;
+      const id=button.dataset.workReset,row=draft.rows.find(r=>r.id===id);
+      if(!row)return;
+      if(!row.rule_status||row.rule_status==='auto'){
+        delete draft.changes[id];draft.added=draft.added.filter(x=>x!==id);
+      } else {
+        draft.changes[id]={id,status:'auto',scope:row.scope==='weekly'?'weekly':'once'};
+      }
+      renderDialog();
+    }));
+    dialog.querySelector('[data-work-save]')?.addEventListener('click',async()=>{
+      if(state.saving||draft.holiday||!Object.keys(draft.changes).length)return;
+      state.saving=true;renderDialog();
+      try {
+        await service.saveTeacherWorkDay(draft.date,draft.revision,Object.values(draft.changes));
+        state.saving=false;closeDialog();notify('선생님 출근 설정을 저장했어요.');
+      }catch(error){
+        state.saving=false;renderDialog();alert(error?.message||'출근 설정 저장에 실패했습니다.');
+      }
+    });
   }
 
   function studentEnrollments(studentId) {
@@ -3389,7 +3493,9 @@
     dialog.classList.toggle('olliTtMemoManageDialog', state.dialog.kind === 'memoManage');
     dialog.classList.toggle('olliTtAddDialog', state.dialog.kind === 'add');
     dialog.classList.toggle('olliTtPickupDialog', state.dialog.kind === 'pickupAdd' || state.dialog.kind === 'pickupManage');
-    if (state.dialog.kind === 'dragMoveChoice') dialog.innerHTML = dragMoveChoiceHtml(state.dialog);
+    dialog.classList.toggle('olliTtWorkDialog', state.dialog.kind === 'teacherWorkDay');
+    if (state.dialog.kind === 'teacherWorkDay') dialog.innerHTML = teacherWorkDayHtml(state.dialog);
+    else if (state.dialog.kind === 'dragMoveChoice') dialog.innerHTML = dragMoveChoiceHtml(state.dialog);
     else if (state.dialog.kind === 'regularSettings') dialog.innerHTML = regularCardSettingsHtml(state.dialog);
     else if (state.dialog.kind === 'add') dialog.innerHTML = addDialogHtml(state.dialog);
     else if (state.dialog.kind === 'memoManage') dialog.innerHTML = memoManageDialogHtml(state.dialog);
@@ -3406,6 +3512,7 @@
     const dialog = document.getElementById('olliTtDialog');
     if (!dialog || !state.dialog) return;
     dialog.querySelectorAll('[data-tt-dialog-close]').forEach((button) => button.addEventListener('click', closeDialog));
+    if (state.dialog.kind === 'teacherWorkDay') { bindTeacherWorkDay(dialog); return; }
     dialog.querySelectorAll('[data-tt-drag-move-mode]').forEach((button) => button.addEventListener('click', () => {
       const choice = state.dialog;
       if (!choice || choice.kind !== 'dragMoveChoice' || state.saving || button.disabled) return;
