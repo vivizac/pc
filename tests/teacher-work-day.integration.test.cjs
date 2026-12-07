@@ -33,6 +33,7 @@ before(async()=>{
     insert into public.olli_schedule_class_teachers values ('${A}','elementary',1,4,'A','${T}','수업선생님');
   `);
   await db.exec(read('supabase/migrations/20261207080427_teacher_work_day_attendance.sql'));
+  await db.exec(read('supabase/migrations/20261207083000_teacher_work_day_attendance_substitute.sql'));
   await db.exec(`create function private.olli_teacher_payroll_calculate_payout(a uuid,t uuid,m date) returns jsonb language sql as $$select private.olli_teacher_payroll_calculate(a,t,m)$$;`);
 });
 after(async()=>{if(db)await db.close()});
@@ -97,4 +98,25 @@ test('existing substitute slot hours transfer without duplication',async()=>{
   await save('2026-12-28',[change(S,'absent')]);
   assert.equal((await calc(S,'2027-01-01')).total_hours,0);
   assert.equal((await stmt(S,'2027-01-01')).substitute_days.length,0);
+});
+
+test('weekly management yields to substitute teaching, one-day cancellation does not end recurring work',async()=>{
+  await save('2027-01-04',[change(S,'management','weekly')]);
+  await db.query("insert into public.olli_schedule_teacher_overrides(academy_id,session_date,division,time_slot,class_group,teacher_member_id,regular_teacher_member_id,payroll_source_teacher_member_id,payroll_source_weekday_hours,payroll_source_slot_count,payroll_hours) values ($1,'2027-01-11','elementary',4,'A',$2,$3,$3,3,1,3)",[A,S,T]);
+  let r=(await get('2027-01-11')).rows.find(r=>r.id===S);
+  assert.equal(r.status,'teaching');assert.equal(r.substitute,true);assert.equal(r.weekly_active,true);
+  assert.equal((await get('2027-01-18')).rows.find(r=>r.id===S).status,'management');
+  const before=await calc(S,'2027-01-01');
+  await save('2027-01-11',[change(S,'skip')]);
+  r=(await get('2027-01-11')).rows.find(r=>r.id===S);
+  assert.equal(r.status,'teaching');assert.equal(r.rule_status,'auto');assert.equal(r.scope,'once');
+  assert.equal((await calc(S,'2027-01-01')).total_hours,before.total_hours);
+  assert.equal((await get('2027-01-18')).rows.find(r=>r.id===S).status,'management');
+  await save('2027-01-18',[change(S,'skip')]);
+  assert.equal((await get('2027-01-18')).rows.find(r=>r.id===S).status,null);
+  assert.equal((await get('2027-01-25')).rows.find(r=>r.id===S).status,'management');
+  await save('2027-01-18',[change(S,'auto')]);
+  assert.equal((await get('2027-01-18')).rows.find(r=>r.id===S).status,'management');
+  await save('2027-01-11',[change(S,'absent')]);
+  assert.equal((await get('2027-01-11')).rows.find(r=>r.id===S).status,'absent');
 });
