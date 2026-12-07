@@ -902,7 +902,7 @@ begin
         and a.substitute_teacher_member_id=p_teacher_member_id
         and a.substitute_teacher_member_id is distinct from a.regular_teacher_member_id
       group by a.session_date,a.weekday
-    )
+    ),
     manual_regular_days as (
       select r.session_date,r.weekday,
         case when r.is_holiday then 'holiday' when m.status='absent' then 'absent'
