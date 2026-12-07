@@ -389,6 +389,16 @@
     }));
   }
 
+  async function loadTeacherWorkDay(date) {
+    return rpc('olli_teacher_work_day_get',contextPayload({p_date:clean(date)}));
+  }
+
+  async function saveTeacherWorkDay(date,revision,changes) {
+    return rpc('olli_teacher_work_day_save',contextPayload({
+      p_date:clean(date),p_expected_revision:revision,p_changes:changes
+    }));
+  }
+
   async function saveCellMemo(division, sessionDate, timeSlot, note, classGroup, memoId) {
     return rpc('olli_schedule_save_cell_memo_v3', contextPayload({
       p_division: clean(division),
@@ -803,6 +813,8 @@
     setClassTeacher,
     loadTeacherOverridesRange,
     setTeacherOverride,
+    loadTeacherWorkDay,
+    saveTeacherWorkDay,
     saveCellMemo
   });
 })(window);
