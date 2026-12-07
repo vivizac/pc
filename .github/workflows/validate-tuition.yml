@@ -11,6 +11,8 @@ on:
       - 'apps/mobile/olli-phone-*student-info-card.js'
       - 'apps/*/index.html'
       - 'packages/common/*manifest.json'
+      - 'supabase/migrations/*_teacher_work_day_attendance.sql'
+      - 'tests/teacher-work-day.integration.test.cjs'
       - 'tests/tuition*'
       - 'tests/tuition/**'
       - '.github/workflows/validate-tuition.yml'

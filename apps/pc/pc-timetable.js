@@ -2677,7 +2677,7 @@
       const scope=change?.scope || 'once';
       const disabled=locked||row.locked?' disabled':'';
       const buttons=Object.entries(statusNames).map(([value,label])=>'<button type="button" class="olliTtWorkStatus '+value+(status===value?' active':'')+'" data-work-status="'+value+'" data-work-id="'+esc(row.id)+'" aria-pressed="'+(status===value)+'"'+disabled+'>'+label+'</button>').join('');
-      const detail=row.locked?'급여 확정':change?.status==='auto'?'설정 취소 예정':row.automatic?'시간표 자동 등록':row.scope==='weekly'?'매주 정기 근무':row.scope==='once'?'해당 날짜만 근무':'';
+      const detail=row.locked?'급여 확정':change?.status==='auto'?'설정 취소 예정':row.scope==='weekly'&&row.rule_status!=='auto'?'매주 정기 근무':row.scope==='once'?'해당 날짜만 근무':row.automatic?'시간표 자동 등록':'';
       const scopeField=change&&change.status!=='absent'&&!row.locked
         ? '<select data-work-scope="'+esc(row.id)+'" aria-label="근무 형태"'+disabled+'><option value="once"'+(scope==='once'?' selected':'')+'>해당 날짜만 근무</option><option value="weekly"'+(scope==='weekly'?' selected':'')+'>매주 정기적으로 근무</option></select>':'';
       const cancel=(!row.locked&&(row.rule_status&&row.rule_status!=='auto'||change))
