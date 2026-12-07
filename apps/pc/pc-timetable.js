@@ -2666,22 +2666,31 @@
     }
   }
 
+  function teacherWorkDaySelection(row,change) {
+    let rule=row.rule_status;
+    if(change) {
+      rule=change.status==='skip'?null:change.status==='auto'?(change.scope==='once'?row.weekly_status:null):change.status;
+    }
+    const absent=rule==='absent';
+    return {teaching:!absent&&(row.automatic||rule==='teaching'),management:!absent&&rule==='management',absent};
+  }
+
   function teacherWorkDayHtml(draft) {
     const locked=Boolean(state.saving||draft.holiday||draft.loading||draft.error);
     const statusNames={teaching:'수업',management:'관리',absent:'결근'};
-    const rows=draft.rows.filter(row=>row.status || draft.added.includes(row.id) || draft.changes[row.id]);
+    const rows=draft.rows.filter(row=>row.status || (row.scope==='once'&&row.rule_status==='auto') || draft.added.includes(row.id) || draft.changes[row.id]);
     const available=draft.rows.filter(row=>!rows.includes(row)&&!row.locked);
     const html=rows.map(row=>{
       const change=draft.changes[row.id];
-      const status=change?change.status:row.status;
+      const selection=teacherWorkDaySelection(row,change);
       const scope=change?.scope || 'once';
       const disabled=locked||row.locked?' disabled':'';
-      const buttons=Object.entries(statusNames).map(([value,label])=>'<button type="button" class="olliTtWorkStatus '+value+(status===value?' active':'')+'" data-work-status="'+value+'" data-work-id="'+esc(row.id)+'" aria-pressed="'+(status===value)+'"'+disabled+'>'+label+'</button>').join('');
-      const detail=row.locked?'급여 확정':change?.status==='auto'?'설정 취소 예정':row.scope==='weekly'&&row.rule_status!=='auto'?'매주 정기 근무':row.scope==='once'?'해당 날짜만 근무':row.automatic?'시간표 자동 등록':'';
-      const scopeField=change&&change.status!=='absent'&&!row.locked
+      const buttons=Object.entries(statusNames).map(([value,label])=>'<button type="button" class="olliTtWorkStatus '+value+(selection[value]?' active':'')+'" data-work-status="'+value+'" data-work-id="'+esc(row.id)+'" aria-pressed="'+Boolean(selection[value])+'"'+disabled+'>'+label+'</button>').join('');
+      const detail=row.locked?'급여 확정':change?.status==='skip'?'당일 정기근무 취소 예정':change?.status==='auto'?'설정 취소 예정':row.substitute&&selection.teaching?(selection.management?'대체 수업 · 관리 근무':'대체 수업 · 시간표 자동 등록'):row.scope==='once'&&row.rule_status==='auto'?'당일 정기근무 취소':row.scope==='weekly'&&row.rule_status!=='auto'?'매주 정기 근무':row.scope==='once'?'해당 날짜만 근무':row.automatic?'시간표 자동 등록':'';
+      const scopeField=change&&['teaching','management'].includes(change.status)&&!row.locked
         ? '<select data-work-scope="'+esc(row.id)+'" aria-label="근무 형태"'+disabled+'><option value="once"'+(scope==='once'?' selected':'')+'>해당 날짜만 근무</option><option value="weekly"'+(scope==='weekly'?' selected':'')+'>매주 정기적으로 근무</option></select>':'';
-      const cancel=(!row.locked&&(row.rule_status&&row.rule_status!=='auto'||change))
-        ? '<button type="button" class="olliTtWorkReset" data-work-reset="'+esc(row.id)+'"'+disabled+'>설정 취소</button>':'';
+      const cancel=(!row.locked&&(row.scope==='once'||row.weekly_active||change))
+        ? '<button type="button" class="olliTtWorkReset" data-work-reset="'+esc(row.id)+'"'+disabled+'>'+(change?'변경 취소':row.scope==='once'&&row.rule_status==='auto'?'당일 취소 복원':'설정 취소')+'</button>':'';
       return '<div class="olliTtWorkRow"><div class="olliTtWorkLine"><strong>'+esc(row.name||'선생님')+'</strong><div class="olliTtWorkStatusGroup">'+buttons+'</div></div>'
         +'<div class="olliTtWorkMeta"><small>'+esc(detail)+'</small>'+scopeField+cancel+'</div></div>';
     }).join('');
@@ -2707,8 +2716,26 @@
     dialog.querySelectorAll('[data-work-status]').forEach(button=>button.addEventListener('click',()=>{
       if(state.saving||button.disabled)return;
       const id=button.dataset.workId,status=button.dataset.workStatus;
-      const existing=draft.changes[id];
-      draft.changes[id]={id,status,scope:status==='absent'?'once':existing?.scope||'once'};
+      const row=draft.rows.find(r=>r.id===id);
+      if(!row)return;
+      const existing=draft.changes[id],selection=teacherWorkDaySelection(row,existing);
+      if(status==='management'&&selection.management){
+        // Turning off management never touches the actual class/substitute assignment.
+        if(existing?.status==='management'&&row.rule_status!=='management'){
+          delete draft.changes[id];draft.added=draft.added.filter(x=>x!==id);
+        }else{
+          draft.changes[id]={id,status:row.weekly_status==='management'?'skip':'auto',scope:'once'};
+        }
+      }else if(status==='teaching'&&row.automatic){
+        if(!selection.absent)return;
+        if(existing?.status==='absent')delete draft.changes[id];
+        else draft.changes[id]={id,status:'auto',scope:'once'};
+      }else if(status==='absent'&&selection.absent){
+        if(existing?.status==='absent')delete draft.changes[id];
+        else draft.changes[id]={id,status:'auto',scope:'once'};
+      }else{
+        draft.changes[id]={id,status,scope:status==='absent'?'once':existing?.scope||'once'};
+      }
       renderDialog();
     }));
     dialog.querySelectorAll('[data-work-scope]').forEach(select=>select.addEventListener('change',()=>{
@@ -2721,10 +2748,16 @@
       if(state.saving||button.disabled)return;
       const id=button.dataset.workReset,row=draft.rows.find(r=>r.id===id);
       if(!row)return;
-      if(!row.rule_status||row.rule_status==='auto'){
+      if(draft.changes[id]){
         delete draft.changes[id];draft.added=draft.added.filter(x=>x!==id);
-      } else {
-        draft.changes[id]={id,status:'auto',scope:row.scope==='weekly'?'weekly':'once'};
+      } else if(row.scope==='once'){
+        draft.changes[id]={id,status:'auto',scope:'once'};
+      } else if(row.weekly_active){
+        const onlyToday=global.confirm('해당 날짜만 정기 근무를 취소할까요?\\n확인: 해당 날짜만 취소 · 취소: 다음 선택');
+        if(onlyToday)draft.changes[id]={id,status:'skip',scope:'once'};
+        else if(global.confirm('이 날짜부터 이후 매주 정기 근무를 취소할까요?')){
+          draft.changes[id]={id,status:'auto',scope:'weekly'};
+        }
       }
       renderDialog();
     }));
