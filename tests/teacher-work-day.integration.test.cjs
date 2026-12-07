@@ -94,7 +94,9 @@ test('existing substitute slot hours transfer without duplication',async()=>{
   const info=await get('2026-12-28');assert.equal(info.rows.find(r=>r.id===S).status,'teaching');
   const before=(await calc(S,'2027-01-01')).total_hours;assert.equal(before,3);
   await save('2026-12-28',[change(S,'management')]);
-  assert.equal((await calc(S,'2027-01-01')).total_hours,3);
+  assert.equal((await calc(S,'2027-01-01')).total_hours,6);
+  assert.equal((await get('2026-12-28')).rows.find(r=>r.id===S).management,true);
+  assert.equal((await stmt(S,'2027-01-01')).regular_days.find(r=>r.date==='2026-12-28').hours,3);
   await save('2026-12-28',[change(S,'absent')]);
   assert.equal((await calc(S,'2027-01-01')).total_hours,0);
   assert.equal((await stmt(S,'2027-01-01')).substitute_days.length,0);
@@ -105,11 +107,24 @@ test('weekly management yields to substitute teaching, one-day cancellation does
   await db.query("insert into public.olli_schedule_teacher_overrides(academy_id,session_date,division,time_slot,class_group,teacher_member_id,regular_teacher_member_id,payroll_source_teacher_member_id,payroll_source_weekday_hours,payroll_source_slot_count,payroll_hours) values ($1,'2027-01-11','elementary',4,'A',$2,$3,$3,3,1,3)",[A,S,T]);
   let r=(await get('2027-01-11')).rows.find(r=>r.id===S);
   assert.equal(r.status,'teaching');assert.equal(r.substitute,true);assert.equal(r.weekly_active,true);
+  assert.equal(r.teaching,true);assert.equal(r.management,true);assert.equal(r.weekly_status,'management');
   assert.equal((await get('2027-01-18')).rows.find(r=>r.id===S).status,'management');
   const before=await calc(S,'2027-01-01');
   await save('2027-01-11',[change(S,'skip')]);
   r=(await get('2027-01-11')).rows.find(r=>r.id===S);
   assert.equal(r.status,'teaching');assert.equal(r.rule_status,'auto');assert.equal(r.scope,'once');
+  assert.equal(r.teaching,true);assert.equal(r.management,false);
+  assert.equal((await calc(S,'2027-01-01')).total_hours,before.total_hours-3);
+  assert.equal((await calc(S,'2027-01-01')).workday_count,before.workday_count);
+  const statement=await stmt(S,'2027-01-01');
+  assert.equal(statement.regular_days.some(x=>x.date==='2027-01-11'),false);
+  assert.equal(statement.substitute_days.find(x=>x.date==='2027-01-11').hours,3);
+  await save('2027-01-11',[change(S,'auto')]);
+  r=(await get('2027-01-11')).rows.find(r=>r.id===S);
+  assert.equal(r.teaching,true);assert.equal(r.management,true);
+  const both=await stmt(S,'2027-01-01');
+  assert.equal(both.regular_days.find(x=>x.date==='2027-01-11').hours,3);
+  assert.equal(both.substitute_days.find(x=>x.date==='2027-01-11').hours,3);
   assert.equal((await calc(S,'2027-01-01')).total_hours,before.total_hours);
   assert.equal((await get('2027-01-18')).rows.find(r=>r.id===S).status,'management');
   await save('2027-01-18',[change(S,'skip')]);
@@ -118,5 +133,18 @@ test('weekly management yields to substitute teaching, one-day cancellation does
   await save('2027-01-18',[change(S,'auto')]);
   assert.equal((await get('2027-01-18')).rows.find(r=>r.id===S).status,'management');
   await save('2027-01-11',[change(S,'absent')]);
-  assert.equal((await get('2027-01-11')).rows.find(r=>r.id===S).status,'absent');
+  r=(await get('2027-01-11')).rows.find(r=>r.id===S);
+  assert.equal(r.status,'absent');assert.equal(r.teaching,false);assert.equal(r.management,false);
+});
+
+test('UI selects teaching and management independently and previews one-day cancellation',()=>{
+  const s=read('apps/pc/pc-timetable.js');
+  const start=s.indexOf('  function teacherWorkDaySelection('),end=s.indexOf('  function teacherWorkDayHtml(',start);
+  const select=vm.runInNewContext(s.slice(start,end)+';teacherWorkDaySelection');
+  const row={automatic:true,substitute:true,rule_status:'management',weekly_status:'management'};
+  assert.equal(select(row).teaching,true);assert.equal(select(row).management,true);
+  assert.equal(select(row,{status:'skip',scope:'once'}).teaching,true);
+  assert.equal(select(row,{status:'skip',scope:'once'}).management,false);
+  assert.equal(select(row,{status:'auto',scope:'once'}).management,true);
+  assert.equal(select(row,{status:'absent',scope:'once'}).teaching,false);
 });
