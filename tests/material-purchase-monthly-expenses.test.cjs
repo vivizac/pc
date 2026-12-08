@@ -2,7 +2,7 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
 const root=path.join(__dirname,'..'),read=p=>fs.readFileSync(path.join(root,p),'utf8');
-const sql=read('supabase/migrations/20261208054500_material_purchase_monthly_expenses.sql');
+const sql=read('supabase/migrations/20261208062035_material_purchase_monthly_expenses.sql');
 test('purchase columns, membership checks and month boundaries preserve manual values',()=>{
  assert.match(sql,/r\.academy_id=p_academy_id/);
  assert.match(sql,/r\.revision=p_expected_revision/);
