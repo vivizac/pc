@@ -2649,7 +2649,7 @@
 
   async function openTeacherWorkDay(date) {
     if (!canSetTeacherWorkDay() || state.saving) return;
-    const draft = {kind:'teacherWorkDay',date,loading:true,rows:[],changes:{},added:[],revision:'',holiday:false,error:''};
+    const draft = {kind:'teacherWorkDay',date,loading:true,rows:[],changes:{},extraChanges:{},added:[],revision:'',holiday:false,error:''};
     state.dialog=draft;
     openOverlay();
     try {
@@ -2669,20 +2669,22 @@
   function teacherWorkDayHtml(draft) {
     const locked=Boolean(state.saving||draft.holiday||draft.loading||draft.error);
     const statusNames={teaching:'수업',management:'관리',absent:'결근'};
-    const rows=draft.rows.filter(row=>row.status || draft.added.includes(row.id) || draft.changes[row.id]);
+    const rows=draft.rows.filter(row=>row.status || Number(row.extra_minutes||0)>0 || draft.added.includes(row.id) || draft.changes[row.id] || Object.hasOwn(draft.extraChanges,row.id));
     const available=draft.rows.filter(row=>!rows.includes(row)&&!row.locked);
     const html=rows.map(row=>{
       const change=draft.changes[row.id];
       const status=change?change.status:row.status;
       const scope=change?.scope || 'once';
       const disabled=locked||row.locked?' disabled':'';
+      const extra=Number(draft.extraChanges[row.id]??row.extra_minutes??0);
       const buttons=Object.entries(statusNames).map(([value,label])=>'<button type="button" class="olliTtWorkStatus '+value+(status===value?' active':'')+'" data-work-status="'+value+'" data-work-id="'+esc(row.id)+'" aria-pressed="'+(status===value)+'"'+disabled+'>'+label+'</button>').join('');
+      const extraBox='<label class="olliTtExtraWork'+(extra>0?' active':'')+'"><span>추가근무</span><input type="number" inputmode="decimal" min="0" max="24" step="0.5" value="'+(extra/60)+'" data-work-extra="'+esc(row.id)+'" aria-label="추가근무 시간"'+disabled+'><span>시간</span></label>';
       const detail=row.locked?'급여 확정':change?.status==='auto'?'설정 취소 예정':row.scope==='weekly'&&row.rule_status!=='auto'?'매주 정기 근무':row.scope==='once'?'해당 날짜만 근무':row.automatic?'시간표 자동 등록':'';
       const scopeField=change&&change.status!=='absent'&&!row.locked
         ? '<select data-work-scope="'+esc(row.id)+'" aria-label="근무 형태"'+disabled+'><option value="once"'+(scope==='once'?' selected':'')+'>해당 날짜만 근무</option><option value="weekly"'+(scope==='weekly'?' selected':'')+'>매주 정기적으로 근무</option></select>':'';
       const cancel=(!row.locked&&(row.rule_status&&row.rule_status!=='auto'||change))
         ? '<button type="button" class="olliTtWorkReset" data-work-reset="'+esc(row.id)+'"'+disabled+'>설정 취소</button>':'';
-      return '<div class="olliTtWorkRow"><div class="olliTtWorkLine"><strong>'+esc(row.name||'선생님')+'</strong><div class="olliTtWorkStatusGroup">'+buttons+'</div></div>'
+      return '<div class="olliTtWorkRow"><div class="olliTtWorkLine"><strong>'+esc(row.name||'선생님')+'</strong><div class="olliTtWorkStatusGroup">'+buttons+extraBox+'</div></div>'
         +'<div class="olliTtWorkMeta"><small>'+esc(detail)+'</small>'+scopeField+cancel+'</div></div>';
     }).join('');
     const selector=available.length?'<select data-work-add aria-label="선생님 선택"'+(locked?' disabled':'')+'><option value="">+ 선생님 추가</option>'+available.map(row=>'<option value="'+esc(row.id)+'">'+esc(row.name||'선생님')+'</option>').join('')+'</select>':'';
@@ -2693,7 +2695,7 @@
       +(draft.holiday?'<div class="olliTtStatusNotice">공휴일입니다. 정상수업으로 변경한 뒤 설정해 주세요.</div>':'')
       +html+(!rows.length&&!draft.loading&&!draft.error?'<div class="olliTtStatusNotice">등록된 선생님이 없습니다.</div>':'')+selector
       +'<div class="olliTtDialogActions"><button type="button" class="olliTtDialogCancel" data-tt-dialog-close'+(state.saving?' disabled':'')+'>닫기</button>'
-      +'<button type="button" class="olliTtDialogPrimary" data-work-save'+(locked||!Object.keys(draft.changes).length?' disabled':'')+'>'+(state.saving?'저장 중':'저장')+'</button></div></div>';
+      +'<button type="button" class="olliTtDialogPrimary" data-work-save'+(locked||(!Object.keys(draft.changes).length&&!Object.keys(draft.extraChanges).length)?' disabled':'')+'>'+(state.saving?'저장 중':'저장')+'</button></div></div>';
   }
 
   function bindTeacherWorkDay(dialog) {
@@ -2704,6 +2706,22 @@
       if(!id||state.saving)return;
       draft.added.push(id);draft.changes[id]={id,status:'management',scope:'once'};renderDialog();
     });
+    dialog.querySelectorAll('[data-work-extra]').forEach(input=>input.addEventListener('input',()=>{
+      if(state.saving||input.disabled)return;
+      const id=input.dataset.workExtra,row=draft.rows.find(r=>r.id===id);
+      if(!row)return;
+      const n=Number(input.value);
+      if(input.value===''||!Number.isFinite(n)||n<0||n>24||!Number.isInteger(n*2)){input.setCustomValidity('0~24시간을 30분 단위로 입력해 주세요.');}
+      else {
+        input.setCustomValidity('');
+        const minutes=n*60;
+        if(minutes===Number(row.extra_minutes||0))delete draft.extraChanges[id];
+        else draft.extraChanges[id]=minutes;
+        input.closest('.olliTtExtraWork')?.classList.toggle('active',minutes>0);
+      }
+      const save=dialog.querySelector('[data-work-save]');
+      if(save)save.disabled=Boolean(state.saving||draft.holiday||[...dialog.querySelectorAll('[data-work-extra]')].some(el=>!el.validity.valid)||(!Object.keys(draft.changes).length&&!Object.keys(draft.extraChanges).length));
+    }));
     dialog.querySelectorAll('[data-work-status]').forEach(button=>button.addEventListener('click',()=>{
       if(state.saving||button.disabled)return;
       const id=button.dataset.workId,status=button.dataset.workStatus;
@@ -2729,10 +2747,12 @@
       renderDialog();
     }));
     dialog.querySelector('[data-work-save]')?.addEventListener('click',async()=>{
-      if(state.saving||draft.holiday||!Object.keys(draft.changes).length)return;
+      if(state.saving||draft.holiday||(!Object.keys(draft.changes).length&&!Object.keys(draft.extraChanges).length))return;
+      if([...dialog.querySelectorAll('[data-work-extra]')].some(el=>!el.validity.valid))return;
+      if(draft.rows.some(row=>(draft.changes[row.id]?.status||row.status)==='absent'&&Number(draft.extraChanges[row.id]??row.extra_minutes??0)>0)){alert('결근과 추가근무는 동시에 설정할 수 없습니다. 추가근무를 0시간으로 변경해 주세요.');return;}
       state.saving=true;renderDialog();
       try {
-        await service.saveTeacherWorkDay(draft.date,draft.revision,Object.values(draft.changes));
+        await service.saveTeacherWorkDay(draft.date,draft.revision,[...Object.values(draft.changes),...Object.entries(draft.extraChanges).map(([id,minutes])=>({id,scope:'extra',minutes}))]);
         state.saving=false;closeDialog();notify('선생님 출근 설정을 저장했어요.');
       }catch(error){
         state.saving=false;renderDialog();alert(error?.message||'출근 설정 저장에 실패했습니다.');
