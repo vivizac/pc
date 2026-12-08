@@ -286,15 +286,19 @@ test('payday edits remain live through the pay date and freeze on the following 
 });
 
 
-test('owner can create a Team Chat payroll statement preview without marking a real statement sent', () => {
-  assert.match(common, /data-payroll-preview/);
-  assert.match(common, /명세서 미리보기/);
-  assert.match(common, /olli_teacher_payroll_statement_preview_send/);
-  assert.match(common, /if\(card\.dataset\.payrollFinalized!=='1'\)[\s\S]*saveTeacher\(card\)/);
-  assert.match(common, /openTeamChatAfterPayrollPreview/);
-  assert.match(payrollPreviewMigration, /create table if not exists private\.olli_teacher_payroll_statement_previews/);
-  assert.match(payrollPreviewMigration, /실제 선생님에게는 전송되지 않습니다/);
-  assert.doesNotMatch(payrollPreviewMigration, /statement_message_version=1/);
+test('owner statement is read-only and opens directly in settings', () => {
+  const start=common.indexOf('async function previewTeacherStatement(card)');
+  const end=common.indexOf('\n  async function open(){',start);
+  const fn=common.slice(start,end);
+  assert.match(fn,/olli_teacher_payroll_statement_owner_get/);
+  assert.match(fn,/renderPayrollStatementModal\(payload\)/);
+  assert.doesNotMatch(fn,/saveTeacher\(|preview_send|openTeamChat/);
+  assert.doesNotMatch(common,/openTeamChatAfterPayrollPreview|olli_teacher_payroll_statement_preview_send/);
+  assert.match(common,/const disabledAttr = ' disabled';/);
+  assert.match(common,/data-payroll-edit/);
+  assert.match(common,/textContent='저장'/);
+  assert.match(common,/textContent='취소'/);
+  assert.match(common,/input\.value=value;input\.disabled=true/);
 });
 
 test('preview Team Chat message is visible only to the owner who created it', () => {
