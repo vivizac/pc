@@ -16,6 +16,8 @@
     loading: false,
     syncingDue: false,
     payrollEdit: null,
+    teacherViews: new Map(),
+    teacherViewContext: '',
     financeTab: 'income',
     expenseHistoryOpen: false,
     expenseHistoryLoading: false,
@@ -251,7 +253,7 @@
     return html;
   }
 
-  function renderTeacherCard(teacher){
+  function renderTeacherCard(teacher,cardMonth=state.month){
     const teacherId = String(teacher?.teacher_member_id || '');
     const name = String(teacher?.teacher_name || '선생님').trim() || '선생님';
     const monthlySalary = Math.max(0,Number(teacher?.monthly_salary || 0));
@@ -266,6 +268,9 @@
     const extraHours = Math.max(0,Number(teacher?.extra_hours || 0));
     const substituteSlotCount = Math.max(0,Number(teacher?.substitute_slot_count || 0));
     const finalized = teacher?.is_finalized===true;
+    const missing = teacher?.record_unavailable===true;
+    const canEdit = teacher?.can_edit!==false;
+    const nextMonth = String(teacher?.next_edit_month||'');
     const disabledAttr = ' disabled';
 
     const attrs = WEEKDAYS.map(day => ' data-workdays'+day.key+'="'+workdaysFor(teacher,day.key)+'"').join('');
@@ -277,15 +282,18 @@
         + '</label>';
     }).join('');
 
-    return '<section class="olliPayrollTeacherCard'+(finalized?' is-finalized':'')+'" data-payroll-teacher-card data-payroll-finalized="'+(finalized?'1':'0')+'" data-teacher-id="'+esc(teacherId)+'" data-extra-hours="'+extraHours+'"'+attrs+'>'
+    const monthNav='<div class="olliPayrollCardMonthNav"><button type="button" data-payroll-card-step="-1" aria-label="이전 지급월">‹</button><strong>'+esc(monthDisplayLabel(cardMonth))+' 지급</strong><button type="button" data-payroll-card-step="1" aria-label="다음 지급월"'+(nextMonth&&cardMonth>=nextMonth?' disabled':'')+'>›</button>'+(canEdit?'<button type="button" class="olliPayrollNextPay" data-payroll-card-next>다음 급여</button>':'')+'</div>';
+    const editLabel=finalized||missing||nextMonth&&cardMonth!==nextMonth?'다음 급여 설정':'설정';
+    return '<section class="olliPayrollTeacherCard'+(finalized?' is-finalized':'')+'" data-payroll-teacher-card data-payroll-card-month="'+esc(cardMonth)+'" data-payroll-next-month="'+esc(nextMonth)+'" data-payroll-can-edit="'+(canEdit?'1':'0')+'" data-payroll-finalized="'+(finalized?'1':'0')+'" data-teacher-id="'+esc(teacherId)+'" data-extra-hours="'+extraHours+'"'+attrs+'>'
       + '<div class="olliPayrollTeacherHead"><div><div class="olliPayrollTeacherName">'+esc(name)+(finalized?'<span class="olliPayrollFinalizedBadge">급여 확정</span>':'')+'</div>'
-      + '<div class="olliPayrollWorkdays"><strong>'+esc(payrollPayDateLabel(teacher) || (state.month.replace('-', '.')+' 지급'))+'</strong>'
+      + (missing?'': '<div class="olliPayrollWorkdays"><strong>'+esc(payrollPayDateLabel(teacher) || (cardMonth.replace('-', '.')+' 지급'))+'</strong>'
       + (payrollPeriodLabel(teacher)?' · 계산기간 '+esc(payrollPeriodLabel(teacher)):'')
       + ' · 근무 <strong>'+workdayCount+'일</strong>'
       + (substituteHours>0?' · 대체 <strong>'+hours(substituteHours).toLocaleString('ko-KR')+'시간</strong> 포함':'')
-      + (finalized?' · 금액 고정':' · 시간표 기준 계산')+'</div></div>'
-      + '<div class="olliPayrollTeacherHeadActions"><button class="olliPayrollEditButton" type="button" data-payroll-edit>설정</button><span class="olliPayrollSaveState" data-payroll-save-state></span></div></div>'
-      + '<div class="olliPayrollFieldGrid">'
+      + (finalized?' · 금액 고정':' · 시간표 기준 계산')+'</div>')+'</div>'
+      + '<div class="olliPayrollTeacherHeadActions">'+(canEdit?'<button class="olliPayrollEditButton" type="button" data-payroll-edit>'+editLabel+'</button>':'')+'<span class="olliPayrollSaveState" data-payroll-save-state></span></div></div>'
+      + monthNav
+      + (missing?'<div class="olliPayrollEmpty">해당 지급월의 확정 급여 기록이 없습니다.</div>':'<div class="olliPayrollFieldGrid">'
       + '<label class="olliPayrollField"><span>월급</span><div class="olliPayrollInputWrap"><input inputmode="numeric" min="0" step="10000" type="number" value="'+monthlySalary+'" data-payroll-monthly-salary'+disabledAttr+'><span>원</span></div></label>'
       + '<label class="olliPayrollField"><span>시급</span><div class="olliPayrollInputWrap"><input inputmode="numeric" min="0" step="100" type="number" value="'+wage+'" data-payroll-hourly-wage'+disabledAttr+'><span>원</span></div></label>'
       + '<label class="olliPayrollField"><span>급여일</span><select data-payroll-payday'+disabledAttr+'>'+paydayOptions(payday)+'</select></label>'
@@ -302,10 +310,10 @@
       + (deductionMode==='freelancer_33'
         ? '공제 전 '+money(Number(teacher?.gross_amount || 0))+' · 3.3% 공제 '+money(Number(teacher?.deduction_amount || 0))
         : '공제 없음 · 공제 전 급여와 실지급액이 같습니다.')
-      + '</div>'
+      + '</div>')
       + '<div class="olliPayrollActionRow">'
-      + '<button class="olliPayrollPreviewButton" type="button" data-payroll-preview>명세서 확인</button>'
-      + '<button class="olliPayrollSaveButton" type="button" data-payroll-save>설정</button>'
+      + '<button class="olliPayrollPreviewButton" type="button" data-payroll-preview'+(missing?' disabled':'')+'>명세서 확인</button>'
+      + '<button class="olliPayrollSaveButton" type="button" data-payroll-save'+(canEdit?'':' disabled')+'>'+editLabel+'</button>'
       + '</div>'
       + '</section>';
   }
@@ -866,10 +874,10 @@
     const payrollTotal=Math.max(0,Number(state.payload?.payroll_gross_total_amount ?? teacherTotal));
     return '<section class="olliFinancePayrollSection">'
       + '<div class="olliPayrollIntro"><div class="olliPayrollIntroTitle">선생님 급여</div>'
-      + '<div class="olliPayrollIntroText">선택한 달에 실제 지급되는 급여를 보여줍니다. 지급 전에는 예상 금액, 지급 후에는 고정된 금액을 표시합니다.</div>'
+      + '<div class="olliPayrollIntroText">급여 지출 총액은 상단 조회 월 기준입니다. 선생님별 카드는 지급월을 따로 확인할 수 있으며, 설정은 다음 미확정 지급월에 적용됩니다.</div>'
       + '<div class="olliExpenseTotal olliPayrollExpenseTotal" data-payroll-expense-total><span>급여 지출 총액 · 공제 전</span><strong>'+money(payrollTotal)+'</strong></div></div>'
       + renderPayrollWarnings(payroll)
-      + (teachers.length ? teachers.map(renderTeacherCard).join('') : '<div class="olliPayrollEmpty">급여를 설정할 선생님이 없습니다.</div>')
+      + (teachers.length ? teachers.map(teacher=>{const view=state.teacherViews.get(String(teacher.teacher_member_id));return view&&view.month!==state.month?renderTeacherCard(view.teacher,view.month):renderTeacherCard(teacher,state.month);}).join('') : '<div class="olliPayrollEmpty">급여를 설정할 선생님이 없습니다.</div>')
       + '</section>';
   }
 
@@ -961,6 +969,8 @@
     const teachers = Array.isArray(payroll.teachers) ? payroll.teachers : [];
     const month = String(payload.month || payroll.month || state.month || currentMonthValue()).slice(0,7);
     state.month = /^\d{4}-\d{2}$/.test(month) ? month : currentMonthValue();
+    const viewContext=academyId()+':'+state.month;
+    if(state.teacherViewContext!==viewContext){state.teacherViews.clear();state.teacherViewContext=viewContext;}
     const pickerYear = Number(String(state.month || currentMonthValue()).slice(0,4));
 
     els.body.innerHTML = '<div class="olliPayrollPage">'
@@ -999,14 +1009,58 @@
     bindExpenseEvents(els.body);
     if(state.expenseHistoryOpen) loadExpenseHistory();
 
-    els.body.querySelectorAll('[data-payroll-teacher-card]').forEach(card => {
-      card.dataset.payrollAcademy=academyId();
-      card.dataset.payrollMonth=state.month;
-      card.querySelector('[data-payroll-edit]')?.addEventListener('click',()=>beginTeacherEdit(card));
-      card.querySelector('[data-payroll-save]')?.addEventListener('click',()=>state.payrollEdit?.card===card?saveTeacher(card):beginTeacherEdit(card));
-      card.querySelector('[data-payroll-preview]')?.addEventListener('click',()=>state.payrollEdit?.card===card?cancelTeacherEdit():previewTeacherStatement(card));
-      // Keep authoritative server totals while editing; recompute only after successful save.
+    els.body.querySelectorAll('[data-payroll-teacher-card]').forEach(card=>{
+      bindTeacherCard(card);
+      if(state.month===currentMonthValue()&&card.dataset.payrollFinalized==='1'&&!state.teacherViews.has(card.dataset.teacherId)){
+        fetchTeacherCard(card,null,{automatic:true});
+      }
     });
+  }
+
+  function cardContextCurrent(card){
+    return Boolean(card?.isConnected&&card.dataset.payrollAcademy===academyId()&&card.dataset.payrollViewMonth===state.month);
+  }
+
+  function shiftPayrollMonth(month,delta){
+    const [year,m]=String(month).split('-').map(Number);
+    const d=new Date(year,m-1+delta,1);
+    return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
+  }
+
+  function bindTeacherCard(card){
+    card.dataset.payrollAcademy=academyId();
+    card.dataset.payrollViewMonth=state.month;
+    card.dataset.payrollMonth=card.dataset.payrollCardMonth||state.month;
+    card.querySelector('[data-payroll-edit]')?.addEventListener('click',()=>beginTeacherEdit(card));
+    card.querySelector('[data-payroll-save]')?.addEventListener('click',()=>state.payrollEdit?.card===card?saveTeacher(card):beginTeacherEdit(card));
+    card.querySelector('[data-payroll-preview]')?.addEventListener('click',()=>state.payrollEdit?.card===card?cancelTeacherEdit():previewTeacherStatement(card));
+    card.querySelectorAll('[data-payroll-card-step]').forEach(button=>button.addEventListener('click',()=>fetchTeacherCard(card,shiftPayrollMonth(card.dataset.payrollMonth,Number(button.dataset.payrollCardStep)))));
+    card.querySelector('[data-payroll-card-next]')?.addEventListener('click',()=>fetchTeacherCard(card,null));
+  }
+
+  async function fetchTeacherCard(card,month,options={}){
+    if(!cardContextCurrent(card)||card.dataset.payrollLoading==='1')return null;
+    if(state.payrollEdit?.card===card&&!canLeavePayrollEdit())return null;
+    const academy=academyId(),token=sessionToken(),viewMonth=state.month,id=card.dataset.teacherId;
+    const controls=Array.from(card.querySelectorAll('[data-payroll-card-step],[data-payroll-card-next],[data-payroll-edit],[data-payroll-save],[data-payroll-preview]')).map(button=>({button,disabled:button.disabled}));
+    card.dataset.payrollLoading='1';controls.forEach(({button})=>button.disabled=true);
+    const status=card.querySelector('[data-payroll-save-state]');if(status)status.textContent='불러오는 중';
+    try{
+      const payload=await rpc('olli_teacher_payroll_card_get',{p_session_token:token,p_academy_id:academy,p_teacher_member_id:id,p_month:month?monthDateValue(month):null});
+      if(!payload?.ok||!payload.teacher||String(payload.teacher.teacher_member_id)!==id||!/^\d{4}-\d{2}$/.test(payload.month))throw Error(payload?.message||'급여 정보를 불러오지 못했습니다.');
+      if(!cardContextCurrent(card)||academyId()!==academy||sessionToken()!==token||state.month!==viewMonth)return null;
+      const template=document.createElement('template');template.innerHTML=renderTeacherCard(payload.teacher,payload.month);
+      const replacement=template.content.firstElementChild;
+      if(!replacement)throw Error('급여 카드 표시 실패');
+      state.teacherViews.set(id,{month:payload.month,teacher:payload.teacher});
+      card.replaceWith(replacement);bindTeacherCard(replacement);
+      return replacement;
+    }catch(error){
+      if(cardContextCurrent(card)){if(status)status.textContent='조회 실패';if(!options.automatic)alert('급여 조회 실패\n'+(error?.message||error));}
+      return null;
+    }finally{
+      if(card.isConnected){delete card.dataset.payrollLoading;controls.forEach(({button,disabled})=>button.disabled=disabled);}
+    }
   }
 
   function payrollEditFields(card){
@@ -1040,23 +1094,14 @@
   }
 
   async function beginTeacherEdit(card){
-    if(!card?.isConnected||!isOwner()||card.dataset.payrollAcademy!==academyId()||card.dataset.payrollMonth!==state.month)return false;
+    if(!cardContextCurrent(card)||!isOwner()||card.dataset.payrollCanEdit==='0')return false;
     if(state.payrollEdit?.card===card)return true;
     if(!canLeavePayrollEdit())return false;
-    if(card.dataset.payrollFinalized==='1'){
-      const selected=state.month;
-      const [year,month]=selected.split('-').map(Number);
-      const nextDate=new Date(year,month,1);
-      const next=nextDate.getFullYear()+'-'+String(nextDate.getMonth()+1).padStart(2,'0');
-      const target=next<currentMonthValue()?currentMonthValue():next;
-      if(!global.confirm('확정된 급여는 변경하지 않습니다. '+target+' 지급월의 급여 설정으로 이동하시겠습니까?'))return false;
-      const id=card.dataset.teacherId,academy=academyId();
-      state.month=target;
-      if(!await loadOverview()||academyId()!==academy)return false;
-      const nextCard=Array.from(detailElements().body.querySelectorAll('[data-payroll-teacher-card]')).find(item=>item.dataset.teacherId===id);
-      if(!nextCard||nextCard.dataset.payrollFinalized==='1'){alert('변경 가능한 지급월을 선택해 주세요.');return false;}
-      return beginTeacherEdit(nextCard);
-    }
+    // The server, not the selected finance month, chooses the next editable period.
+    const target=await fetchTeacherCard(card,null);
+    if(!target||!cardContextCurrent(target)||target.dataset.payrollFinalized==='1'||target.dataset.payrollCanEdit==='0')return false;
+    if(!canLeavePayrollEdit())return false;
+    card=target;
     state.payrollEdit={card,fields:payrollEditFields(card).map(input=>({input,value:input.value})),saving:false};
     state.payrollEdit.fields.forEach(({input})=>{input.disabled=false;});
     card.classList.add('is-editing');
@@ -1107,9 +1152,9 @@
     if(!card || !isOwner()) return false;
     if(card.dataset.payrollFinalized==='1') return false;
     const edit=state.payrollEdit;
-    if(edit?.card!==card||edit.saving||card.dataset.payrollAcademy!==academyId()||card.dataset.payrollMonth!==state.month)return false;
+    if(edit?.card!==card||edit.saving||!cardContextCurrent(card)||card.dataset.payrollMonth!==card.dataset.payrollNextMonth)return false;
     if(edit.fields.some(({input})=>input.validity.badInput||input.validity.rangeOverflow||input.validity.rangeUnderflow)){alert('급여 설정의 입력값을 확인해 주세요.');return false;}
-    const academy=academyId(),token=sessionToken(),month=state.month;
+    const academy=academyId(),token=sessionToken(),month=card.dataset.payrollMonth,viewMonth=state.month;
     const teacherId=String(card.dataset.teacherId || '').trim();
     if(!teacherId) return false;
     const button=card.querySelector('[data-payroll-save]');
@@ -1149,9 +1194,12 @@
         if(cancel)cancel.textContent='명세서 확인';
         if(status)status.textContent='저장됨';
       }
-      if(academyId()===academy&&sessionToken()===token&&state.month===month){
-        if(!await loadOverview())alert('저장은 완료되었습니다. 급여 정보를 다시 불러와 주세요.');
-        await syncDueNotifications();
+      if(academyId()===academy&&sessionToken()===token&&state.month===viewMonth){
+        if(!await fetchTeacherCard(card,month,{automatic:true}))state.teacherViews.delete(teacherId);
+        if(academyId()===academy&&sessionToken()===token&&state.month===viewMonth){
+          if(!await loadOverview())alert('저장은 완료되었습니다. 급여 정보를 다시 불러와 주세요.');
+          await syncDueNotifications();
+        }
       }
       return true;
     }catch(error){
@@ -1169,10 +1217,10 @@
   }
 
   async function previewTeacherStatement(card){
-    if(!card?.isConnected||!isOwner()||state.payrollEdit?.card===card)return false;
+    if(!cardContextCurrent(card)||!isOwner()||state.payrollEdit?.card===card)return false;
     const teacherId=String(card.dataset.teacherId||'').trim();
-    const academy=academyId(),token=sessionToken(),month=state.month;
-    if(!teacherId||card.dataset.payrollAcademy!==academy||card.dataset.payrollMonth!==month)return false;
+    const academy=academyId(),token=sessionToken(),month=card.dataset.payrollMonth,viewMonth=state.month;
+    if(!teacherId||!month)return false;
     const button=card.querySelector('[data-payroll-preview]');
     if(button?.disabled)return false;
     if(button){button.disabled=true;button.textContent='불러오는 중';}
@@ -1181,7 +1229,7 @@
         p_session_token:token,p_academy_id:academy,p_teacher_member_id:teacherId,p_month:monthDateValue(month)
       });
       if(!payload?.ok)throw new Error(payload?.message||'급여명세서를 불러오지 못했습니다.');
-      if(!card.isConnected||academyId()!==academy||sessionToken()!==token||state.month!==month||state.payrollEdit?.card===card)return false;
+      if(!cardContextCurrent(card)||academyId()!==academy||sessionToken()!==token||state.month!==viewMonth||state.payrollEdit?.card===card)return false;
       renderPayrollStatementModal(payload);
       return true;
     }catch(error){
@@ -1193,6 +1241,8 @@
   }
 
   async function open(){
+    if(!canLeavePayrollEdit())return false;
+    state.teacherViews.clear();
     openDetailShell();
     await syncDueNotifications();
     return loadOverview();

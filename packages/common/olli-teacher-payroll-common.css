@@ -282,3 +282,5 @@ body.olliPcApp .olliFinanceIncomeColumn .olliIncomeSection{margin-bottom:0}
 .olliPayrollEditButton[hidden]{display:none}
 .olliPayrollTeacherCard:not(.is-editing) input:disabled,.olliPayrollTeacherCard:not(.is-editing) select:disabled{opacity:.82;cursor:default;-webkit-text-fill-color:#555;color:#555}
 .olliPayrollTeacherCard.is-editing{border-color:#8bb6ed}
+
+.olliPayrollCardMonthNav{display:flex;align-items:center;gap:8px;margin:0 0 13px;padding:7px 9px;border-radius:10px;background:#f1f4f8;color:#44566c;flex-wrap:wrap}.olliPayrollCardMonthNav strong{font-size:13px;white-space:nowrap}.olliPayrollCardMonthNav button{border:1px solid #dce2e9;border-radius:7px;background:#fff;color:#526277;font:inherit;font-size:17px;line-height:1;min-width:28px;height:28px;cursor:pointer}.olliPayrollCardMonthNav button:disabled{opacity:.35;cursor:default}.olliPayrollCardMonthNav .olliPayrollNextPay{font-size:11px;font-weight:700;padding:0 9px;margin-left:auto;white-space:nowrap}
