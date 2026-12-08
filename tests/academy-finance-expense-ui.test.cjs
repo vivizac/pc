@@ -285,7 +285,7 @@ test('expense history UI is scoped and remains usable on mobile', () => {
 test('finance summary distinguishes incomplete monthly expenses and unpriced students', () => {
   assert.match(common, /const missingMonthly=Math\.max\(0,Number\(expenses\.missing_monthly_count \|\| 0\)\)/);
   assert.match(common, /const unpriced=Math\.max\(0,Number\(revenue\?\.unpriced_students \|\| 0\)\)/);
-  assert.match(common, /const incomplete=missingMonthly>0 \|\| unpriced>0 \|\| !revenue/);
+  assert.match(common, /const incomplete=missingMonthly>0 \|\| unpriced>0 \|\| unpricedMaterials>0 \|\| !revenue/);
   assert.match(common, /지출 미입력/);
   assert.match(common, /수업 횟수 확인/);
   assert.match(common, /class="olliFinanceSummary'\+\(incomplete\?' is-incomplete':' is-complete'\)/);

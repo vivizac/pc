@@ -37,3 +37,15 @@ test('shared editor validates numbers, saves total not unit price and preserves 
  nodes.length=0;common.createEditor({...options,item:{id:'one',revision:5,purchase_quantity:3,purchase_total_amount:10000}});
  assert.equal(nodes.filter(x=>x.tag==='input')[1].value,'10000');
 });
+
+test('academy switch rejects timed-out flush and fulfilled error results',()=>{
+ for(const p of ['apps/pc','apps/mobile']){
+  const sw=read(p+'/olli-auth-academy-switch.js');
+  assert.match(sw,/if \(!completed\) throw new Error/);
+  assert.match(sw,/result\.value\?\.error/);
+  const status=read(p+'/olli-data-student-operations.js');
+  assert.match(status,/if \(!statusContextCurrent\(\)\) throw new Error/);
+  assert.match(status,/flushToken && !academyContext\.isTokenCurrent\(flushToken\)/);
+ }
+ assert.match(sql,/coalesce\(r\.ordered_at,r\.arrived_at\)/);
+});

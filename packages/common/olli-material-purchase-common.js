@@ -29,7 +29,7 @@ function createEditor({item,academyId,canProcess,onSave}){
   catch(e){status.textContent=e?.message||'저장하지 못했습니다.';}
   finally{save.disabled=reset.disabled=qty.disabled=amount.disabled=false;}
  });
- actions.append(save,reset);wrap.append(node('strong','실제 구매 내역'),fields,node('small','주문완료·도착 상태의 결제금액만 주문일 기준 월별 재료비에 반영됩니다.'),actions,status);return wrap;
+ actions.append(save,reset);wrap.append(node('strong','실제 구매 내역'),fields,node('small','주문완료·도착 상태의 결제금액만 주문일 기준 월별 재료비에 반영됩니다. 주문일이 없는 기존 도착 건은 기록된 도착일 기준입니다.'),actions,status);return wrap;
 }
 global.OlliMaterialPurchaseCommon=Object.freeze({createEditor});
 })(window);

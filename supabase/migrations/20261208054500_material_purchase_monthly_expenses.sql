@@ -4,7 +4,7 @@ alter table public.olli_team_material_requests
   add column purchase_quantity integer check (purchase_quantity between 1 and 1000000),
   add column purchase_total_amount bigint check (purchase_total_amount between 0 and 1000000000);
 create index if not exists olli_material_purchase_month_idx
-  on public.olli_team_material_requests(academy_id,ordered_at)
+  on public.olli_team_material_requests(academy_id,(coalesce(ordered_at,arrived_at)))
   where deleted_at is null and status in ('ordered','arrived');
 create or replace function public.olli_team_material_request_save_purchase(
   p_session_token text,p_academy_id uuid,p_request_id uuid,p_expected_revision bigint,
@@ -290,8 +290,8 @@ begin
     from public.olli_team_material_requests r
     where r.academy_id=p_academy_id and r.deleted_at is null
       and r.status in ('ordered','arrived')
-      and r.ordered_at >= (v_month::timestamp at time zone 'Asia/Seoul')
-      and r.ordered_at < ((v_month + interval '1 month')::timestamp at time zone 'Asia/Seoul')
+      and coalesce(r.ordered_at,r.arrived_at) >= (v_month::timestamp at time zone 'Asia/Seoul')
+      and coalesce(r.ordered_at,r.arrived_at) < ((v_month + interval '1 month')::timestamp at time zone 'Asia/Seoul')
   ), default_rows as (
     select
       d.system_key,
