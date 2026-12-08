@@ -211,3 +211,54 @@ test('next payroll settings preserve finalized snapshots and previous pay date b
   await assert.rejects(queryCard('owner',A,X,null));
   const missing=await queryCard('owner',A,S,'2000-01-01');assert.equal(missing.teacher.record_unavailable,true);
 });
+
+test('payroll card DOM: historical month navigation, next-month edit and save stay independent of finance month',async()=>{
+  const {JSDOM}=createRequire(path.join(__dirname,'tuition/package.json'))('jsdom');
+  const dom=new JSDOM('<div id="settingsDetailScreen"><div id="settingsDetailTitlePill"></div><div id="settingsDetailBody"></div></div><div id="settingsPageScreen"></div>',{url:'https://example.test',runScripts:'outside-only'});
+  const win=dom.window;
+  try{
+    win.getOlliCurrentRole=()=> 'owner';
+    win.settingsGetAcademyId=()=> A;
+    win.getOlliSettingsSessionToken=()=> 'owner';
+    win.confirm=()=>true;
+    const errors=[];win.alert=msg=>errors.push(msg);
+    const current='2026-11',next='2026-12';let wage=10000;
+    const teacher=(id,month)=>({teacher_member_id:id,teacher_name:id===T?'수업선생님':'관리선생님',payday:15,monthly_salary:0,hourly_wage:month===next?wage:10000,weekday_hours:{1:3},workday_count:4,total_hours:12,total_amount:month===next?wage*12:120000,gross_amount:month===next?wage*12:120000,is_finalized:month!==next,next_edit_month:next,can_edit:true,pay_date:month+'-15',period_start:month+'-01',period_end:month+'-15'});
+    const calls=[];
+    win.callOlliRpc=async(name,args)=>{
+      calls.push({name,args});
+      if(name==='olli_academy_finance_overview')return {ok:true,month:current,payroll:{teachers:[teacher(T,current),teacher(S,current)]},payroll_gross_total_amount:240000};
+      if(name==='olli_teacher_payroll_card_get'){const month=args.p_month?args.p_month.slice(0,7):next;return {ok:true,month,next_edit_month:next,teacher:teacher(args.p_teacher_member_id,month)};}
+      if(name==='olli_teacher_payroll_setting_upsert_v3'){wage=args.p_hourly_wage;return {ok:true};}
+      if(name==='olli_teacher_payroll_due_sync')return {ok:true};
+      throw Error(name);
+    };
+    win.eval(read('packages/common/olli-teacher-payroll-common.js'));
+    const card=id=>win.document.querySelector('[data-teacher-id="'+id+'"]');
+    const click=(id,selector)=>card(id).querySelector(selector).click();
+    const settle=async(predicate)=>{for(let i=0;i<50;i++){if(predicate())return;await new Promise(r=>setTimeout(r,5));}throw Error('DOM state did not settle');};
+    assert.equal(await win.OlliTeacherPayroll.open(),true);
+    assert.equal(card(T).dataset.payrollMonth,current);
+    click(T,'[data-payroll-card-step="-1"]');
+    await settle(()=>card(T).dataset.payrollMonth==='2026-10');
+    assert.equal(card(S).dataset.payrollMonth,current);
+    assert.equal(win.document.querySelector('[data-payroll-month]').value,current);
+    click(T,'[data-payroll-edit]');
+    await settle(()=>card(T).classList.contains('is-editing'));
+    assert.equal(card(T).dataset.payrollMonth,next);
+    const wageInput=card(T).querySelector('[data-payroll-hourly-wage]');
+    assert.equal(wageInput.disabled,false);
+    wageInput.value='14000';
+    click(T,'[data-payroll-save]');
+    await settle(()=>card(T)?.dataset.payrollMonth===next&&!card(T).classList.contains('is-editing')&&card(T).querySelector('[data-payroll-hourly-wage]').value==='14000'&&!card(T).querySelector('[data-payroll-save]').disabled);
+    const writes=calls.filter(c=>c.name==='olli_teacher_payroll_setting_upsert_v3');
+    assert.equal(writes.length,1);assert.equal(writes[0].args.p_month,next+'-01');assert.equal(writes[0].args.p_hourly_wage,14000);
+    assert.equal(card(S).dataset.payrollMonth,current);
+    assert.equal(win.document.querySelector('[data-payroll-month]').value,current);
+    click(T,'[data-payroll-card-step="-1"]');
+    await settle(()=>card(T).dataset.payrollMonth===current);
+    assert.equal(card(T).querySelector('[data-payroll-hourly-wage]').value,'10000');
+    assert.equal(card(T).querySelector('[data-payroll-hourly-wage]').disabled,true);
+    assert.deepEqual(errors,[]);
+  }finally{win.close();}
+});

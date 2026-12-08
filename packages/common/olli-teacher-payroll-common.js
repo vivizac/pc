@@ -877,7 +877,7 @@
       + '<div class="olliPayrollIntroText">급여 지출 총액은 상단 조회 월 기준입니다. 선생님별 카드는 지급월을 따로 확인할 수 있으며, 설정은 다음 미확정 지급월에 적용됩니다.</div>'
       + '<div class="olliExpenseTotal olliPayrollExpenseTotal" data-payroll-expense-total><span>급여 지출 총액 · 공제 전</span><strong>'+money(payrollTotal)+'</strong></div></div>'
       + renderPayrollWarnings(payroll)
-      + (teachers.length ? teachers.map(teacher=>{const view=state.teacherViews.get(String(teacher.teacher_member_id));return view?renderTeacherCard(view.teacher,view.month):renderTeacherCard(teacher,state.month);}).join('') : '<div class="olliPayrollEmpty">급여를 설정할 선생님이 없습니다.</div>')
+      + (teachers.length ? teachers.map(teacher=>{const view=state.teacherViews.get(String(teacher.teacher_member_id));return view&&view.month!==state.month?renderTeacherCard(view.teacher,view.month):renderTeacherCard(teacher,state.month);}).join('') : '<div class="olliPayrollEmpty">급여를 설정할 선생님이 없습니다.</div>')
       + '</section>';
   }
 
@@ -1195,7 +1195,7 @@
         if(status)status.textContent='저장됨';
       }
       if(academyId()===academy&&sessionToken()===token&&state.month===viewMonth){
-        await fetchTeacherCard(card,month,{automatic:true});
+        if(!await fetchTeacherCard(card,month,{automatic:true}))state.teacherViews.delete(teacherId);
         if(academyId()===academy&&sessionToken()===token&&state.month===viewMonth){
           if(!await loadOverview())alert('저장은 완료되었습니다. 급여 정보를 다시 불러와 주세요.');
           await syncDueNotifications();
