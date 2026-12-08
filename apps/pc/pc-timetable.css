@@ -1607,12 +1607,18 @@ body.olliPcSidebarCollapsed #recordRoomScreen .olliTtSection { --olli-tt-student
 /* Date header opens the academy-wide teacher attendance dialog; no timetable row layout changes. */
 #recordRoomScreen .olliTtWorkDayHeader{display:flex;flex-direction:column;align-items:center;justify-content:center;border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;padding:0;min-width:0;width:100%}
 #recordRoomScreen .olliTtWorkDayHeader:focus-visible{outline:2px solid #4685ca;outline-offset:2px;border-radius:4px}
-#olliTtDialog.olliTtWorkDialog{width:min(460px,calc(100vw - 32px))}
+#olliTtDialog.olliTtWorkDialog{width:min(620px,calc(100vw - 32px))}
 .olliTtWorkBody{display:flex;flex-direction:column;gap:10px}
 .olliTtWorkRow{border-bottom:1px solid #eef0f3;padding:8px 0 10px}
 .olliTtWorkLine{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
 .olliTtWorkLine>strong{font-size:14px;font-weight:700;min-width:0;overflow-wrap:anywhere}
-.olliTtWorkStatusGroup{display:flex;gap:4px;flex-shrink:0}
+.olliTtWorkStatusGroup{display:flex;align-items:center;gap:4px;flex-shrink:0;flex-wrap:nowrap}
+.olliTtExtraWork{display:inline-flex;align-items:center;gap:4px;padding:4px 7px;border:1px solid #e7eaee;background:#f6f7f9;color:#7d8793;border-radius:8px;font-size:12px;font-weight:650;white-space:nowrap}
+.olliTtExtraWork.active{background:#e2edfa;color:#315f9b;border-color:#d1e0f5}
+.olliTtExtraWork input{width:58px;min-width:0;padding:3px;border:1px solid #dce2e9;border-radius:5px;background:#fff;color:#374151;font:inherit;appearance:auto}
+.olliTtExtraWork input::-webkit-inner-spin-button,.olliTtExtraWork input::-webkit-outer-spin-button{opacity:1}
+.olliTtExtraWork input:disabled{opacity:.6}
+@media(max-width:480px){.olliTtWorkLine{overflow-x:auto}.olliTtWorkStatusGroup{gap:3px}.olliTtWorkStatus{padding:7px 5px}.olliTtExtraWork{padding:4px 3px;gap:2px}.olliTtExtraWork input{width:49px}}
 .olliTtWorkStatus{font:inherit;font-size:12px;font-weight:650;white-space:nowrap;padding:7px 10px;border:1px solid #e7eaee;background:#f6f7f9;color:#7d8793;border-radius:8px;cursor:pointer}
 .olliTtWorkStatus.teaching.active{background:#e2edfa;color:#315f9b;border-color:#d1e0f5}
 .olliTtWorkStatus.management.active{background:#e0f1e7;color:#28794e;border-color:#cde7d8}

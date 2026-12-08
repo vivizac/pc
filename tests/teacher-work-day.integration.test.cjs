@@ -34,6 +34,7 @@ before(async()=>{
   `);
   await db.exec(read('supabase/migrations/20261207080427_teacher_work_day_attendance.sql'));
   await db.exec(`create function private.olli_teacher_payroll_calculate_payout(a uuid,t uuid,m date) returns jsonb language sql as $$select private.olli_teacher_payroll_calculate(a,t,m)$$;`);
+  await db.exec(read('supabase/migrations/20261208075259_teacher_extra_work_hours.sql'));
 });
 after(async()=>{if(db)await db.close()});
 async function get(date,token='owner'){return (await db.query('select public.olli_teacher_work_day_get($1,$2,$3) as d',[token,A,date])).rows[0].d}
@@ -97,4 +98,49 @@ test('existing substitute slot hours transfer without duplication',async()=>{
   await save('2026-12-28',[change(S,'absent')]);
   assert.equal((await calc(S,'2027-01-01')).total_hours,0);
   assert.equal((await stmt(S,'2027-01-01')).substitute_days.length,0);
+});
+
+test('extra work: 30-minute steps, independent of regular and substitute work, safe cancellation',async()=>{
+ const extra=(id,minutes)=>({id,scope:'extra',minutes});
+ const date='2026-12-22';
+ const old=await calc(S,'2027-01-01');
+ const revision=(await get(date)).revision;
+ await save(date,[extra(S,90)],revision);
+ let result=await calc(S,'2027-01-01');
+ assert.equal(result.extra_hours,1.5);
+ assert.equal(result.total_hours,old.total_hours+1.5);
+ assert.equal(result.amount,old.amount+15000);
+ assert.equal(result.workday_count,old.workday_count+1);
+ assert.equal((await get(date)).rows.find(r=>r.id===S).extra_minutes,90);
+ assert.equal((await get('2026-12-29')).rows.find(r=>r.id===S).extra_minutes,0);
+ let statement=await stmt(S,'2027-01-01');
+ assert.deepEqual(statement.extra_days,[{date,weekday:2,status:'extra',hours:1.5}]);
+ assert.equal(statement.total_hours,result.total_hours);
+ await assert.rejects(save(date,[extra(S,30)],revision));
+ await assert.rejects(save(date,[extra(S,15)]));
+ await assert.rejects(save(date,[extra(S,-30)]));
+ await assert.rejects(save(date,[extra(X,60)]));
+ await assert.rejects(save(date,[change(S,'absent')]));
+ await assert.rejects(save('2026-12-07',[extra(T,30)]));
+ await save(date,[extra(S,0),change(S,'absent')]);
+ assert.equal((await calc(S,'2027-01-01')).extra_hours,0);
+ await save(date,[change(S,'auto')]);
+ await save('2026-12-28',[change(S,'auto'),extra(S,60)]);
+ result=await calc(S,'2027-01-01');
+ assert.equal(result.substitute_hours,3);
+ assert.equal(result.extra_hours,1);
+ assert.equal(result.total_hours,result.regular_hours+result.substitute_hours+result.extra_hours);
+ await db.query('update private.olli_teacher_payroll_settings set monthly_salary=1000000,hourly_wage=0 where academy_id=$1 and teacher_member_id=$2',[A,S]);
+ result=await calc(S,'2027-01-01');assert.equal(result.amount,1000000);assert.equal(result.has_unpriced_extra_work,true);
+ await db.query('update private.olli_teacher_payroll_settings set hourly_wage=20000 where academy_id=$1 and teacher_member_id=$2',[A,S]);
+ result=await calc(S,'2027-01-01');assert.equal(result.amount,1020000);assert.equal(result.has_unpriced_extra_work,false);
+ await save('2026-12-28',[extra(S,0)]);
+ assert.equal((await calc(S,'2027-01-01')).amount,1000000);
+});
+test('inline control follows absence, 30-minute increments and no separate summary',()=>{
+ const ui=read('apps/pc/pc-timetable.js'),common=read('packages/common/olli-teacher-payroll-common.js');
+ assert.match(ui,/step="0\.5"[^>]*data-work-extra/);
+ assert.match(ui,/buttons\+extraBox/);
+ assert.match(ui,/scope:'extra',minutes/);
+ assert.match(common,/statement\.substitute_days,'substitute'[\s\S]*<h3>추가근무<\/h3>[\s\S]*statement\.extra_days,'extra'/);
 });

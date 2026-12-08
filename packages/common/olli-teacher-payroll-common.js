@@ -180,14 +180,15 @@
     const monthlySalary = Math.max(0,Number(card.querySelector('[data-payroll-monthly-salary]')?.value || 0));
     const hourlyWage = Math.max(0,Number(card.querySelector('[data-payroll-hourly-wage]')?.value || 0));
     const deductionMode = String(card.querySelector('[data-payroll-deduction-mode]')?.value || 'none');
-    let totalHours = 0;
+    const extraHours = Math.max(0,Number(card.dataset.extraHours || 0));
+    let totalHours = extraHours;
     WEEKDAYS.forEach(day => {
       const input = card.querySelector('[data-payroll-day-hours="'+day.key+'"]');
       const dayHours = Math.max(0,Math.min(24,Number(input?.value || 0)));
       const workdays = Math.max(0,Number(card.dataset['workdays'+day.key] || 0));
       totalHours += workdays * dayHours;
     });
-    const grossAmount = monthlySalary > 0 ? Math.round(monthlySalary) : Math.round(totalHours * hourlyWage);
+    const grossAmount = monthlySalary > 0 ? Math.round(monthlySalary) + Math.round(extraHours * hourlyWage) : Math.round(totalHours * hourlyWage);
     const deductionAmount = deductionMode==='freelancer_33' ? Math.round(grossAmount*0.033) : 0;
     const amount = Math.max(0,grossAmount-deductionAmount);
     const hoursNode = card.querySelector('[data-payroll-total-hours]');
@@ -261,6 +262,7 @@
     const totalHours = Math.max(0,Number(teacher?.total_hours || 0));
     const totalAmount = Math.max(0,Number(teacher?.total_amount || 0));
     const substituteHours = Math.max(0,Number(teacher?.substitute_hours || 0));
+    const extraHours = Math.max(0,Number(teacher?.extra_hours || 0));
     const substituteSlotCount = Math.max(0,Number(teacher?.substitute_slot_count || 0));
     const finalized = teacher?.is_finalized===true;
     const disabledAttr = finalized ? ' disabled' : '';
@@ -274,7 +276,7 @@
         + '</label>';
     }).join('');
 
-    return '<section class="olliPayrollTeacherCard'+(finalized?' is-finalized':'')+'" data-payroll-teacher-card data-payroll-finalized="'+(finalized?'1':'0')+'" data-teacher-id="'+esc(teacherId)+'"'+attrs+'>'
+    return '<section class="olliPayrollTeacherCard'+(finalized?' is-finalized':'')+'" data-payroll-teacher-card data-payroll-finalized="'+(finalized?'1':'0')+'" data-teacher-id="'+esc(teacherId)+'" data-extra-hours="'+extraHours+'"'+attrs+'>'
       + '<div class="olliPayrollTeacherHead"><div><div class="olliPayrollTeacherName">'+esc(name)+(finalized?'<span class="olliPayrollFinalizedBadge">급여 확정</span>':'')+'</div>'
       + '<div class="olliPayrollWorkdays"><strong>'+esc(payrollPayDateLabel(teacher) || (state.month.replace('-', '.')+' 지급'))+'</strong>'
       + (payrollPeriodLabel(teacher)?' · 계산기간 '+esc(payrollPeriodLabel(teacher)):'')
@@ -1240,10 +1242,14 @@
       + payrollStatementRows(statement.regular_days,'regular')+'</div>'
       + '<div class="olliPayrollStatementSection"><h3>대체근무</h3>'
       + payrollStatementRows(statement.substitute_days,'substitute')+'</div>'
+      + '<div class="olliPayrollStatementSection"><h3>추가근무</h3>'
+      + payrollStatementRows(statement.extra_days,'extra')+'</div>'
       + '<div class="olliPayrollStatementSection totals"><h3>급여 계산</h3>'
       + (payType==='monthly'
         ? '<div class="olliPayrollStatementCalcLine"><span>월급</span><strong>'+money(monthlySalary || gross)+'</strong></div>'
+          + (Number(statement.extra_hours||0)>0 && hourlyWage>0?'<div class="olliPayrollStatementCalcLine"><span>추가근무 '+statementHours(statement.extra_hours)+'시간 × '+money(hourlyWage)+'</span><strong>'+money(Math.round(Number(statement.extra_hours)*hourlyWage))+'</strong></div>':'')
         : '<div class="olliPayrollStatementCalcLine"><span>총 '+statementHours(totalHours)+'시간 × '+money(hourlyWage)+' (시급)</span><strong>'+money(gross)+'</strong></div>')
+      + (statement.has_unpriced_extra_work===true?'<div class="olliPayrollWarning">추가근무 시급 미설정 · 급여 미반영</div>':'')
       + (deductionMode==='freelancer_33'
         ? '<div class="olliPayrollStatementCalcLine"><span>프리랜서 3.3% 공제</span><strong>- '+money(deduction)+'</strong></div>'
         : '')
