@@ -181,7 +181,7 @@ test('next payroll settings preserve finalized snapshots and previous pay date b
   await db.exec(extract(freelancer,'private.olli_teacher_payroll_calculate_payout'));
   await db.exec(extract(finalized,'private.olli_teacher_payroll_period_capture'));
   await db.exec(extract(freelancer,'public.olli_teacher_payroll_setting_upsert_v3'));
-  await db.exec(read('supabase/migrations/20261208103000_payroll_next_period_card_history.sql'));
+  await db.exec(read('supabase/migrations/20261208102005_payroll_next_period_card_history.sql'));
   const dates=(await db.query("select to_char(date_trunc('month',timezone('Asia/Seoul',now())),'YYYY-MM-DD') as current_month,to_char(date_trunc('month',timezone('Asia/Seoul',now()))+interval '1 month','YYYY-MM-DD') as next_month,to_char(date_trunc('month',timezone('Asia/Seoul',now()))-interval '1 month'+interval '1 day','YYYY-MM-DD') as period_start,to_char(date_trunc('month',timezone('Asia/Seoul',now()))+interval '1 day','YYYY-MM-DD') as next_start")).rows[0];
   const {current_month:current,next_month:next,period_start:start,next_start:nextStart}=dates;
   const frozen={teacher_member_id:S,teacher_name:'관리선생님',hourly_wage:10000,monthly_salary:0,payday:1,total_amount:123000,total_hours:12.3,pay_date:current,period_start:start,period_end:current};
