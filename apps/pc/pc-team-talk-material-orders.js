@@ -410,6 +410,7 @@
   }
 
   function renderSummary() {
+    global.OlliMaterialPurchaseCommon?.bindExpenseButton({createId:'olliPcTeamTalkMaterialCreate',canProcess:state.canProcess,onClick:openExpense});
     const currentItems = currentMaterialItems();
     const counts = {
       requested: currentItems.filter(item => clean(item?.status) === 'requested').length,
@@ -677,20 +678,22 @@
         copy.append(
           create('strong', '', clean(item?.item_name) || '재료'),
           create('span', '', [
-            '수량 ' + (clean(item?.quantity_text) || '-'),
-            '필요일 ' + formatDate(item?.needed_on),
-            ...(item?.ordered_at ? ['주문 ' + formatDate(item.ordered_at)] : []),
-            ...(item?.arrived_at ? ['도착 ' + formatDate(item.arrived_at)] : [])
+            '수량 ' + (item.direct_expense&&item.purchase_quantity!=null?item.purchase_quantity+'개':clean(item?.quantity_text)||'-'),
+            ...(item.direct_expense?['지출일 '+formatDate(item.archive_date)]:[
+              '필요일 ' + formatDate(item?.needed_on),
+              ...(item?.ordered_at ? ['주문 ' + formatDate(item.ordered_at)] : []),
+              ...(item?.arrived_at ? ['도착 ' + formatDate(item.arrived_at)] : [])
+            ])
           ].join(' · '))
         );
         const meta = statusMeta(item?.status);
-        top.append(materialIcon(item), copy, create('span', `olliMatStatusTag ${meta.className}`, meta.label));
+        top.append(materialIcon(item), copy, create('span', `olliMatStatusTag ${meta.className}`, item.direct_expense?'직접 지출':meta.label));
         card.appendChild(top);
 
         const detail = create('div', 'olliMatArchiveOrderDetail');
         [
           ['요청자', clean(item?.requested_by_name) || '-'],
-          ['상태', statusMeta(item?.status).label],
+          ['상태', item.direct_expense?'직접 지출':statusMeta(item?.status).label],
           ['사용수업', clean(item?.use_context) || '미지정'],
           ['필요일', item?.needed_on ? formatDate(item.needed_on) : '미지정']
         ].forEach(([label, value]) => {
@@ -829,6 +832,36 @@
     return button;
   }
 
+  function openExpense() {
+    if(!state.canProcess||state.processing||!state.root?.isConnected)return;
+    const current=context(),root=state.root;
+    global.OlliMaterialPurchaseCommon?.openExpense({
+      academyId:current.academyId,
+      onSave:async values=>{
+        const active=context();
+        if(!state.canProcess||state.processing||state.root!==root||!root.isConnected||!active.sessionToken||active.academyId!==current.academyId||active.sessionToken!==current.sessionToken)throw Error('현재 학원과 로그인 정보를 확인해 주세요.');
+        state.processing=true;
+        try{
+          const payload=await rpc('olli_team_material_expense_register',{
+            p_session_token:active.sessionToken,p_academy_id:active.academyId,p_item_name:values.name,p_expense_date:values.date,p_purchase_quantity:values.quantity,p_purchase_total_amount:values.amount,p_memo:values.memo,p_client_mutation_id:values.mutationId
+          });
+          if(!payload?.ok)throw Error(payload?.message||'지출 저장 실패');
+          return payload;
+        }finally{state.processing=false;}
+      },
+      onSaved:async (_result,date)=>{
+        const active=context();if(active.academyId!==current.academyId||active.sessionToken!==current.sessionToken||!state.root?.isConnected)return;
+        await refresh({showLoading:false});
+        if(state.root!==root||!root.isConnected||context().academyId!==current.academyId||context().sessionToken!==current.sessionToken)return;
+        state.archiveMode=true;
+        state.selectedId='';
+        renderArchive();
+        const loaded=await loadArchive(Number(date.slice(0,4)));
+        showToast(loaded?'지출을 저장했습니다.':'지출은 저장되었습니다. 지난 주문내역을 새로고침해 주세요.','ok');
+      }
+    });
+  }
+
   function purchaseEditor(item, archived = false) {
     const current = context();
     return global.OlliMaterialPurchaseCommon?.createEditor({
@@ -838,6 +871,7 @@
         const active = context();
         if (!active.sessionToken || !active.academyId || active.academyId !== current.academyId || active.sessionToken !== current.sessionToken) throw new Error('학원이 변경되었습니다. 다시 열어 주세요.');
         state.processing = true;
+        let saved;
         try {
           const payload = await rpc('olli_team_material_request_save_purchase', {
             p_session_token: active.sessionToken, p_academy_id: active.academyId,
@@ -845,11 +879,14 @@
             p_purchase_quantity: quantity, p_purchase_total_amount: amount
           });
           if (!payload?.ok) throw new Error(payload?.message || '구매 내역 저장 실패');
+          saved=payload;
+          Object.assign(item,{purchase_quantity:payload.purchase_quantity,purchase_total_amount:payload.purchase_total_amount,revision:payload.revision});
           discardDraft();
         } finally { state.processing = false; }
-        if (context().academyId !== active.academyId || context().sessionToken !== active.sessionToken) return;
+        if (context().academyId !== active.academyId || context().sessionToken !== active.sessionToken) return saved;
         const refreshed = archived ? await loadArchive(state.archiveYear, { showLoading: false }) : await refresh({ showLoading: false });
         showToast(refreshed === false ? '구매 내역은 저장했습니다. 목록을 새로고침해 주세요.' : '구매 내역을 저장했습니다.', 'ok');
+        return saved;
       }
     }) || null;
   }
