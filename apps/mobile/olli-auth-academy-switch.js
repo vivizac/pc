@@ -90,10 +90,14 @@ async function preserveOlliAcademyPendingDataBeforeSwitch() {
   const tasks = [];
   if (typeof flushPendingStudentStatuses === 'function') tasks.push(Promise.resolve().then(() => flushPendingStudentStatuses()));
   if (!tasks.length) return;
-  await Promise.race([
-    Promise.allSettled(tasks),
-    new Promise(resolve => setTimeout(resolve, 2200))
-  ]);
+  let timer;
+  try {
+    const completed = await Promise.race([
+      Promise.allSettled(tasks).then(results => results.every(result => result.status === 'fulfilled')),
+      new Promise(resolve => { timer = setTimeout(() => resolve(false), 2200); })
+    ]);
+    if (!completed) throw new Error('미전송 기록 처리 중입니다. 잠시 후 학원 전환을 다시 시도해 주세요.');
+  } finally { clearTimeout(timer); }
 }
 
 async function reloadOlliAcademyAfterSwitch(sequence, academyId) {
@@ -103,7 +107,7 @@ async function reloadOlliAcademyAfterSwitch(sequence, academyId) {
   if (typeof settingsRefreshAll === 'function') tasks.push(Promise.resolve().then(() => settingsRefreshAll()));
   if (typeof hydrateTeacherOptionsFromSupabase === 'function') tasks.push(Promise.resolve().then(() => hydrateTeacherOptionsFromSupabase()));
   const results = await Promise.allSettled(tasks);
-  if (results.some(result => result.status === 'rejected')) throw new Error('학원 데이터를 불러오지 못했습니다.');
+  if (results.some(result => result.status === 'rejected' || result.value === false || result.value?.error || result.value?.stale || result.value?.skipped)) throw new Error('학원 데이터를 불러오지 못했습니다.');
   if (sequence !== olliAcademySwitchSequence) return false;
   if (String(localStorage.getItem('olli_current_academy_id') || '') !== String(academyId || '')) return false;
   renderOlliAcademyCachedView();

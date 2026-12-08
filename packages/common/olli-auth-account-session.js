@@ -449,8 +449,13 @@ function isOlliAcademyIdentityConsistent(academyId, expected) {
       (!core || (String(core.memberId || '')===memberId && core.role===role));
   }
   const cached = readOlliCachedAccountAcademies().find(item=>String(item.academy_id || item.academyId || '') === id);
+  const memberId=String(localStorage.getItem('olli_current_member_id') || '').trim();
+  const role=String(localStorage.getItem('olli_current_member_role') || '').trim();
+  if (core && (String(core.memberId || '') !== memberId || core.role !== role)) return false;
   return !cached || (String(cached.academy_code || cached.academyCode || '').trim() === code &&
-    String(cached.academy_name || cached.academyName || '').trim() === name);
+    String(cached.academy_name || cached.academyName || '').trim() === name &&
+    (!cached.member_id || String(cached.member_id) === memberId) &&
+    (!cached.role || cached.role === role));
 }
 
 function saveOlliAcademyLoginState(academy, options) {

@@ -827,13 +827,14 @@
     const totalProfit=Number(payload.estimated_profit_amount ?? (totalIncome-totalExpense));
     const missingMonthly=Math.max(0,Number(expenses.missing_monthly_count || 0));
     const unpriced=Math.max(0,Number(revenue?.unpriced_students || 0));
-    const incomplete=missingMonthly>0 || unpriced>0 || !revenue || revenue.configured===false;
+    const unpricedMaterials=(Array.isArray(expenses.items)?expenses.items:[]).filter(item=>item?.system_key==='materials').reduce((n,item)=>n+Math.max(0,Number(item.unpriced_order_count||0)),0);
+    const incomplete=missingMonthly>0 || unpriced>0 || unpricedMaterials>0 || !revenue || revenue.configured===false;
     const parts=String(state.month || '').split('-');
     const monthLabel=parts.length===2 ? Number(parts[0])+'년 '+Number(parts[1])+'월' : '이번 달';
     const future=selectedMonthIsFuture();
     const completionText=!revenue ? '수입 계산 미연결'
       : revenue.configured===false ? '교육비 설정 필요'
-      : incomplete ? ('지출 미입력 '+missingMonthly+'건 · 수업 횟수 확인 '+unpriced+'명')
+      : incomplete ? ('지출 미입력 '+missingMonthly+'건 · 수업 횟수 확인 '+unpriced+'명'+(unpricedMaterials?' · 재료 주문금액 미입력 '+unpricedMaterials+'건':''))
       : (future?'예정 시간표 기준':'시간표 및 입력된 지출 기준');
     return '<section class="olliFinanceSummary'+(incomplete?' is-incomplete':' is-complete')+'" data-finance-summary>'
       + '<div class="olliFinanceSummaryHero"><span>'+esc(monthLabel)+' 예상 수익</span>'
