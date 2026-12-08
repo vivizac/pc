@@ -445,6 +445,8 @@
           link.rel='noopener noreferrer';
           card.appendChild(link);
         }
+        const purchase = purchaseEditor(item, true);
+        if (purchase) card.appendChild(purchase);
         section.appendChild(card);
       });
       list.appendChild(section);
@@ -463,6 +465,7 @@
       });
       if(sequence!==state.archiveSequence)return false;
       if(!result?.ok)throw Error(result?.message||'지난 주문내역을 불러오지 못했습니다.');
+      state.canProcess=result.can_process===true;
       state.archiveYears=Array.isArray(result.years)?result.years:[];
       state.archiveYear=year;
       state.archiveItems=year&&Array.isArray(result.items)?result.items:[];
@@ -526,6 +529,31 @@
     return button;
   }
 
+  function purchaseEditor(item, archived = false) {
+    const current = context();
+    return global.OlliMaterialPurchaseCommon?.createEditor({
+      item, academyId: current.academyId, canProcess: state.canProcess,
+      onSave: async ({quantity,amount,revision,discardDraft}) => {
+        if (state.processing) throw new Error('다른 주문 작업이 진행 중입니다.');
+        const active = context();
+        if (!active.sessionToken || !active.academyId || active.academyId !== current.academyId || active.sessionToken !== current.sessionToken) throw new Error('학원이 변경되었습니다. 다시 열어 주세요.');
+        state.processing = true;
+        try {
+          const payload = await rpc('olli_team_material_request_save_purchase', {
+            p_session_token: active.sessionToken, p_academy_id: active.academyId,
+            p_request_id: item.id, p_expected_revision: revision,
+            p_purchase_quantity: quantity, p_purchase_total_amount: amount
+          });
+          if (!payload?.ok) throw new Error(payload?.message || '구매 내역 저장 실패');
+          discardDraft();
+        } finally { state.processing = false; }
+        if (context().academyId !== active.academyId || context().sessionToken !== active.sessionToken) return;
+        const refreshed = archived ? await loadArchive(state.archiveYear) : await refresh({ showLoading: false });
+        showToast(refreshed === false ? '구매 내역은 저장했습니다. 목록을 새로고침해 주세요.' : '구매 내역을 저장했습니다.', 'ok');
+      }
+    }) || null;
+  }
+
   function createDetail(item){
     const wrap=create('div','olliMobileMatExpandedDetail');
     const dl=create('dl','olliMobileMatDetailGrid');
@@ -548,6 +576,8 @@
       dl.appendChild(detailRow('구매링크','없음'));
     }
     wrap.appendChild(dl);
+    const purchase = purchaseEditor(item);
+    if (purchase) wrap.appendChild(purchase);
 
     const memo=create('section','olliMobileMatMemo');
     memo.append(
