@@ -167,3 +167,47 @@ test('owner direct statement is read-only, academy scoped and preserves finalize
   const counts=(await db.query("select (select count(*) from private.olli_teacher_payroll_notifications)::int as notices,has_function_privilege('anon','public.olli_teacher_payroll_statement_preview_send(text,uuid,uuid,date)','EXECUTE') as old_send")).rows[0];
   assert.equal(counts.notices,1);assert.equal(counts.old_send,false);
 });
+
+test('next payroll settings preserve finalized snapshots and previous pay date boundary',async()=>{
+  await db.exec("alter table private.olli_teacher_payroll_periods add column id uuid default gen_random_uuid(), add column updated_at timestamptz default now(), add unique(academy_id,teacher_member_id,payroll_month); alter table private.olli_teacher_payroll_settings add column is_enabled boolean default true, add column updated_by_member_id uuid, add column updated_at timestamptz default now(), add column deduction_mode text default 'none', add unique(academy_id,teacher_member_id);");
+  await db.exec("alter table private.olli_teacher_payroll_notifications add column id uuid default gen_random_uuid(), add column pay_date date, add column amount bigint, add column workday_count int, add column total_hours numeric, add column breakdown jsonb, add column gross_amount bigint, add column deduction_mode text, add column deduction_amount bigint, add column net_amount bigint, add unique(academy_id,teacher_member_id,payroll_month);");
+  const extract=(file,name)=>{
+    const text=read(file),start=text.toLowerCase().indexOf('create or replace function '+name+'('),end=text.indexOf('$function$;',start);
+    assert.ok(start>=0&&end>start);return text.slice(start,end+11);
+  };
+  const freelancer='supabase/migrations/20261007230500_teacher_payroll_freelancer_statements.sql';
+  const finalized='supabase/migrations/20261007172000_teacher_payroll_finalized_periods.sql';
+  await db.exec('drop function private.olli_teacher_payroll_calculate_payout(uuid,uuid,date);');
+  await db.exec(extract(freelancer,'private.olli_teacher_payroll_calculate_payout'));
+  await db.exec(extract(finalized,'private.olli_teacher_payroll_period_capture'));
+  await db.exec(extract(freelancer,'public.olli_teacher_payroll_setting_upsert_v3'));
+  await db.exec(read('supabase/migrations/20261208103000_payroll_next_period_card_history.sql'));
+  const dates=(await db.query("select to_char(date_trunc('month',timezone('Asia/Seoul',now())),'YYYY-MM-DD') as current_month,to_char(date_trunc('month',timezone('Asia/Seoul',now()))+interval '1 month','YYYY-MM-DD') as next_month,to_char(date_trunc('month',timezone('Asia/Seoul',now()))-interval '1 month'+interval '1 day','YYYY-MM-DD') as period_start,to_char(date_trunc('month',timezone('Asia/Seoul',now()))+interval '1 day','YYYY-MM-DD') as next_start")).rows[0];
+  const {current_month:current,next_month:next,period_start:start,next_start:nextStart}=dates;
+  const frozen={teacher_member_id:S,teacher_name:'관리선생님',hourly_wage:10000,monthly_salary:0,payday:1,total_amount:123000,total_hours:12.3,pay_date:current,period_start:start,period_end:current};
+  await db.query("update private.olli_teacher_payroll_settings set hourly_wage=10000,monthly_salary=0,payday=1 where academy_id=$1 and teacher_member_id=$2",[A,S]);
+  await db.query("insert into private.olli_teacher_payroll_periods(academy_id,teacher_member_id,payroll_month,pay_date,period_start,period_end,snapshot,teacher_name_snapshot,finalized_at) values($1,$2,$3,$3,$4,$3,$5::jsonb,'관리선생님',now())",[A,S,current,start,JSON.stringify(frozen)]);
+  await db.query("insert into private.olli_teacher_payroll_notifications(academy_id,teacher_member_id,payroll_month,pay_date,amount,statement_snapshot) values($1,$2,$3,$3,123000,$4::jsonb)",[A,S,current,JSON.stringify(frozen)]);
+  const queryCard=async(token,academy,teacher,month)=>(await db.query('select public.olli_teacher_payroll_card_get($1,$2,$3,$4) as d',[token,academy,teacher,month])).rows[0].d;
+  const historic=await queryCard('owner',A,S,current);
+  assert.equal(historic.teacher.is_finalized,true);assert.equal(historic.teacher.total_amount,123000);
+  assert.equal(historic.next_edit_month,next.slice(0,7));
+  const target=await queryCard('owner',A,S,null);
+  assert.equal(target.month,next.slice(0,7));assert.equal(target.teacher.is_finalized,false);
+  assert.equal(target.teacher.hourly_wage,10000);
+  const saveSettings=async(month,wage,day)=>(await db.query("select public.olli_teacher_payroll_setting_upsert_v3($1,$2,$3,0,$4,$5,$6::jsonb,'none',$7) as d",['owner',A,S,wage,day,'{"1":3,"2":2,"3":3}',month])).rows[0].d;
+  await assert.rejects(saveSettings(current,20000,15));
+  const saved=await saveSettings(next,20000,15);assert.equal(saved.ok,true);
+  const upcoming=await queryCard('owner',A,S,null);
+  assert.equal(upcoming.teacher.hourly_wage,20000);assert.equal(upcoming.teacher.payday,15);
+  assert.equal(upcoming.teacher.period_start,nextStart);
+  const unchanged=await queryCard('owner',A,S,current);
+  assert.equal(unchanged.teacher.hourly_wage,10000);assert.equal(unchanged.teacher.total_amount,123000);
+  await db.query('select private.olli_teacher_payroll_notification_refresh($1,$2,$3)',[A,S,current]);
+  const notice=(await db.query('select amount,statement_snapshot from private.olli_teacher_payroll_notifications where academy_id=$1 and teacher_member_id=$2 and payroll_month=$3',[A,S,current])).rows[0];
+  assert.equal(Number(notice.amount),123000);assert.deepEqual(notice.statement_snapshot,frozen);
+  await assert.rejects(queryCard('teacher',A,S,null));
+  await assert.rejects(queryCard('owner',B,X,null));
+  await assert.rejects(queryCard('owner',A,X,null));
+  const missing=await queryCard('owner',A,S,'2000-01-01');assert.equal(missing.teacher.record_unavailable,true);
+});
