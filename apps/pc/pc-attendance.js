@@ -143,7 +143,7 @@
   function readRecordCache(student) {
     const studentId = String(student?.id || '');
     if (!studentId) return null;
-    const memory = state.recordCache.get(studentId);
+    const memory = state.recordCache.get(getRecordCacheStorageKey(studentId));
     if (memory?.data) return memory.data;
     try {
       const raw = localStorage.getItem(getRecordCacheStorageKey(studentId));
@@ -151,7 +151,7 @@
       const parsed = JSON.parse(raw);
       const data = normalizeRecordData(parsed?.data);
       const entry = { data, fingerprint: parsed?.fingerprint || recordDataFingerprint(data), savedAt: parsed?.savedAt || 0 };
-      state.recordCache.set(studentId, entry);
+      state.recordCache.set(getRecordCacheStorageKey(studentId), entry);
       return data;
     } catch (_) {
       return null;
@@ -162,28 +162,38 @@
     const studentId = String(student?.id || '');
     if (!studentId) return;
     const normalized = normalizeRecordData(data);
+    const key = getRecordCacheStorageKey(studentId);
     const entry = { data: normalized, fingerprint: recordDataFingerprint(normalized), savedAt: Date.now() };
-    state.recordCache.set(studentId, entry);
+    state.recordCache.delete(key);
+    state.recordCache.set(key, entry);
+    while (state.recordCache.size > PC_RECORD_CACHE_MAX_STUDENTS) {
+      state.recordCache.delete(state.recordCache.keys().next().value);
+    }
+    // This path receives a complete protected server response, not a local draft.
+    // Never persist a new feedback archive to disk. Remove a legacy snapshot only
+    // when every cached row's identity and content are present in the server result.
+    if (getRecordCacheScope() === 'unscoped') return;
     try {
-      localStorage.setItem(getRecordCacheStorageKey(studentId), JSON.stringify(entry));
-      const indexKey = getRecordCacheIndexKey();
-      let ids = [];
-      try { ids = JSON.parse(localStorage.getItem(indexKey) || '[]'); } catch (_) {}
-      ids = [studentId, ...ids.filter((id) => String(id) !== studentId)];
-      const evicted = ids.slice(PC_RECORD_CACHE_MAX_STUDENTS);
-      ids = ids.slice(0, PC_RECORD_CACHE_MAX_STUDENTS);
-      localStorage.setItem(indexKey, JSON.stringify(ids));
-      evicted.forEach((id) => {
-        state.recordCache.delete(String(id));
-        localStorage.removeItem(getRecordCacheStorageKey(id));
-      });
+      const raw = localStorage.getItem(key);
+      if (!raw) return;
+      const previous = JSON.parse(raw);
+      if (!Array.isArray(previous?.data?.feedbacks) || !Array.isArray(previous?.data?.summaries)) return;
+      const rowKey = item => {
+        const table = String(item?.sourceTable || item?.row?.source_table || '');
+        const id = String(item?.rowId || item?.row?.id || '');
+        return table && id ? JSON.stringify([table,id,String(item?.content || '')]) : '';
+      };
+      const serverRows = new Set([...normalized.feedbacks,...normalized.summaries].map(rowKey).filter(Boolean));
+      const oldRows = [...previous.data.feedbacks,...previous.data.summaries];
+      if (oldRows.every(item => rowKey(item) && serverRows.has(rowKey(item))) &&
+          localStorage.getItem(key) === raw) localStorage.removeItem(key);
     } catch (_) {}
   }
 
   function dropRecordCache(studentId) {
     const id = String(studentId || '');
     if (!id) return;
-    state.recordCache.delete(id);
+    state.recordCache.delete(getRecordCacheStorageKey(id));
     try {
       localStorage.removeItem(getRecordCacheStorageKey(id));
       const indexKey = getRecordCacheIndexKey();
