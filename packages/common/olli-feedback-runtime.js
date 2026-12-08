@@ -374,6 +374,8 @@ function isOlliPhoneFeedbackServerVerified(item) {
 }
 function isOlliPhoneFeedbackProtected(item) {
   if (!item || typeof item !== 'object') return false;
+  // Desktop is adopting retention later: preserve ALL unverified legacy jobs.
+  if (window.OLLI_PC_FEEDBACK_PRESERVE_UNVERIFIED === true) return !isOlliPhoneFeedbackServerVerified(item);
   const created = Date.parse(String(item.createdAt || item.created_at || ''));
   return Number.isFinite(created) && created >= OLLI_PHONE_FEEDBACK_UNSAVED_PROTECTION_SINCE
     && !isOlliPhoneFeedbackServerVerified(item);
@@ -382,6 +384,7 @@ window.isOlliPhoneFeedbackProtected = isOlliPhoneFeedbackProtected;
 window.isOlliPhoneFeedbackServerVerified = isOlliPhoneFeedbackServerVerified;
 function isExpiredOlliPhoneLocalFeedback(item, nowMs = Date.now()) {
   if (window.OLLI_MOBILE_FEEDBACK_24H_RETENTION !== true || !item || typeof item !== 'object') return false;
+  if (window.OLLI_PC_FEEDBACK_PRESERVE_UNVERIFIED === true && getFeedbackJobQueueStorageKey().endsWith('_unscoped')) return false;
   const created = Date.parse(String(item.createdAt || item.created_at || ''));
   // Missing/invalid timestamps are preserved; deleting unknown-age data is unsafe.
   if (!Number.isFinite(created) || created <= 0) return false;
@@ -392,6 +395,8 @@ function limitOlliPhoneFeedbackJobs(items, max = 300) {
   if (!Array.isArray(items)) return [];
   if (window.OLLI_MOBILE_FEEDBACK_24H_RETENTION !== true) return items.slice(0,max);
   // Never evict an unsaved post-migration feedback just to satisfy a list cap.
+  // Desktop keeps all remaining jobs; the verified 24-hour filter controls expiry.
+  if (window.OLLI_PC_FEEDBACK_PRESERVE_UNVERIFIED === true) return items;
   let unprotectedCount = 0;
   return items.filter(item => isOlliPhoneFeedbackProtected(item) || ++unprotectedCount <= max);
 }
@@ -809,9 +814,9 @@ async function patchSavedTodayFeedbackItem(item = {}, nextText = '') {
   if (!academyId || !studentId || !recordId) throw new Error('저장된 피드백의 서버 식별값을 찾지 못해 수정 저장을 할 수 없습니다.');
   if (typeof saveOlliData !== 'function') throw new Error('공통 저장 함수가 준비되지 않았습니다.');
   const patch = { content, updated_at: new Date().toISOString() };
-  // Mobile Quick Note edits are SERVER-ONLY. A full iPhone localStorage must
-  // not prevent a verified patch to an already stored feedback row.
-  // Preserve the existing common save/sync path for PC and observation records.
+  // Quick Note edits are SERVER-ONLY on platforms opting into retention.
+  // A full localStorage must not prevent a verified patch to a stored row.
+  // Observation records keep their existing common save/sync path.
   if (typeof window !== 'undefined' && window.OLLI_MOBILE_FEEDBACK_24H_RETENTION === true) {
     const core = window.OlliStorageCore;
     if (!core?.FeatureRegistry?.require || !core?.ServerAdapter?.write
