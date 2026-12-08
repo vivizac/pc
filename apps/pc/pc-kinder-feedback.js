@@ -1206,6 +1206,9 @@ function confirmKinderChatFeedbackSaveStudentPicker() {
 }
 
 function cleanupPcQuickNoteFeedbackRetention() {
+  if (typeof window.OlliPcPersonalityRecords?.pruneVerifiedLegacyRecordCaches === 'function') {
+    void window.OlliPcPersonalityRecords.pruneVerifiedLegacyRecordCaches();
+  }
   if (pruneExpiredKinderChatFeedbackItems()) {
     try { renderKinderChatFeedbackInbox(); } catch(e) {}
     try { updateKinderChatFeedbackBadge(); } catch(e) {}
