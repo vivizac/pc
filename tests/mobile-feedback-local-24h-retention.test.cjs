@@ -105,9 +105,16 @@ test('foreground and online retries use stable 5-minute backoff',async()=>{
  assert.match(live,/retryPendingNewQuickNoteSaves\(\)/);
  assert.match(live,/KCF_QUICKNOTE_RETRY_INTERVAL_MS = 5 \* 60 \* 1000/);
 });
-test('mobile-only enablement and cache scripts remain correct',()=>{
+test('both platforms enable retention and PC preserves legacy unverified records',()=>{
  assert.match(mobileHtml,/window\.OLLI_MOBILE_FEEDBACK_24H_RETENTION = true/);
- assert.doesNotMatch(pcHtml,/OLLI_MOBILE_FEEDBACK_24H_RETENTION/);
+ assert.match(pcHtml,/window\.OLLI_MOBILE_FEEDBACK_24H_RETENTION = true/);
+ assert.match(pcHtml,/window\.OLLI_PC_FEEDBACK_PRESERVE_UNVERIFIED = true/);
+ const pc=makeQueue();
+ pc.window.OLLI_PC_FEEDBACK_PRESERVE_UNVERIFIED=true;
+ pc.store.set(pc.key,JSON.stringify([legacy,newPending,newVerified,newFalseSuccess]));
+ assert.equal(pc.cleanup().removed,1);
+ assert.deepEqual(JSON.parse(pc.store.get(pc.key)).map(x=>x.id),['legacy','new-pending','unverified']);
+ assert.equal(pc.limit(Array.from({length:301},(_,i)=>item('saved-'+i,CUTOFF+2000,true,true)),300).length,301);
  assert.match(live,/filter\(item => !isExpiredKinderChatFeedbackLocalItem\(item,now\)\)/);
  assert.match(common,/filter\(item => !isExpiredOlliPhoneLocalFeedback\(item\)\)/);
  assert.match(live,/window\.setInterval\(cleanupKinderChatFeedbackPhoneLocalRetention,5 \* 60 \* 1000\)/);
