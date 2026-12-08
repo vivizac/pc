@@ -16,4 +16,12 @@ const logs=JSON.stringify(Array.from({length:30},(_,i)=>({issue_id:String(i),err
 const original={[id]:'old',[key]:'short',[pending]:'do not delete',[diagnostic]:logs};
 const limit=Object.entries(original).reduce((n,[a,b])=>n+a.length+b.length,0);
 s=storage(original,limit);run(s,{[id]:'new',[key]:'longer name'});assert.equal(s.getItem(key),'longer name');assert.equal(JSON.parse(s.getItem(diagnostic)).length,20);assert.equal(s.getItem(pending),'do not delete');
+
+const academy='11111111-1111-1111-1111-111111111111';
+const weekKey='olli_attendance_week_cache_v1_'+academy+'_2026-11-30';
+const monthKey='olli_attendance_month_cache_v1_'+academy+'_2026-12';
+const snapshots={[id]:'old',[key]:'short',[pending]:'do not delete',[weekKey]:JSON.stringify({academy_id:academy,week_start:'2026-11-30',cached_at:'2026-11-30T00:00:00Z',week:{items:['x'.repeat(200)]}}),[monthKey]:JSON.stringify({academy_id:academy,year_month:'2026-12',cached_at:'2026-12-08T00:00:00Z',attendance:[]})};
+const snapshotLimit=Object.entries(snapshots).reduce((n,[a,b])=>n+a.length+b.length,0);
+s=storage(snapshots,snapshotLimit);run(s,{[id]:'new',[key]:'longer name'});assert.equal(s.getItem(weekKey),null);assert.equal(s.getItem(monthKey),snapshots[monthKey]);assert.equal(s.getItem(pending),'do not delete');
+
 console.log('academy context transaction tests passed');

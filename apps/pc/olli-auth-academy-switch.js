@@ -154,11 +154,11 @@ async function switchOlliAcademy(academyId) {
     viewCleared = true;
     clearOlliAcademyViewState();
     const saved = saveOlliAcademyLoginState(activeTarget, { accountLogin: true });
-    if (!saved || !isOlliAcademyIdentityConsistent(targetId)) throw new Error('새 학원 정보가 일치하지 않습니다.');
+    if (!saved || !isOlliAcademyIdentityConsistent(targetId, saved)) throw new Error('새 학원 정보가 일치하지 않습니다.');
     updateOlliAcademySwitchUI();
     setOlliAcademySwitchOverlay(true, targetName, '새 학원의 학생·설정·권한을 불러오고 있습니다.');
     const loaded = await reloadOlliAcademyAfterSwitch(sequence, targetId);
-    if (!loaded || !isOlliAcademyIdentityConsistent(targetId)) throw new Error('새 학원 화면을 확인하지 못했습니다.');
+    if (!loaded || !isOlliAcademyIdentityConsistent(targetId, saved)) throw new Error('새 학원 화면을 확인하지 못했습니다.');
     if (typeof closeSettingsDetail === 'function') closeSettingsDetail();
     if (typeof closeSettingsPage === 'function') closeSettingsPage();
     if (typeof enterOlliAfterLoginOrSetup === 'function') await enterOlliAfterLoginOrSetup();
