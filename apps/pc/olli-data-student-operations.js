@@ -736,6 +736,12 @@ function clearPendingStudentStatus(studentId) {
 async function updateStudentStatusInSupabase(student) {
   if (!isSupabaseConfigured()) return false;
   const academyId = requireOlliAcademyId('학생 상태 저장');
+  if (student?.academy_id && String(student.academy_id) !== String(academyId)) throw new Error('학생 소속 학원이 변경되었습니다.');
+  const academyContext = window.OlliStorageCore?.AcademyContext;
+  const statusToken = academyContext?.captureToken?.();
+  const statusContextCurrent = () => academyContext?.isTokenCurrent && statusToken
+    ? academyContext.isTokenCurrent(statusToken) && getOlliCurrentAcademyId() === academyId
+    : getOlliCurrentAcademyId() === academyId;
   const studentId = String(student?.id || '').trim();
   if (!studentId) throw new Error('학생 ID가 없습니다.');
   if (typeof saveOlliData !== 'function') {
@@ -760,6 +766,7 @@ async function updateStudentStatusInSupabase(student) {
     serverOptions: { operation: 'patch' }
   });
 
+  if (!statusContextCurrent()) throw new Error('학원 전환으로 이전 학원 상태 저장 결과를 현재 화면에 반영하지 않습니다.');
   if (isOlliPendingCommonSaveResult(result)) {
     setPendingStudentStatus({ ...student, ...payload, id: studentId });
     return true;
@@ -787,9 +794,13 @@ async function updateStudentStatusInSupabase(student) {
 
 async function flushPendingStudentStatuses() {
   if (!isSupabaseConfigured()) return;
+  const academyId = getOlliCurrentAcademyId();
+  const academyContext = window.OlliStorageCore?.AcademyContext;
+  const flushToken = academyContext?.captureToken?.();
   const pending = getPendingStudentStatusMap();
   const students = getAllStudents();
   for (const [studentId, state] of Object.entries(pending)) {
+    if (getOlliCurrentAcademyId() !== academyId || (flushToken && !academyContext.isTokenCurrent(flushToken))) return;
     const student = students.find(item => String(item.id) === String(studentId));
     if (!student) continue;
     try {

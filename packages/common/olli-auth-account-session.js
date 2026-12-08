@@ -358,6 +358,106 @@ function isOlliHardMemberBlockReason(reason) {
   ].includes(text);
 }
 
+// Only academy metadata is transactional. Never clear student data or sync queues.
+function writeOlliAcademyContextKeys(values) {
+  const entries = Object.entries(values).map(([key,value]) => [key,String(value ?? '')]);
+  const before = new Map(entries.map(([key]) => [key,localStorage.getItem(key)]));
+  const changes = entries.filter(([key,value]) => before.get(key) !== value)
+    .sort(([a,av],[b,bv]) => (av.length-(before.get(a)?.length || 0))-(bv.length-(before.get(b)?.length || 0)));
+  function restore() {
+    try {
+      for (const [key] of changes) if (localStorage.getItem(key) !== before.get(key)) localStorage.removeItem(key);
+      for (const [key] of changes) {
+        const value = before.get(key);
+        if (value !== null && localStorage.getItem(key) !== value) localStorage.setItem(key,value);
+      }
+      if (entries.some(([key]) => localStorage.getItem(key) !== before.get(key))) throw new Error('rollback verification failed');
+    } catch (cause) {
+      const error = new Error('학원 정보 복구에 실패했습니다. 데이터 보호를 위해 화면을 잠급니다.');
+      error.code = 'ACADEMY_CONTEXT_ROLLBACK_FAILED';
+      error.cause = cause;
+      throw error;
+    }
+  }
+  function write() {
+    try {
+      for (const [key,value] of changes) localStorage.setItem(key,value);
+      if (entries.some(([key,value]) => localStorage.getItem(key) !== value)) throw new Error('학원 정보 저장 검증에 실패했습니다.');
+    } catch (error) {
+      restore();
+      throw error;
+    }
+  }
+  try {
+    write();
+  } catch (error) {
+    if (error.name !== 'QuotaExceededError' && error.code !== 22 && error.code !== 1014) throw error;
+    // Only trim diagnostic history; keep the newest 20 entries.
+    const keys = Array.from({length:localStorage.length},(_,i)=>localStorage.key(i))
+      .filter(key=>/^olli:v\d+:(?:device|academy:[^:]+):storage_diagnostics$/.test(key || ''));
+    for (const key of keys) {
+      try {
+        const data = JSON.parse(localStorage.getItem(key) || 'null');
+        if (Array.isArray(data) && data.length > 20 && data.every(row=>row && typeof row.issue_id === 'string' && typeof row.error_code === 'string')) {
+          localStorage.setItem(key,JSON.stringify(data.slice(0,20)));
+        }
+      } catch (_) {}
+    }
+    try { write(); return; }
+    catch (retryError) {
+      if (retryError.name !== 'QuotaExceededError' && retryError.code !== 22 && retryError.code !== 1014) throw retryError;
+      // These exact snapshots are written only by OlliAttendanceData.loadWeek/loadMonth after successful server reads.
+      // Drop the oldest confirmed server-read snapshots only as needed, never student/local-write/pending keys.
+      const snapshots = Array.from({length:localStorage.length},(_,i)=>localStorage.key(i)).flatMap(key=>{
+        const match = /^(olli_attendance_(week|month)_cache_v1)_([0-9a-f-]{36})_(\d{4}-\d{2}(?:-\d{2})?)$/i.exec(key || '');
+        if (!match) return [];
+        try {
+          const value=JSON.parse(localStorage.getItem(key)||'null');
+          if (!value || value.academy_id!==match[3] || !Number.isFinite(Date.parse(value.cached_at))) return [];
+          if (match[2]==='week' ? value.week_start!==match[4] || !value.week || typeof value.week!=='object' : value.year_month!==match[4] || !Array.isArray(value.attendance)) return [];
+          return [{key,at:Date.parse(value.cached_at)}];
+        } catch (_) { return []; }
+      }).sort((a,b)=>a.at-b.at);
+      let lastError=retryError;
+      for (const snapshot of snapshots) {
+        localStorage.removeItem(snapshot.key);
+        try { write(); return; }
+        catch (nextError) {
+          if (nextError.name !== 'QuotaExceededError' && nextError.code !== 22 && nextError.code !== 1014) throw nextError;
+          lastError=nextError;
+        }
+      }
+      throw lastError;
+    }
+  }
+}
+
+function isOlliAcademyIdentityConsistent(academyId, expected) {
+  const id = String(localStorage.getItem('olli_current_academy_id') || '').trim();
+  if (!id || (academyId && id !== String(academyId))) return false;
+  const code = String(localStorage.getItem('olli_current_academy_code') || '').trim();
+  const name = String(localStorage.getItem('olli_current_academy_name') || '').trim();
+  const core = window.OlliStorageCore?.AcademyContext?.getCurrent?.();
+  if (core && (core.academyId !== id || core.academyCode !== code || core.academyName !== name)) return false;
+  if (expected) {
+    const memberId=String(localStorage.getItem('olli_current_member_id') || '').trim();
+    const role=String(localStorage.getItem('olli_current_member_role') || '').trim();
+    return id===String(expected.academy_id || '') &&
+      code===String(expected.academy_code || '') && name===String(expected.academy_name || '') &&
+      memberId===String(expected.member_id || '') &&
+      (!expected.role || role===expected.role) &&
+      (!core || (String(core.memberId || '')===memberId && core.role===role));
+  }
+  const cached = readOlliCachedAccountAcademies().find(item=>String(item.academy_id || item.academyId || '') === id);
+  const memberId=String(localStorage.getItem('olli_current_member_id') || '').trim();
+  const role=String(localStorage.getItem('olli_current_member_role') || '').trim();
+  if (core && (String(core.memberId || '') !== memberId || core.role !== role)) return false;
+  return !cached || (String(cached.academy_code || cached.academyCode || '').trim() === code &&
+    String(cached.academy_name || cached.academyName || '').trim() === name &&
+    (!cached.member_id || String(cached.member_id) === memberId) &&
+    (!cached.role || cached.role === role));
+}
+
 function saveOlliAcademyLoginState(academy, options) {
   if (!academy) return null;
   const opts = Object.assign({ accountLogin: false }, options || {});
@@ -386,20 +486,22 @@ function saveOlliAcademyLoginState(academy, options) {
     : 'owner';
   const memberName = normalized.member_name || (role === 'owner' ? '원장' : (role === 'manager' ? '관리자' : '선생님'));
 
-  localStorage.setItem('olli_current_academy_id', normalized.academy_id);
-  localStorage.setItem('olli_current_academy_code', normalized.academy_code);
-  localStorage.setItem('olli_current_academy_name', normalized.academy_name);
-  localStorage.setItem('olli_current_academy_region', normalized.region);
-  localStorage.setItem('olli_current_academy_plan_type', normalized.plan_type || '');
-  localStorage.setItem('olli_current_academy_access_status', normalized.access_status || 'active');
-  localStorage.setItem('olli_current_academy_trial_started_at', normalized.trial_started_at || '');
-  localStorage.setItem('olli_current_academy_trial_expires_at', normalized.trial_expires_at || '');
-  localStorage.setItem('olli_current_member_id', normalized.member_id);
-  localStorage.setItem('olli_current_member_role', role);
-  localStorage.setItem('olli_current_member_name', memberName);
-  localStorage.setItem('olli_owner_logged_in', (role === 'owner' || role === 'super_admin' || role === 'manager') ? 'true' : 'false');
-  localStorage.setItem('olli_teacher_logged_in', role === 'teacher' ? 'true' : 'false');
-  localStorage.setItem('olli_owner_login_at', new Date().toISOString());
+  writeOlliAcademyContextKeys({
+    'olli_current_academy_id': normalized.academy_id,
+    'olli_current_academy_code': normalized.academy_code,
+    'olli_current_academy_name': normalized.academy_name,
+    'olli_current_academy_region': normalized.region,
+    'olli_current_academy_plan_type': normalized.plan_type || '',
+    'olli_current_academy_access_status': normalized.access_status || 'active',
+    'olli_current_academy_trial_started_at': normalized.trial_started_at || '',
+    'olli_current_academy_trial_expires_at': normalized.trial_expires_at || '',
+    'olli_current_member_id': normalized.member_id,
+    'olli_current_member_role': role,
+    'olli_current_member_name': memberName,
+    'olli_owner_logged_in': (role === 'owner' || role === 'super_admin' || role === 'manager') ? 'true' : 'false',
+    'olli_teacher_logged_in': role === 'teacher' ? 'true' : 'false',
+    'olli_owner_login_at': new Date().toISOString()
+  });
 
   const core = window.OlliStorageCore;
   if (core?.AcademyContext?.setCurrent) {

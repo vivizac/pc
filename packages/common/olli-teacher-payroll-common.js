@@ -377,7 +377,10 @@
     const revision=Math.max(0,Number(item?.revision || 0));
     const missing=recurrence==='monthly' && !entered;
     const endLabel=recurrence==='one_time' ? '삭제' : '종료';
-    const materialMode=systemKey==='materials'
+    const automatic=systemKey==='materials' && item?.amount_source==='material_orders';
+    const materialMode=automatic
+      ? '<span>재료주문 자동 합계 · '+esc(Number(item.priced_order_count||0))+'건</span>'+(Number(item.unpriced_order_count||0)>0?'<span>금액 미입력 '+esc(Number(item.unpriced_order_count))+'건</span>':'')+(item.manual_amount!=null?'<span>기존 수기 금액 '+money(item.manual_amount)+' (별도 보존·합계 제외)</span>':'')
+      : systemKey==='materials'
       ? '<select class="olliExpenseRecurrenceSelect" data-expense-recurrence aria-label="재료비 입력 방식">'
         + '<option value="recurring"'+(recurrence==='recurring'?' selected':'')+'>매달 유지</option>'
         + '<option value="monthly"'+(recurrence==='monthly'?' selected':'')+'>이번 달 입력</option>'
@@ -396,14 +399,14 @@
       + (custom
         ? '<input class="olliExpenseNameInput" type="text" maxlength="80" value="'+esc(name)+'" data-expense-name aria-label="지출 항목 이름">'
         : '<div class="olliExpenseName">'+esc(name)+'</div>')
-      + '<div class="olliExpenseMeta"><span>'+esc(expenseCategoryLabel(category))+'</span>'+materialMode+'</div>'
+      + '<div class="olliExpenseMeta"><span>'+esc(expenseCategoryLabel(category))+'</span>'+materialMode+(!automatic&&systemKey==='materials'&&Number(item.unpriced_order_count||0)>0?'<span>금액 미입력 '+esc(Number(item.unpriced_order_count))+'건</span>':'')+'</div>'
       + '</div>'
       + '<div class="olliExpenseAmountWrap">'
       + '<input class="olliExpenseAmountInput" inputmode="numeric" maxlength="13" type="text" autocomplete="off"'
-      + ' value="'+esc(currencyInputValue(amount))+'" placeholder="'+(missing?'미입력':'금액')+'" data-expense-amount>'
+      + ' value="'+esc(currencyInputValue(amount))+'" placeholder="'+(missing?'미입력':'금액')+'" data-expense-amount'+(automatic?' readonly aria-readonly="true"':'')+'>'
       + '<span>원</span></div>'
       + '<div class="olliExpenseRowActions">'
-      + '<button type="button" class="olliExpenseSaveButton" data-expense-save>저장</button>'
+      + (automatic?'<span>자동 반영</span>':'<button type="button" class="olliExpenseSaveButton" data-expense-save>저장</button>')
       + (custom?'<button type="button" class="olliExpenseEndButton" data-expense-end>'+endLabel+'</button>':'')
       + '</div>'
       + '</div>';
@@ -419,7 +422,7 @@
     const missing=Math.max(0,Number(expenses.missing_monthly_count || 0));
     return '<section class="olliExpenseSection" data-expense-section>'
       + '<div class="olliExpenseSectionHead"><div><div class="olliExpenseSectionTitle">운영 지출</div>'
-      + '<div class="olliExpenseSectionText">월세처럼 유지되는 비용은 다음 달에도 이어집니다. 재료비는 매달 유지 또는 이번 달 입력 방식으로 선택할 수 있습니다.</div></div>'
+      + '<div class="olliExpenseSectionText">월세처럼 유지되는 비용은 다음 달에도 이어집니다. 재료비는 주문완료·도착 주문의 결제금액이 있으면 주문일 기준으로 자동 합산됩니다. 결제금액이 없으면 기존 수기 입력을 유지합니다.</div></div>'
       + '<div class="olliExpenseHeadSide"><div class="olliExpenseTotal"><span>운영 지출</span><strong>'+money(expenses.total_amount || 0)+'</strong></div>'
       + '<button type="button" class="olliExpenseHistoryToggle'+(state.expenseHistoryOpen?' is-active':'')+'" data-expense-history-toggle>변경 기록</button></div></div>'
       + (missing?'<div class="olliExpenseMissingNotice">이번 달 아직 입력하지 않은 월별 지출이 <strong>'+missing+'개</strong> 있습니다. 현재 총액에는 포함되지 않습니다.</div>':'')
@@ -824,13 +827,14 @@
     const totalProfit=Number(payload.estimated_profit_amount ?? (totalIncome-totalExpense));
     const missingMonthly=Math.max(0,Number(expenses.missing_monthly_count || 0));
     const unpriced=Math.max(0,Number(revenue?.unpriced_students || 0));
-    const incomplete=missingMonthly>0 || unpriced>0 || !revenue || revenue.configured===false;
+    const unpricedMaterials=(Array.isArray(expenses.items)?expenses.items:[]).filter(item=>item?.system_key==='materials').reduce((n,item)=>n+Math.max(0,Number(item.unpriced_order_count||0)),0);
+    const incomplete=missingMonthly>0 || unpriced>0 || unpricedMaterials>0 || !revenue || revenue.configured===false;
     const parts=String(state.month || '').split('-');
     const monthLabel=parts.length===2 ? Number(parts[0])+'년 '+Number(parts[1])+'월' : '이번 달';
     const future=selectedMonthIsFuture();
     const completionText=!revenue ? '수입 계산 미연결'
       : revenue.configured===false ? '교육비 설정 필요'
-      : incomplete ? ('지출 미입력 '+missingMonthly+'건 · 수업 횟수 확인 '+unpriced+'명')
+      : incomplete ? ('지출 미입력 '+missingMonthly+'건 · 수업 횟수 확인 '+unpriced+'명'+(unpricedMaterials?' · 재료 주문금액 미입력 '+unpricedMaterials+'건':''))
       : (future?'예정 시간표 기준':'시간표 및 입력된 지출 기준');
     return '<section class="olliFinanceSummary'+(incomplete?' is-incomplete':' is-complete')+'" data-finance-summary>'
       + '<div class="olliFinanceSummaryHero"><span>'+esc(monthLabel)+' 예상 수익</span>'
