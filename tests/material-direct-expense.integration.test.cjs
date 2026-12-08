@@ -32,7 +32,7 @@ test('direct expense registration is atomic, idempotent, academy-scoped and uses
  const prior=read('supabase/migrations/20261208062035_material_purchase_monthly_expenses.sql');
  const start=prior.indexOf('CREATE OR REPLACE FUNCTION private.olli_academy_expense_overview');
  assert.ok(start>=0);await db.exec(prior.slice(start).replace(/commit;\s*$/i,''));
- await db.exec(read('supabase/migrations/20261208095000_material_direct_expense.sql'));
+ await db.exec(read('supabase/migrations/20261208100030_material_direct_expense.sql'));
  const register=async(token,academy,date,amount,id=M)=>(await db.query('select public.olli_team_material_expense_register($1,$2,$3,$4,$5,$6,$7,$8) as d',[token,academy,'오프라인 재료',date,2,amount,'영수증',id])).rows[0].d;
  const expense=async month=>(await db.query('select private.olli_academy_expense_overview($1,$2) as d',[A,month])).rows[0].d;
  const archive=async(token,year)=>(await db.query('select public.olli_team_material_requests_archive($1,$2,$3) as d',[token,A,year])).rows[0].d;

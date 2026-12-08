@@ -52,7 +52,7 @@ test('academy switch rejects timed-out flush and fulfilled error results',()=>{
 });
 
 test('direct expenses are archived as paid purchases and use the same monthly aggregation',()=>{
- const direct=read('supabase/migrations/20261208095000_material_direct_expense.sql');
+ const direct=read('supabase/migrations/20261208100030_material_direct_expense.sql');
  assert.match(direct,/on conflict\(academy_id,client_mutation_id\) do nothing/);
  assert.match(direct,/m\.role in \('owner','manager'\)/);
  assert.match(direct,/v_at:=.*at time zone 'Asia\/Seoul'/);
