@@ -102,7 +102,8 @@ async function reloadOlliAcademyAfterSwitch(sequence, academyId) {
   if (typeof loadStudentsFromSupabase === 'function') tasks.push(Promise.resolve().then(() => loadStudentsFromSupabase()));
   if (typeof settingsRefreshAll === 'function') tasks.push(Promise.resolve().then(() => settingsRefreshAll()));
   if (typeof hydrateTeacherOptionsFromSupabase === 'function') tasks.push(Promise.resolve().then(() => hydrateTeacherOptionsFromSupabase()));
-  await Promise.allSettled(tasks);
+  const results = await Promise.allSettled(tasks);
+  if (results.some(result => result.status === 'rejected')) throw new Error('학원 데이터를 불러오지 못했습니다.');
   if (sequence !== olliAcademySwitchSequence) return false;
   if (String(localStorage.getItem('olli_current_academy_id') || '') !== String(academyId || '')) return false;
   renderOlliAcademyCachedView();
@@ -122,7 +123,7 @@ async function switchOlliAcademy(academyId) {
     return;
   }
   const currentId = String(localStorage.getItem('olli_current_academy_id') || '').trim();
-  if (currentId === targetId) {
+  if (currentId === targetId && isOlliAcademyIdentityConsistent(targetId)) {
     if (typeof closeSettingsDetail === 'function') closeSettingsDetail();
     return;
   }
@@ -136,6 +137,8 @@ async function switchOlliAcademy(academyId) {
   olliAcademySwitchInProgress = true;
   setOlliAcademySwitchOverlay(true, targetName, '미전송 기록을 보존하고 이전 학원의 화면을 정리하고 있습니다.');
 
+  let viewCleared = false;
+  let keepLocked = false;
   try {
     const targetAcademyCheck = await fetchOlliAcademyRowByIdentity(target);
     if (!targetAcademyCheck.exists) {
@@ -147,20 +150,43 @@ async function switchOlliAcademy(academyId) {
     const activeTarget = mergeOlliAcademyServerInfo(target, targetAcademyCheck.row || {});
     await preserveOlliAcademyPendingDataBeforeSwitch();
     if (sequence !== olliAcademySwitchSequence) return;
+    viewCleared = true;
     clearOlliAcademyViewState();
-    saveOlliAcademyLoginState(activeTarget, { accountLogin: true });
+    const saved = saveOlliAcademyLoginState(activeTarget, { accountLogin: true });
+    if (!saved || !isOlliAcademyIdentityConsistent(targetId)) throw new Error('새 학원 정보가 일치하지 않습니다.');
     updateOlliAcademySwitchUI();
     setOlliAcademySwitchOverlay(true, targetName, '새 학원의 학생·설정·권한을 불러오고 있습니다.');
     const loaded = await reloadOlliAcademyAfterSwitch(sequence, targetId);
-    if (!loaded) return;
+    if (!loaded || !isOlliAcademyIdentityConsistent(targetId)) throw new Error('새 학원 화면을 확인하지 못했습니다.');
     if (typeof closeSettingsDetail === 'function') closeSettingsDetail();
     if (typeof closeSettingsPage === 'function') closeSettingsPage();
     if (typeof enterOlliAfterLoginOrSetup === 'function') await enterOlliAfterLoginOrSetup();
   } catch (error) {
     console.error('학원 전환 실패:', error);
+    if (viewCleared && error?.code !== 'ACADEMY_CONTEXT_ROLLBACK_FAILED' && isOlliAcademyIdentityConsistent(currentId)) {
+      try {
+        updateOlliAcademySwitchUI();
+        if (!await reloadOlliAcademyAfterSwitch(sequence, currentId)) throw new Error('기존 학원 화면 복구 실패');
+      } catch (_) { keepLocked = true; }
+    } else if (viewCleared || !isOlliAcademyIdentityConsistent(currentId)) {
+      keepLocked = true;
+    }
+    if (keepLocked) {
+      setOlliAcademySwitchOverlay(true, '학원 정보 확인', '데이터 보호를 위해 화면을 잠갔습니다. 브라우저 캐시를 삭제하지 말고 새로고침해 주세요.');
+      const overlay = document.getElementById('olliAcademySwitchOverlay');
+      if (overlay) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = '새로고침';
+        button.addEventListener('click', () => window.location.reload());
+        (overlay.querySelector('.olliAcademySwitchOverlayInner') || overlay).appendChild(button);
+        for (const child of document.body.children) if (child !== overlay && !child.contains(overlay)) child.inert = true;
+        button.focus();
+      }
+    }
     alert('학원 전환에 실패했습니다.\n' + (error?.message || error));
   } finally {
-    if (sequence === olliAcademySwitchSequence) {
+    if (sequence === olliAcademySwitchSequence && !keepLocked) {
       olliAcademySwitchInProgress = false;
       setOlliAcademySwitchOverlay(false);
     }
