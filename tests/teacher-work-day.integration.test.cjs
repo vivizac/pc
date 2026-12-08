@@ -148,7 +148,7 @@ test('inline control follows absence, 30-minute increments and no separate summa
 test('owner direct statement is read-only, academy scoped and preserves finalized amounts',async()=>{
   await db.exec("alter table public.academies add column status text default 'active', add column deleted_at timestamptz; alter table private.olli_teacher_payroll_periods add column payroll_month date, add column pay_date date, add column snapshot jsonb, add column teacher_name_snapshot text;");
   await db.exec("create table private.olli_teacher_payroll_notifications(academy_id uuid,teacher_member_id uuid,payroll_month date,statement_snapshot jsonb); create function public.olli_teacher_payroll_statement_preview_send(text,uuid,uuid,date) returns jsonb language sql as 'select null::jsonb'; grant execute on function public.olli_teacher_payroll_statement_preview_send(text,uuid,uuid,date) to anon,authenticated;");
-  await db.exec(read('supabase/migrations/20261208093000_payroll_owner_direct_statement.sql'));
+  await db.exec(read('supabase/migrations/20261208092952_payroll_owner_direct_statement.sql'));
   const getDirect=async(token,academy,teacher,month)=>(await db.query('select public.olli_teacher_payroll_statement_owner_get($1,$2,$3,$4) as d',[token,academy,teacher,month])).rows[0].d;
   const live=await getDirect('owner',A,S,'2027-01-01');
   assert.equal(live.ok,true);assert.equal(live.preview,true);assert.equal(live.statement.teacher_member_id,S);
