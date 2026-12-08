@@ -33,7 +33,7 @@ before(async()=>{
     insert into public.olli_schedule_class_teachers values ('${A}','elementary',1,4,'A','${T}','수업선생님');
   `);
   await db.exec(read('supabase/migrations/20261207080427_teacher_work_day_attendance.sql'));
-  await db.exec(`create function private.olli_teacher_payroll_calculate_payout(a uuid,t uuid,m date) returns jsonb language sql as $select private.olli_teacher_payroll_calculate(a,t,m)$;`);
+  await db.exec(`create function private.olli_teacher_payroll_calculate_payout(a uuid,t uuid,m date) returns jsonb language sql as $$select private.olli_teacher_payroll_calculate(a,t,m)$$;`);
   await db.exec(read('supabase/migrations/20261208073500_teacher_extra_work_hours.sql'));
 });
 after(async()=>{if(db)await db.close()});
