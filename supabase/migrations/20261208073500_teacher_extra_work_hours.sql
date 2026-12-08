@@ -251,36 +251,7 @@ begin
   for v_item in select value from jsonb_array_elements(p_changes) loop
     v_teacher:=(v_item->>'id')::uuid; v_scope:=v_item->>'scope'; v_status:=v_item->>'status';
     if v_scope='extra' then
-      if jsonb_typeof(v_item->'minutes') is distinct from 'number' or (v_item->>'minutes') !~ '^[0-9]+ or v_status is null or v_status not in ('teaching','management','absent','auto')
-       or (v_scope='weekly' and v_status='absent') then raise exception '근무 형태를 확인해 주세요.'; end if;
-    if not exists(select 1 from public.academy_members m where m.id=v_teacher and m.academy_id=p_academy_id and m.status='active' and m.role in ('manager','teacher')) then
-      raise exception '현재 학원의 선생님을 찾지 못했습니다.';
-    end if;
-    if exists(select 1 from private.olli_teacher_payroll_periods p where p.academy_id=p_academy_id and p.teacher_member_id=v_teacher
-      and p.finalized_at is not null and ((v_scope='once' and p_date between p.period_start and p.period_end)
-        or (v_scope='weekly' and p.period_end>=p_date))) then
-      raise exception '급여가 확정된 기간은 변경할 수 없습니다.';
-    end if;
-    if v_scope='once' and v_status='auto' then
-      delete from private.olli_teacher_work_day_rules where academy_id=p_academy_id and teacher_member_id=v_teacher and work_date=p_date and scope='once';
-    else
-      insert into private.olli_teacher_work_day_rules(academy_id,teacher_member_id,work_date,scope,status,updated_by)
-      values(p_academy_id,v_teacher,p_date,v_scope,v_status,v_owner)
-      on conflict(academy_id,teacher_member_id,work_date,scope) do update set status=excluded.status,updated_by=excluded.updated_by,updated_at=clock_timestamp();
-      if v_scope='weekly' then
-        delete from private.olli_teacher_work_day_rules where academy_id=p_academy_id and teacher_member_id=v_teacher and work_date=p_date and scope='once';
-      end if;
-    end if;
-  end loop;
-  if exists(
-    select 1 from private.olli_teacher_extra_work e
-    join lateral private.olli_teacher_work_day_rule(p_academy_id,e.teacher_member_id,p_date) r on true
-    where e.academy_id=p_academy_id and e.work_date=p_date and r.status='absent'
-      and exists(select 1 from jsonb_array_elements(p_changes) c where c->>'id'=e.teacher_member_id::text)
-  ) then raise exception '결근과 추가근무는 동시에 설정할 수 없습니다. 추가근무를 0시간으로 변경해 주세요.'; end if;
-  return public.olli_teacher_work_day_get(p_session_token,p_academy_id,p_date);
-end $function$
- then raise exception '추가 근무시간을 확인해 주세요.'; end if;
+      if jsonb_typeof(v_item->'minutes') is distinct from 'number' or (v_item->>'minutes') !~ '^[0-9]+$' then raise exception '추가 근무시간을 확인해 주세요.'; end if;
       v_minutes:=(v_item->>'minutes')::integer;
       if v_minutes<0 or v_minutes>1440 or v_minutes%30<>0 then raise exception '추가근무는 30분 단위로 설정해 주세요.'; end if;
       if not exists(select 1 from public.academy_members m where m.id=v_teacher and m.academy_id=p_academy_id and m.status='active' and m.role in ('manager','teacher')) then raise exception '현재 학원의 선생님을 찾지 못했습니다.'; end if;
@@ -315,6 +286,12 @@ end $function$
       end if;
     end if;
   end loop;
+  if exists(
+    select 1 from private.olli_teacher_extra_work e
+    join lateral private.olli_teacher_work_day_rule(p_academy_id,e.teacher_member_id,p_date) r on true
+    where e.academy_id=p_academy_id and e.work_date=p_date and r.status='absent'
+      and exists(select 1 from jsonb_array_elements(p_changes) c where c->>'id'=e.teacher_member_id::text)
+  ) then raise exception '결근과 추가근무는 동시에 설정할 수 없습니다. 추가근무를 0시간으로 변경해 주세요.'; end if;
   return public.olli_teacher_work_day_get(p_session_token,p_academy_id,p_date);
 end $function$;
 
