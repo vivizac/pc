@@ -1033,6 +1033,7 @@
 
   function canLeavePayrollEdit(){
     if(!state.payrollEdit) return true;
+    if(!state.payrollEdit.card.isConnected||state.payrollEdit.card.dataset.payrollAcademy!==academyId())return cancelTeacherEdit(true);
     if(state.payrollEdit.saving) return false;
     if(!global.confirm('저장하지 않은 급여 설정을 취소하시겠습니까?'))return false;
     return cancelTeacherEdit();
@@ -1061,7 +1062,7 @@
     card.classList.add('is-editing');
     const top=card.querySelector('[data-payroll-edit]');if(top)top.hidden=true;
     card.querySelector('[data-payroll-save]').textContent='저장';
-    card.querySelector('[data-payroll-preview]').textContent='취소';
+    const cancel=card.querySelector('[data-payroll-preview]');cancel.textContent='취소';cancel.disabled=false;
     card.querySelector('[data-payroll-save-state]').textContent='저장 후 급여 재계산';
     state.payrollEdit.fields[0]?.input.focus();
     return true;
@@ -1090,6 +1091,7 @@
         p_month:monthDateValue(state.month)
       });
       if(!payload?.ok) throw new Error(payload?.message || '수입·급여·지출 정보를 불러오지 못했습니다.');
+      if(academyId()!==academy||sessionToken()!==token)return false;
       state.payload=payload;
       render();
       return true;
