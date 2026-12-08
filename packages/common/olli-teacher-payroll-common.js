@@ -399,7 +399,7 @@
       + (custom
         ? '<input class="olliExpenseNameInput" type="text" maxlength="80" value="'+esc(name)+'" data-expense-name aria-label="지출 항목 이름">'
         : '<div class="olliExpenseName">'+esc(name)+'</div>')
-      + '<div class="olliExpenseMeta"><span>'+esc(expenseCategoryLabel(category))+'</span>'+materialMode+'</div>'
+      + '<div class="olliExpenseMeta"><span>'+esc(expenseCategoryLabel(category))+'</span>'+materialMode+(!automatic&&systemKey==='materials'&&Number(item.unpriced_order_count||0)>0?'<span>금액 미입력 '+esc(Number(item.unpriced_order_count))+'건</span>':'')+'</div>'
       + '</div>'
       + '<div class="olliExpenseAmountWrap">'
       + '<input class="olliExpenseAmountInput" inputmode="numeric" maxlength="13" type="text" autocomplete="off"'

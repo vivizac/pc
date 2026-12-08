@@ -121,7 +121,10 @@ jobs:
             tests/team-talk-structured-waitlist-update-choice.test.cjs \
             tests/team-talk-structured-makeup-cancel-choice.test.cjs \
             tests/team-talk-structured-trial-cancel-choice.test.cjs \
-            tests/teacher-payroll-contract.test.cjs
+            tests/teacher-payroll-contract.test.cjs \
+            tests/academy-context-quota-transaction.test.cjs \
+            tests/material-purchase-monthly-expenses.test.cjs \
+            tests/academy-finance-expense-ui.test.cjs
 
       - name: Reject platform adapters from common runtime manifests
         run: |
