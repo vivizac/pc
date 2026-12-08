@@ -248,8 +248,8 @@ test('ordinary payroll setting save is blocked for a finalized historical month'
   assert.match(common, /if\(card\.dataset\.payrollFinalized==='1'\) return false/);
   assert.match(common, /olliPayrollFinalizedBadge/);
   assert.match(common, /급여 확정/);
-  assert.match(common, /확정된 급여는 변경하지 않습니다/);
-  assert.match(common, /data-payroll-save>설정/);
+  assert.match(common, /다음 급여 설정/);
+  assert.match(common, /data-payroll-card-step/);
 });
 
 test('payroll notification mention uses the actual message-member primary key', () => {
@@ -345,8 +345,8 @@ test('explicit edit toggles fields, and cancel restores original values without 
  const controls=Object.fromEntries(['edit','save','preview','save-state'].map(key=>['[data-payroll-'+key+']',{hidden:false,disabled:false,textContent:''}]));
  const card={isConnected:true,dataset:{payrollAcademy:'academy',payrollMonth:'2026-12',payrollFinalized:'0'},classList:{add(){},remove(){}},querySelectorAll:()=>[field],querySelector:selector=>controls[selector]};
  const state={month:'2026-12',payrollEdit:null};
- const get=new Function('state','academyId','isOwner','global',common.slice(start,end)+'\nreturn {beginTeacherEdit,cancelTeacherEdit};');
- const f=get(state,()=> 'academy',()=>true,{confirm:()=>true});
+ const get=new Function('state','academyId','isOwner','global','cardContextCurrent','fetchTeacherCard',common.slice(start,end)+'\nreturn {beginTeacherEdit,cancelTeacherEdit};');
+ const f=get(state,()=> 'academy',()=>true,{confirm:()=>true},()=>true,async()=>card);
  assert.equal(await f.beginTeacherEdit(card),true);
  assert.equal(field.disabled,false);
  assert.equal(controls['[data-payroll-save]'].textContent,'저장');
@@ -357,4 +357,12 @@ test('explicit edit toggles fields, and cancel restores original values without 
  assert.equal(controls['[data-payroll-save]'].textContent,'설정');
  assert.equal(controls['[data-payroll-preview]'].textContent,'명세서 확인');
  assert.equal(state.payrollEdit,null);
+});
+
+test('individual payroll history does not change global finance month and edit always resolves server next period',()=>{
+ assert.match(common,/p_month:month\?monthDateValue\(month\):null/);
+ assert.match(common,/const target=await fetchTeacherCard\(card,null\)/);
+ assert.match(common,/month=card\.dataset\.payrollMonth,viewMonth=state\.month/);
+ assert.match(common,/state\.teacherViews\.set\(id,/);
+ assert.match(common,/해당 지급월의 확정 급여 기록이 없습니다/);
 });
