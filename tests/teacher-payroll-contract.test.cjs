@@ -248,7 +248,8 @@ test('ordinary payroll setting save is blocked for a finalized historical month'
   assert.match(common, /if\(card\.dataset\.payrollFinalized==='1'\) return false/);
   assert.match(common, /olliPayrollFinalizedBadge/);
   assert.match(common, /급여 확정/);
-  assert.match(common, /확정됨/);
+  assert.match(common, /확정된 급여는 변경하지 않습니다/);
+  assert.match(common, /data-payroll-save>설정/);
 });
 
 test('payroll notification mention uses the actual message-member primary key', () => {
@@ -334,4 +335,26 @@ test('payroll statement body text follows Team Chat bubble sizing while guide te
   assert.match(commonCss, /\.olliPayrollStatementWorkTotal\{[^}]*font-size:13\.6px/);
   assert.match(commonCss, /\.olliPayrollStatementCalcLine\{[^}]*font-size:13\.6px/);
   assert.match(commonCss, /\.olliPayrollStatementGuide\{[^}]*font-size:11\.2px/);
+});
+
+test('explicit edit toggles fields, and cancel restores original values without RPC',async()=>{
+ const start=common.indexOf('  function payrollEditFields(card)');
+ const end=common.indexOf('  async function loadOverview(){',start);
+ assert.ok(start>=0&&end>start);
+ const field={value:'12000',disabled:true,focus(){}};
+ const controls=Object.fromEntries(['edit','save','preview','save-state'].map(key=>['[data-payroll-'+key+']',{hidden:false,disabled:false,textContent:''}]));
+ const card={isConnected:true,dataset:{payrollAcademy:'academy',payrollMonth:'2026-12',payrollFinalized:'0'},classList:{add(){},remove(){}},querySelectorAll:()=>[field],querySelector:selector=>controls[selector]};
+ const state={month:'2026-12',payrollEdit:null};
+ const get=new Function('state','academyId','isOwner','global',common.slice(start,end)+'\nreturn {beginTeacherEdit,cancelTeacherEdit};');
+ const f=get(state,()=> 'academy',()=>true,{confirm:()=>true});
+ assert.equal(await f.beginTeacherEdit(card),true);
+ assert.equal(field.disabled,false);
+ assert.equal(controls['[data-payroll-save]'].textContent,'저장');
+ assert.equal(controls['[data-payroll-preview]'].textContent,'취소');
+ field.value='14000';
+ assert.equal(f.cancelTeacherEdit(),true);
+ assert.equal(field.value,'12000');assert.equal(field.disabled,true);
+ assert.equal(controls['[data-payroll-save]'].textContent,'설정');
+ assert.equal(controls['[data-payroll-preview]'].textContent,'명세서 확인');
+ assert.equal(state.payrollEdit,null);
 });

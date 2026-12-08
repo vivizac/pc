@@ -1108,7 +1108,7 @@
     if(card.dataset.payrollFinalized==='1') return false;
     const edit=state.payrollEdit;
     if(edit?.card!==card||edit.saving||card.dataset.payrollAcademy!==academyId()||card.dataset.payrollMonth!==state.month)return false;
-    if(edit.fields.some(({input})=>!input.validity.valid)){alert('급여 설정의 입력값을 확인해 주세요.');return false;}
+    if(edit.fields.some(({input})=>input.validity.badInput||input.validity.rangeOverflow||input.validity.rangeUnderflow)){alert('급여 설정의 입력값을 확인해 주세요.');return false;}
     const academy=academyId(),token=sessionToken(),month=state.month;
     const teacherId=String(card.dataset.teacherId || '').trim();
     if(!teacherId) return false;
@@ -1299,7 +1299,9 @@
       + '<div class="olliPayrollStatementSection"><h3>추가근무</h3>'
       + payrollStatementRows(statement.extra_days,'extra')+'</div>')
       + '<div class="olliPayrollStatementSection totals"><h3>급여 계산</h3>'
-      + (payType==='monthly'
+      + (payload?.details_unavailable===true
+        ? '<div class="olliPayrollStatementCalcLine"><span>확정된 공제 전 급여</span><strong>'+money(gross)+'</strong></div>'
+        : payType==='monthly'
         ? '<div class="olliPayrollStatementCalcLine"><span>월급</span><strong>'+money(monthlySalary || gross)+'</strong></div>'
           + (Number(statement.extra_hours||0)>0 && hourlyWage>0?'<div class="olliPayrollStatementCalcLine"><span>추가근무 '+statementHours(statement.extra_hours)+'시간 × '+money(hourlyWage)+'</span><strong>'+money(Math.round(Number(statement.extra_hours)*hourlyWage))+'</strong></div>':'')
         : '<div class="olliPayrollStatementCalcLine"><span>총 '+statementHours(totalHours)+'시간 × '+money(hourlyWage)+' (시급)</span><strong>'+money(gross)+'</strong></div>')
