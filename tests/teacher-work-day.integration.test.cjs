@@ -144,3 +144,26 @@ test('inline control follows absence, 30-minute increments and no separate summa
  assert.match(ui,/scope:'extra',minutes/);
  assert.match(common,/statement\.substitute_days,'substitute'[\s\S]*<h3>추가근무<\/h3>[\s\S]*statement\.extra_days,'extra'/);
 });
+
+test('owner direct statement is read-only, academy scoped and preserves finalized amounts',async()=>{
+  await db.exec("alter table public.academies add column status text default 'active', add column deleted_at timestamptz; alter table private.olli_teacher_payroll_periods add column payroll_month date, add column pay_date date, add column snapshot jsonb, add column teacher_name_snapshot text;");
+  await db.exec("create table private.olli_teacher_payroll_notifications(academy_id uuid,teacher_member_id uuid,payroll_month date,statement_snapshot jsonb); create function public.olli_teacher_payroll_statement_preview_send(text,uuid,uuid,date) returns jsonb language sql as 'select null::jsonb'; grant execute on function public.olli_teacher_payroll_statement_preview_send(text,uuid,uuid,date) to anon,authenticated;");
+  await db.exec(read('supabase/migrations/20261208092952_payroll_owner_direct_statement.sql'));
+  const getDirect=async(token,academy,teacher,month)=>(await db.query('select public.olli_teacher_payroll_statement_owner_get($1,$2,$3,$4) as d',[token,academy,teacher,month])).rows[0].d;
+  const live=await getDirect('owner',A,S,'2027-01-01');
+  assert.equal(live.ok,true);assert.equal(live.preview,true);assert.equal(live.statement.teacher_member_id,S);
+  await assert.rejects(getDirect('teacher',A,S,'2027-01-01'));
+  await assert.rejects(getDirect('owner',B,X,'2027-01-01'));
+  await assert.rejects(getDirect('owner',A,X,'2027-01-01'));
+  await db.query("update private.olli_teacher_payroll_periods set payroll_month='2026-12-01',pay_date='2026-12-15',teacher_name_snapshot='수업선생님',snapshot=$1::jsonb where academy_id=$2 and teacher_member_id=$3",[JSON.stringify({teacher_name:'수업선생님',total_amount:123456,total_hours:12,hourly_wage:10000,pay_type:'hourly'}),A,T]);
+  const historical=await getDirect('owner',A,T,'2026-12-01');
+  assert.equal(historical.is_finalized,true);assert.equal(historical.preview,false);
+  assert.equal(historical.details_unavailable,true);assert.equal(historical.statement.net_amount,123456);
+  assert.deepEqual(historical.statement.regular_days,[]);
+  const frozen={teacher_name:'수업선생님',gross_amount:234000,net_amount:234000,regular_days:[{date:'2026-12-01',hours:3}]};
+  await db.query('insert into private.olli_teacher_payroll_notifications values ($1,$2,$3,$4::jsonb)',[A,T,'2026-12-01',JSON.stringify(frozen)]);
+  const exact=await getDirect('owner',A,T,'2026-12-01');
+  assert.deepEqual(exact.statement,frozen);assert.equal(exact.details_unavailable,false);
+  const counts=(await db.query("select (select count(*) from private.olli_teacher_payroll_notifications)::int as notices,has_function_privilege('anon','public.olli_teacher_payroll_statement_preview_send(text,uuid,uuid,date)','EXECUTE') as old_send")).rows[0];
+  assert.equal(counts.notices,1);assert.equal(counts.old_send,false);
+});
