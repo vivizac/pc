@@ -100,6 +100,8 @@
     "olli-booking-guardian.js",
     "olli-booking-guardian.css",
     "api/_lib/olli-booking-month-slots.cjs",
-    "api/_lib/olli-booking-public-handler.cjs"
+    "api/_lib/olli-booking-public-handler.cjs",
+    "olli-material-purchase-common.js",
+    "olli-material-purchase-common.css"
   ]
 }
