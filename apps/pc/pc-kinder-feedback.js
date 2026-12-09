@@ -5,7 +5,6 @@ function getKinderChatFeedbackDraftKey(){
   const academyId = (typeof getOlliCurrentAcademyId === 'function' ? getOlliCurrentAcademyId() : '') || 'unscoped';
   return `${KCF_DRAFT_KEY}_${academyId}`;
 }
-const KCF_INBOX_RETENTION_MS = 12 * 60 * 60 * 1000;
 let kcfActiveKeyword = '';
 let kcfKeepInputFocusUntil = 0;
 let kcfPendingPhoto = null;
@@ -73,26 +72,9 @@ function isKinderChatFeedbackQueueItem(item) {
 }
 
 function pruneExpiredKinderChatFeedbackItems() {
-  const now = Date.now();
-  const list = getTodayFeedbackItemsRaw();
-  let changed = false;
-  const next = list.filter(item => {
-    if (!isKinderChatFeedbackQueueItem(item)) return true;
-    const baseTime = new Date(item.createdAt || item.updatedAt || 0).getTime();
-    if (!baseTime || Number.isNaN(baseTime)) return true;
-    const keep = now - baseTime < KCF_INBOX_RETENTION_MS;
-    if (!keep) changed = true;
-    return keep;
-  });
-
-  if (changed) {
-    try {
-      setTodayFeedbackItemsRaw(next);
-    } catch(e) {}
-try { renderTodayFeedbackPage(); } catch(e) {}
-  }
-
-  return changed;
+  const cleanup = window.cleanupOlliPhoneFeedbackJobQueue;
+  if (typeof cleanup !== 'function') return false;
+  return (cleanup().removed || 0) > 0;
 }
 
 function getKinderChatFeedbackItems() {
@@ -1105,13 +1087,18 @@ async function confirmKinderChatFeedbackInboxEdit(id) {
     return updatedItem;
   });
   if (!changed) return;
-  try {
-    setTodayFeedbackItemsRaw(nextList);
-  } catch (err) {
-    console.error('퀵노트 피드백 수정 로컬 저장 오류:', err);
-    const code = reportQuicknoteEditSaveFailure(originalItem, 'local_queue_save', err, 'pc');
-    setKinderChatFeedbackWarning('수정한 피드백을 기기에 기록하지 못했습니다. [' + code + ']');
-    return;
+  if (wasServerSaved) {
+    // The authoritative server row was verified. Do not rewrite the local queue.
+    window.rememberOlliPhoneQuickNoteVerifiedEdit(updatedItem);
+  } else {
+    try {
+      setTodayFeedbackItemsRaw(nextList);
+    } catch (err) {
+      console.error('퀵노트 피드백 수정 로컬 저장 오류:', err);
+      const code = reportQuicknoteEditSaveFailure(originalItem, 'local_queue_save', err, 'pc');
+      setKinderChatFeedbackWarning('수정한 피드백을 기기에 기록하지 못했습니다. [' + code + ']');
+      return;
+    }
   }
 try { renderTodayFeedbackPage(); } catch(e) {}
   try { updateKinderChatFeedbackBadge(); } catch(e) {}
@@ -1218,13 +1205,23 @@ function confirmKinderChatFeedbackSaveStudentPicker() {
   if (itemId && selectedId) saveTodayFeedbackItem(itemId, null, selectedId);
 }
 
+function cleanupPcQuickNoteFeedbackRetention() {
+  if (typeof window.OlliPcPersonalityRecords?.pruneVerifiedLegacyRecordCaches === 'function') {
+    void window.OlliPcPersonalityRecords.pruneVerifiedLegacyRecordCaches();
+  }
+  if (pruneExpiredKinderChatFeedbackItems()) {
+    try { renderKinderChatFeedbackInbox(); } catch(e) {}
+    try { updateKinderChatFeedbackBadge(); } catch(e) {}
+  }
+}
 if (!window.__kcfInboxRetentionTimer) {
-  window.__kcfInboxRetentionTimer = setInterval(() => {
-    if (typeof pruneExpiredKinderChatFeedbackItems === 'function' && pruneExpiredKinderChatFeedbackItems()) {
-      try { renderKinderChatFeedbackInbox(); } catch(e) {}
-      try { updateKinderChatFeedbackBadge(); } catch(e) {}
-    }
-  }, 15 * 60 * 1000);
+  window.__kcfInboxRetentionTimer = setInterval(cleanupPcQuickNoteFeedbackRetention, 5 * 60 * 1000);
+  window.addEventListener('pageshow', cleanupPcQuickNoteFeedbackRetention);
+  window.addEventListener('online', cleanupPcQuickNoteFeedbackRetention);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') cleanupPcQuickNoteFeedbackRetention();
+  });
+  setTimeout(cleanupPcQuickNoteFeedbackRetention, 0);
 }
 
 

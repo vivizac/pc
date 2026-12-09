@@ -413,21 +413,11 @@ async function saveAttendanceFeedbackSheetItemEdit(itemId, kind = 'feedback', ev
 
   try {
     const patch = { content, updated_at: new Date().toISOString() };
-    const result = await saveOlliData(feature, {
-      academyId,
-      studentId,
-      recordId,
-      data: patch,
-      forceCommon: true
-    });
-    const pending = typeof isOlliPendingCommonSaveResult === 'function' && isOlliPendingCommonSaveResult(result);
-    if (pending || !result || !result.serverSaved || !result.verified) {
-      throw result?.error || new Error(pending
-        ? '서버 저장이 완료되지 않아 수정 내용은 화면에 반영하지 않았어요.'
-        : '기록 수정 서버 저장이 완료되지 않았어요.');
-    }
-
-    const savedRow = result.serverRow || (Array.isArray(result.serverRows) ? result.serverRows[0] : result.serverRows) || null;
+    // Use the same verified server-only edit path as the Quick Note archive.
+    const savedRow = await patchSavedTodayFeedbackItem({
+      savedSourceTable: tableName, savedAcademyId: academyId,
+      savedStudentId: studentId, savedRowId: recordId, savedRow: row
+    }, content);
     item.content = String(savedRow?.content ?? content);
     item.row = { ...row, ...(savedRow || patch), content: String(savedRow?.content ?? content) };
 

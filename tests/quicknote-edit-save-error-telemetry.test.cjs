@@ -72,7 +72,7 @@ for(const [platform,code] of [['mobile',mobile],['pc',pc]]){
       assert.doesNotMatch(body,/setTodayFeedbackItemsRaw\s*\(/);
       assert.match(body,/rememberOlliPhoneQuickNoteVerifiedEdit/);
     } else {
-    assert.match(body,/try\s*\{\s*setTodayFeedbackItemsRaw\(nextList\);\s*\}\s*catch/);
+    assert.match(body,/if \(wasServerSaved\) \{[\s\S]*?window\.rememberOlliPhoneQuickNoteVerifiedEdit\(updatedItem\);[\s\S]*?\} else \{\s*try \{\s*setTodayFeedbackItemsRaw\(nextList\);/);
     }
   });
 }

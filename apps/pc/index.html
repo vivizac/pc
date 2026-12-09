@@ -2109,8 +2109,8 @@
 <script src="olli-data-students.js?v=20261108-stat-only-dashboard-2"></script>
 <script src="olli-student-weekend-badge.js?v=20261102-group-unset-blue-star-1"></script>
 <script src="olli-data-record-list.js?v=20261029-feedback-teacher-school-count-1"></script>
-<script src="olli-data-attendance-feedback.js?v=20261024-historical-month-rpc-1"></script>
-<script src="olli-data-student-operations.js?v=20261108-stat-only-merge-1-dated-lifecycle-20261204-pause-undo-20261204"></script>
+<script src="olli-data-attendance-feedback.js?v=20261024-historical-month-rpc-1-pc-retention-20261208"></script>
+<script src="olli-data-student-operations.js?v=20261108-stat-only-merge-1-dated-lifecycle-20261204-pause-undo-20261204-pc-registration-quota-20261209"></script>
 <script src="olli-data-ui-utils.js"></script>
 <script src="elementary-analysis.js"></script>
 <script src="olli-record-student-picker.js"></script>
@@ -2124,7 +2124,7 @@
 <script src="olli-record-feedback-generation.js?v=20261109-feedback-student-binding-1"></script>
 <script src="olli-record-room-navigation.js"></script>
 <script src="observation-memo-storage-common.js"></script>
-<script src="olli-record-memo-storage.js?v=20261021-guardian-contact-1"></script>
+<script src="olli-record-memo-storage.js?v=20261021-guardian-contact-1-pc-registration-quota-20261209"></script>
 <script src="observation-memo-session-common.js"></script>
 <script src="observation-memo-save-common.js"></script>
 <script src="observation-memo-feedback-clear-common.js"></script>
@@ -2148,7 +2148,8 @@
 <script src="olli-consultation-runtime.js?v=20261203-stable-dashboard-1"></script>
 <script src="olli-student-info-runtime.js?v=20261021-guardian-contact-1"></script>
 <script src="olli-app-startup.js"></script>
-<script src="olli-feedback-runtime.js?v=20261119-quicknote-save-1"></script>
+<script>window.OLLI_MOBILE_FEEDBACK_24H_RETENTION = true; window.OLLI_PC_FEEDBACK_PRESERVE_UNVERIFIED = true;</script>
+<script src="olli-feedback-runtime.js?v=20261119-quicknote-save-1-pc-retention-20261208"></script>
 
 <style>
 #settingsAcademySwitchRow {
@@ -3705,7 +3706,7 @@ setupKinderDirectorAccordion();
   display:block ;
 }
 </style>
-<script id="olli-common-storage-foundation-v1" src="olli-storage-core.js?v=20261024-target-month-save-2"></script>
+<script id="olli-common-storage-foundation-v1" src="olli-storage-core.js?v=20261024-target-month-save-2-pc-registration-quota-20261209"></script>
 <style id="vivizac-ipad-student-memo-controls-fix">
 /* 화면 텍스트 크기 설정: 기본 1.12 / 중간 1.20 / 크게 1.30 */
 :root,
@@ -4689,11 +4690,11 @@ document.addEventListener('DOMContentLoaded', function(){
 <script src="pc-team-talk-material-orders.js?v=20261208-direct-expense-1"></script>
 <script src="pc-shell.js?v=20261109-academy-brand-1"></script>
 <script src="pc-student-management.js?v=20261203-consultation-cutover-1"></script>
-<script src="olli-feedback-photo-storage-common.js"></script>\n<script src="pc-kinder-feedback.js?v=20261118-quicknote-edit-error-1"></script>
+<script src="olli-feedback-photo-storage-common.js"></script>\n<script src="pc-kinder-feedback.js?v=20261118-quicknote-edit-error-1-pc-retention-20261208"></script>
 <script src="pc-note-voice.js?v=20260929-pc-notes-1"></script>
 <script src="pc-kcf-class-mode.js?v=20260929-pc-notes-1"></script>
 <script src="pc-record-editor.js?v=20260929-pc-notes-1"></script>
-<script src="pc-attendance.js?v=20261023-personality-archive-year-1-dated-lifecycle-20261204"></script>
+<script src="pc-attendance.js?v=20261023-personality-archive-year-1-dated-lifecycle-20261204-pc-retention-20261208"></script>
 <script src="pc-trash.js"></script>
 <link rel="stylesheet" href="pc-timetable.css?v=20261130-elementary-scroll-1-split-compact-1-card-colors-20261202-mint-2-white-3-pickup-absence-20261203-elementary-source-white-20261203-dated-lifecycle-20261204-pause-undo-20261204-card-hold-20261205-teacher-work-day-20261207-extra-work-20261208">
 <script>window.__OLLI_MODULAR_TIMETABLE__ = true;</script>

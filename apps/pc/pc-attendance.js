@@ -143,54 +143,96 @@
   function readRecordCache(student) {
     const studentId = String(student?.id || '');
     if (!studentId) return null;
-    const memory = state.recordCache.get(studentId);
-    if (memory?.data) return memory.data;
+    return state.recordCache.get(getRecordCacheStorageKey(studentId))?.data || null;
+  }
+
+  // The old PC record cache is a read-only server snapshot. Keep any legacy
+  // snapshot that cannot be matched completely to a fresh authenticated read.
+  function removeVerifiedLegacyRecordCache(studentId, data, expectedScope) {
+    if (!studentId || !expectedScope || expectedScope === 'unscoped' ||
+        getRecordCacheScope() !== expectedScope) return false;
+    const key = getRecordCacheStorageKey(studentId);
+    if (!Array.isArray(data?.feedbacks) || !Array.isArray(data?.summaries)) return false;
     try {
-      const raw = localStorage.getItem(getRecordCacheStorageKey(studentId));
-      if (!raw) return null;
-      const parsed = JSON.parse(raw);
-      const data = normalizeRecordData(parsed?.data);
-      const entry = { data, fingerprint: parsed?.fingerprint || recordDataFingerprint(data), savedAt: parsed?.savedAt || 0 };
-      state.recordCache.set(studentId, entry);
-      return data;
-    } catch (_) {
-      return null;
-    }
+      const raw = localStorage.getItem(key);
+      if (!raw) return false;
+      const previous = JSON.parse(raw);
+      if (!Array.isArray(previous?.data?.feedbacks) || !Array.isArray(previous?.data?.summaries)) return false;
+      const rowKey = item => {
+        const table = String(item?.sourceTable || item?.row?.source_table || '');
+        const id = String(item?.rowId || item?.row?.id || '');
+        const rowAcademy = String(item?.row?.academy_id || '');
+        const rowStudent = String(item?.row?.student_id || '');
+        if (!['feedbacks','fail_feedbacks','summary_feedbacks'].includes(table) || !id ||
+            (rowAcademy && rowAcademy !== expectedScope) ||
+            (rowStudent && rowStudent !== String(studentId))) return '';
+        return JSON.stringify([table,id,String(item?.content || '')]);
+      };
+      const serverRows = new Set([...data.feedbacks,...data.summaries].map(rowKey).filter(Boolean));
+      const oldRows = [...previous.data.feedbacks,...previous.data.summaries];
+      if (!oldRows.every(item => rowKey(item) && serverRows.has(rowKey(item)))) return false;
+      if (getRecordCacheScope() !== expectedScope || localStorage.getItem(key) !== raw) return false;
+      localStorage.removeItem(key);
+      return localStorage.getItem(key) === null;
+    } catch (_) { return false; }
   }
 
   function rememberRecordCache(student, data) {
     const studentId = String(student?.id || '');
     if (!studentId) return;
+    const scope = getRecordCacheScope();
     const normalized = normalizeRecordData(data);
+    const key = getRecordCacheStorageKey(studentId);
     const entry = { data: normalized, fingerprint: recordDataFingerprint(normalized), savedAt: Date.now() };
-    state.recordCache.set(studentId, entry);
-    try {
-      localStorage.setItem(getRecordCacheStorageKey(studentId), JSON.stringify(entry));
-      const indexKey = getRecordCacheIndexKey();
-      let ids = [];
-      try { ids = JSON.parse(localStorage.getItem(indexKey) || '[]'); } catch (_) {}
-      ids = [studentId, ...ids.filter((id) => String(id) !== studentId)];
-      const evicted = ids.slice(PC_RECORD_CACHE_MAX_STUDENTS);
-      ids = ids.slice(0, PC_RECORD_CACHE_MAX_STUDENTS);
-      localStorage.setItem(indexKey, JSON.stringify(ids));
-      evicted.forEach((id) => {
-        state.recordCache.delete(String(id));
-        localStorage.removeItem(getRecordCacheStorageKey(id));
-      });
-    } catch (_) {}
+    state.recordCache.delete(key);
+    state.recordCache.set(key, entry);
+    while (state.recordCache.size > PC_RECORD_CACHE_MAX_STUDENTS) {
+      state.recordCache.delete(state.recordCache.keys().next().value);
+    }
+    removeVerifiedLegacyRecordCache(studentId, data, scope);
   }
 
   function dropRecordCache(studentId) {
     const id = String(studentId || '');
     if (!id) return;
-    state.recordCache.delete(id);
+    // Invalidate the displayed cache without deleting an unverified legacy snapshot.
+    state.recordCache.delete(getRecordCacheStorageKey(id));
+  }
+
+  const legacyArchiveCheckAt = new Map();
+  let legacyArchiveCheckInFlight = false;
+  async function pruneVerifiedLegacyRecordCaches() {
+    const scope = getRecordCacheScope();
+    if (scope === 'unscoped' || legacyArchiveCheckInFlight ||
+        typeof getAllStudents !== 'function' ||
+        typeof loadAttendanceStudentFeedbackSheetItems !== 'function' ||
+        (typeof navigator !== 'undefined' && navigator.onLine === false)) return 0;
+    let removed = 0;
+    legacyArchiveCheckInFlight = true;
     try {
-      localStorage.removeItem(getRecordCacheStorageKey(id));
-      const indexKey = getRecordCacheIndexKey();
-      let ids = [];
-      try { ids = JSON.parse(localStorage.getItem(indexKey) || '[]'); } catch (_) {}
-      localStorage.setItem(indexKey, JSON.stringify(ids.filter((item) => String(item) !== id)));
-    } catch (_) {}
+      const students = getAllStudents();
+      if (!Array.isArray(students)) return 0;
+      let checked = 0;
+      for (const student of students) {
+        if (scope !== getRecordCacheScope() || checked >= 4) break;
+        const id = String(student?.id || '');
+        if (!id) continue;
+        const key = getRecordCacheStorageKey(id);
+        if (!localStorage.getItem(key)) continue;
+        const now = Date.now();
+        if (now - (legacyArchiveCheckAt.get(key) || 0) < 60 * 60 * 1000) continue;
+        legacyArchiveCheckAt.set(key, now);
+        checked++;
+        try {
+          const fresh = await loadAttendanceStudentFeedbackSheetItems(student);
+          if (scope !== getRecordCacheScope()) break;
+          if (removeVerifiedLegacyRecordCache(id, fresh, scope)) removed++;
+        } catch (_) { /* Incomplete or unauthorized reads must not delete anything. */ }
+      }
+    } catch (_) {
+      // Quota cleanup must never interrupt other PC features.
+    } finally { legacyArchiveCheckInFlight = false; }
+    return removed;
   }
 
   function studentMatchesDay(student, day) {
@@ -715,11 +757,13 @@ function recordModeTabsHtml() {
     }
 
     const token = ++state.loadToken;
+    const requestScope = getRecordCacheScope();
     try {
       const data = typeof loadAttendanceStudentFeedbackSheetItems === 'function'
         ? await loadAttendanceStudentFeedbackSheetItems(student)
-        : { feedbacks: [], summaries: [] };
-      if (token !== state.loadToken || !isPcAttendance()) return;
+        : null;
+      if (token !== state.loadToken || !isPcAttendance() || requestScope !== getRecordCacheScope()) return;
+      if (!data) throw new Error('피드백 서버 조회 기능이 준비되지 않았습니다.');
 
       const fresh = normalizeRecordData(data);
       const cachedFingerprint = cached ? recordDataFingerprint(cached) : '';
@@ -963,7 +1007,7 @@ function recordModeTabsHtml() {
     renderList();
   }
 
-  const api = { studentMatchesDay, renderContext, ensureDetailPanel, open, renderList, filterDivision, filterDay, setSortMode, selectStudent, setRecordMode, selectArchiveMonth, refreshSelected: refreshSelectedRecord, decorateRows, unmountEditor: unmountRecordEditor };
+  const api = { studentMatchesDay, renderContext, ensureDetailPanel, open, renderList, filterDivision, filterDay, setSortMode, selectStudent, setRecordMode, selectArchiveMonth, refreshSelected: refreshSelectedRecord, pruneVerifiedLegacyRecordCaches, decorateRows, unmountEditor: unmountRecordEditor };
   global.OlliPcPersonalityRecords = api;
   global.OlliPcAttendance = api;
   global.pcSelectAttendanceStudent = selectStudent;

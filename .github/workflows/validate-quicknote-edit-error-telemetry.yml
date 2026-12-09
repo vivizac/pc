@@ -7,6 +7,10 @@ on:
       - 'apps/mobile/kinder-feedback.js'
       - 'apps/mobile/olli-student-core.js'
       - 'apps/pc/olli-data-feedback.js'
+      - 'apps/pc/olli-storage-core.js'
+      - 'apps/pc/olli-data-student-operations.js'
+      - 'apps/pc/olli-record-memo-storage.js'
+      - 'tests/pc-student-registration-quota.test.cjs'
       - 'tests/quicknote-initial-save-regression.test.cjs'
       - 'tests/mobile-feedback-local-24h-retention.test.cjs'
       - 'tests/mobile-quicknote-edit-server-first.test.cjs'
@@ -27,6 +31,10 @@ on:
       - 'apps/mobile/kinder-feedback.js'
       - 'apps/mobile/olli-student-core.js'
       - 'apps/pc/olli-data-feedback.js'
+      - 'apps/pc/olli-storage-core.js'
+      - 'apps/pc/olli-data-student-operations.js'
+      - 'apps/pc/olli-record-memo-storage.js'
+      - 'tests/pc-student-registration-quota.test.cjs'
       - 'tests/quicknote-initial-save-regression.test.cjs'
       - 'tests/mobile-feedback-local-24h-retention.test.cjs'
       - 'tests/mobile-quicknote-edit-server-first.test.cjs'
@@ -58,6 +66,10 @@ jobs:
           node --check apps/mobile/kinder-feedback.js
           node --check apps/mobile/olli-student-core.js
           node --check apps/pc/olli-data-feedback.js
+          node --check apps/pc/olli-storage-core.js
+          node --check apps/pc/olli-data-student-operations.js
+          node --check apps/pc/olli-record-memo-storage.js
+          node --check tests/pc-student-registration-quota.test.cjs
           node --check tests/quicknote-initial-save-regression.test.cjs
           node --check tests/mobile-feedback-local-24h-retention.test.cjs
           node --check tests/mobile-quicknote-edit-server-first.test.cjs
@@ -70,7 +82,7 @@ jobs:
           node --check tests/quicknote-edit-save-error-telemetry.test.cjs
       - name: Quick Note error telemetry and existing edit-save validation
         run: |
-          node --test tests/quicknote-edit-save-error-telemetry.test.cjs tests/pc-kinder-feedback-edit-save.test.cjs tests/quicknote-initial-save-regression.test.cjs tests/mobile-feedback-local-24h-retention.test.cjs tests/mobile-quicknote-edit-server-first.test.cjs tests/mobile-quicknote-saved-state-reconciliation.test.cjs apps/mobile/tests/phone-feedback-archive-direct-server-edit.test.cjs tests/observation-feedback-student-binding.test.cjs
+          node --test tests/quicknote-edit-save-error-telemetry.test.cjs tests/pc-kinder-feedback-edit-save.test.cjs tests/quicknote-initial-save-regression.test.cjs tests/mobile-feedback-local-24h-retention.test.cjs tests/mobile-quicknote-edit-server-first.test.cjs tests/mobile-quicknote-saved-state-reconciliation.test.cjs apps/mobile/tests/phone-feedback-archive-direct-server-edit.test.cjs tests/observation-feedback-student-binding.test.cjs tests/pc-student-registration-quota.test.cjs
       - name: Ensure no stale script assets
         run: |
           grep -q 'olli-feedback-runtime.js?v=20261120-edit-server-first-1' apps/mobile/index.html
