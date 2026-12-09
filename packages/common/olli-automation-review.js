@@ -61,6 +61,35 @@
     const node=element('button',text,className); node.type='button';
     node.addEventListener('click',action); return node;
   }
+  function consultationCheck(row,draft) {
+    if(!['request','confirmation'].includes(draft.noticeKind)) {
+      return element('p','변경·취소 알림은 기존 올리 상담 목록에서 해당 예약을 확인해 주세요.','stamp');
+    }
+    const check=element('form',null,'consultation-check');
+    const day=element('input'); day.type='date'; day.name='date'; day.required=true;
+    const time=element('input'); time.type='time'; time.name='time'; time.required=true;
+    const dayLabel=element('label','확인한 상담 날짜'); dayLabel.append(day);
+    const timeLabel=element('label','확인한 상담 시간'); timeLabel.append(time);
+    const submit=element('button','상담 시간 확인'); submit.type='submit';
+    const output=element('p',null,'status'); output.setAttribute('role','status');
+    check.append(dayLabel,timeLabel,submit,output);
+    check.addEventListener('submit',event=>{
+      event.preventDefault();
+      const date=day.value, selectedTime=time.value;
+      run(async context=>{
+        if(key(context)!==viewKey) throw new Error('ACADEMY_CHANGED');
+        const response=await call({
+          operation:'consultation_preview',eventKey:row.event_key,revision:row.revision,date,time:selectedTime,
+        },context);
+        if(day.value!==date || time.value!==selectedTime) return;
+        output.textContent=response.result?.message || '상담 시간을 확인하지 못했어요.';
+      });
+    });
+    const clear=()=>{output.textContent='';};
+    day.addEventListener('input',clear);
+    time.addEventListener('input',clear);
+    return check;
+  }
   function render(rows) {
     items.replaceChildren();
     for(const row of rows) {
@@ -82,6 +111,7 @@
         article.append(list);
       }
       if(row.review_state==='pending'){
+        if(draft.kind==='naver_booking_notice') article.append(consultationCheck(row,draft));
         const actions=element('div',null,'actions');
         const decide=decision=>run(async context => {
           if(key(context)!==viewKey) throw new Error('ACADEMY_CHANGED');

@@ -39,6 +39,26 @@ async function startFixture({port=0,host='127.0.0.1',dbDir='',initialize=true}={
     await db.exec(seed);
     await db.exec(await fs.readFile(path.join(ROOT,'supabase/migrations/20261209081200_olli_automation_review_inbox.sql'),'utf8'));
     await db.exec(await fs.readFile(path.join(ROOT,'supabase/migrations/20261209085000_olli_gmail_notice_checkpoint.sql'),'utf8'));
+    await db.exec(`
+      create schema olli_booking_private;
+      create schema olli_consultation_private;
+      create table public.olli_booking_settings(academy_id uuid primary key,timezone text,weeks int[],
+        weekdays int[],start_time time,end_time time,slot_minutes integer);
+      create table public.olli_booking_blocks(academy_id uuid,block_date date,start_time time,end_time time);
+      create table public.olli_booking_reservations(id uuid primary key,academy_id uuid,status text,
+        start_at timestamptz,end_at timestamptz);
+      create function olli_consultation_private.require_record_access(p_token text,p_academy uuid) returns void
+      language plpgsql as \$\$ begin
+        if not exists(select 1 from public.academy_members m where m.academy_id=p_academy
+          and m.account_id=public.olli_account_id_from_session(p_token) and m.role='owner')
+        then raise exception 'forbidden'; end if;
+      end; \$\$;
+    `);
+    const existing=await fs.readFile(path.join(ROOT,'supabase/migrations/20261027081500_olli_booking_sunday_first_week_numbering.sql'),'utf8');
+    const start=existing.indexOf('CREATE OR REPLACE FUNCTION olli_booking_private.available_slots(');
+    const end=existing.indexOf('$function$;',start)+'$function$;'.length;
+    await db.exec(existing.slice(start,end));
+    await db.exec(await fs.readFile(path.join(ROOT,'supabase/migrations/20261209095500_olli_consultation_review_preview.sql'),'utf8'));
   }
   const originalFetch=globalThis.fetch;
   const originalKey=process.env.SUPABASE_SECRET_KEY;
@@ -74,6 +94,10 @@ async function startFixture({port=0,host='127.0.0.1',dbDir='',initialize=true}={
       const values=k.map(k=>args[k]??null);
       if(values[6]!==null) values[6]=JSON.stringify(values[6]);
       data=(await db.query('select public.olli_automation_review_inbox($1,$2,$3,$4,$5,$6,$7,$8) as result',values)).rows[0].result;
+    } else if(rpc==='olli_consultation_review_preview') {
+      const argsInOrder=['p_session_token','p_academy_id','p_event_key','p_revision','p_date','p_time','p_reservation_id'];
+      data=(await db.query('select public.olli_consultation_review_preview($1,$2,$3,$4,$5,$6,$7) as result',
+        argsInOrder.map(k=>args[k]??null))).rows[0].result;
     } else if(rpc==='olli_gmail_notice_checkpoint') {
       const values=['p_session_token','p_academy_id','p_source_key','p_action','p_lease_id','p_next_token','p_idle'].map(k=>args[k]??null);
       data=(await db.query('select public.olli_gmail_notice_checkpoint($1,$2,$3,$4,$5,$6,$7) as result',values)).rows[0].result;

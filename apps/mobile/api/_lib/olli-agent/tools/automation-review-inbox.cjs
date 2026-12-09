@@ -3,6 +3,7 @@
 const { createHash } = require('node:crypto');
 const { callSupabaseRpc } = require('../supabase-rpc.cjs');
 const { previewMakeupRequest } = require('./makeup-automation-preview.cjs');
+const { consultationReviewPreview } = require('./consultation-review-preview.cjs');
 
 function digest(input) {
   return createHash('sha256').update(input).digest('hex');
@@ -48,6 +49,9 @@ async function automationReviewInbox({
     p_academy_id:requestContext.academyId,
   };
   let result;
+  if (body.operation === 'consultation_preview') {
+    return consultationReviewPreview({requestContext,body,callRpc});
+  }
   if (body.operation === 'list') {
     result = await callRpc('olli_automation_review_inbox',{ ...args, p_action:'list' });
   } else if (body.operation === 'prepare') {
