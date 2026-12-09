@@ -80,3 +80,14 @@ test('reserved move cards keep configured student columns without stretching acr
   assert.ok(fs.readFileSync('apps/pc/index.html', 'utf8').includes('pc-timetable.css?v=20261130-elementary-scroll-1'));
 });
 
+
+
+test('iPad expanded timetable stays two columns while desktop expansion keeps three', () => {
+  const tablet = '(min-width:700px) and (max-width:1400px) and (hover:none) and (pointer:coarse)';
+  const rule = 'body.olliPcSidebarCollapsed #recordRoomScreen .olliTtSection';
+  assert.ok(css.includes('@media ' + tablet + ' {\n  ' + rule + ' { --olli-tt-student-columns:2; }\n}'));
+  assert.ok(css.includes('@media not all and ' + tablet + ' {\n  ' + rule + ' { --olli-tt-student-columns:3; }\n}'));
+  assert.equal(css.split(rule).length - 1, 2);
+  assert.ok(css.includes('#recordRoomScreen .olliTtSection.threeStudentColumns { --olli-tt-student-columns:3; }'));
+  assert.ok(fs.readFileSync('apps/pc/index.html', 'utf8').includes('-ipad-two-columns-20261209"'));
+});
