@@ -931,9 +931,24 @@
       const token = AcademyContext.captureToken();
       const clientMutationId = data.clientMutationId || createId('mutation');
       const payload = cloneValue(data.data);
-      const localEnvelope = spec.local.enabled
-        ? LocalStore.write(feature, identity, payload, { clientMutationId, syncStatus: spec.persistence === 'local_only' ? 'synced' : 'pending' })
-        : null;
+      // Only verified PC student registration opts into quota-independent server saving.
+      // Other features (especially observation drafts and sync) retain their original path.
+      const allowLocalQuotaFailure = spec.feature === 'student_profile' &&
+        spec.persistence === 'server_source' && data.allowServerWithoutLocal === true;
+      const isLocalQuotaError = error => error?.name === 'QuotaExceededError' ||
+        error?.name === 'NS_ERROR_DOM_QUOTA_REACHED' || error?.code === 22 ||
+        error?.code === 1014 || /exceeded the quota|quota has been exceeded|quota exceeded/i.test(String(error?.message || ''));
+      let localEnvelope = null;
+      let localSaveError = null;
+      let queueCleanupError = null;
+      if (spec.local.enabled) {
+        try {
+          localEnvelope = LocalStore.write(feature, identity, payload, { clientMutationId, syncStatus: spec.persistence === 'local_only' ? 'synced' : 'pending' });
+        } catch (error) {
+          if (!allowLocalQuotaFailure || !isLocalQuotaError(error)) throw error;
+          localSaveError = error;
+        }
+      }
 
       if (spec.persistence === 'local_only') {
         return { ok: true, localSaved: true, serverSaved: false, verified: true, pending: false, feature: spec.feature, clientMutationId };
@@ -949,22 +964,46 @@
         const verified = (spec.verification && spec.verification.mode === 'custom_returned_row')
           ? ServerAdapter.verifyReturnedRow(spec, identity, payload || {}, rows)
           : await ServerAdapter.verify(spec, identity, payload || {});
-        clearMatchingQueue(spec, identity);
+        if (!AcademyContext.isTokenCurrent(token)) {
+          const error = new Error('이전 학원의 늦은 서버 응답입니다.');
+          error.code = 'STALE_ACADEMY_RESPONSE';
+          throw error;
+        }
+        if (allowLocalQuotaFailure && (!verified?.verified || !verified?.row)) {
+          const error = new Error('학생정보 서버 저장 결과를 확인하지 못했습니다.');
+          error.code = 'SERVER_VERIFY_FAILED';
+          throw error;
+        }
+        try {
+          clearMatchingQueue(spec, identity);
+        } catch (error) {
+          if (!allowLocalQuotaFailure) throw error;
+          queueCleanupError = error;
+        }
+        let localSaved = false;
         if (spec.local.enabled) {
           const syncedPayload = (spec.verification && spec.verification.mode === 'custom_returned_row' && verified && verified.row && payload && typeof payload === 'object' && !Array.isArray(payload))
             ? Object.assign({}, payload, verified.row)
             : payload;
-          LocalStore.write(feature, identity, syncedPayload, {
-            clientMutationId,
-            syncStatus: 'synced',
-            lastSyncedAt: nowIso(),
-            retryCount: 0,
-            localUpdatedAt: localEnvelope && localEnvelope.local_updated_at
-          });
+          try {
+            LocalStore.write(feature, identity, syncedPayload, {
+              clientMutationId,
+              syncStatus: 'synced',
+              lastSyncedAt: nowIso(),
+              retryCount: 0,
+              localUpdatedAt: localEnvelope && localEnvelope.local_updated_at
+            });
+            localSaved = true;
+            localSaveError = null;
+          } catch (error) {
+            if (!allowLocalQuotaFailure) throw error;
+            localSaveError = error;
+          }
         }
         return {
           ok: true,
-          localSaved: !!spec.local.enabled,
+          localSaved,
+          ...(allowLocalQuotaFailure ? { localSaveError, queueCleanupError } : {}),
           serverSaved: true,
           verified: true,
           pending: false,
@@ -978,7 +1017,11 @@
         };
       } catch (error) {
         const errorCode = classifyError(error);
-        if (!data.suppressQueue) SyncQueue.enqueue({
+        let queued = false;
+        let queueError = null;
+        try {
+          if (!data.suppressQueue) {
+            SyncQueue.enqueue({
           feature: spec.feature,
           operation: (spec.server && spec.server.operation) || 'update',
           academy_id: identity.academyId,
@@ -994,8 +1037,15 @@
           error_code: errorCode,
           error_message: String(error && (error.message || error) || ''),
           context_version: token.contextVersion
-        }, { coalesce: spec.persistence !== 'append_only_server' });
-        Diagnostics.record({
+            }, { coalesce: spec.persistence !== 'append_only_server' });
+            queued = true;
+          }
+        } catch (enqueueError) {
+          if (!allowLocalQuotaFailure) throw enqueueError;
+          queueError = enqueueError;
+        }
+        try {
+          Diagnostics.record({
           feature: spec.feature,
           resource: spec.server && spec.server.table,
           operation: 'save',
@@ -1003,14 +1053,18 @@
           student_id: identity.studentId || null,
           error_code: errorCode,
           error_message: String(error && (error.message || error) || '')
-        });
+          });
+        } catch (diagnosticsError) {
+          if (!allowLocalQuotaFailure) throw diagnosticsError;
+        }
         return {
-          ok: !!spec.local.enabled,
-          localSaved: !!spec.local.enabled,
+          ok: allowLocalQuotaFailure ? !!localEnvelope : !!spec.local.enabled,
+          localSaved: allowLocalQuotaFailure ? !!localEnvelope : !!spec.local.enabled,
+          ...(allowLocalQuotaFailure ? { localSaveError, queueError } : {}),
           serverSaved: false,
           verified: false,
-          pending: true,
-          queued: true,
+          pending: allowLocalQuotaFailure ? queued : true,
+          queued: allowLocalQuotaFailure ? queued : true,
           feature: spec.feature,
           academyId: identity.academyId || null,
           studentId: identity.studentId || null,
