@@ -40,8 +40,10 @@ async function startFixture({port=0,host='127.0.0.1'}={}){
   const originalFetch=globalThis.fetch;
   const originalKey=process.env.SUPABASE_SECRET_KEY;
   const previousFlag=process.env.OLLI_AUTOMATION_REVIEW_ENABLED;
+  const previousAcademies=process.env.OLLI_AUTOMATION_REVIEW_ACADEMY_IDS;
   process.env.SUPABASE_SECRET_KEY='synthetic-local-key';
   process.env.OLLI_AUTOMATION_REVIEW_ENABLED='1';
+  process.env.OLLI_AUTOMATION_REVIEW_ACADEMY_IDS=A+','+B;
   const reads=new Map();
   globalThis.fetch=async (url,opts)=>{
     if(!String(url).startsWith('https://fvkxipjwgeyosgnfhdnx.supabase.co/rest/v1/rpc/')){
@@ -107,6 +109,7 @@ async function startFixture({port=0,host='127.0.0.1'}={}){
     globalThis.fetch=originalFetch;
     restore('SUPABASE_SECRET_KEY',originalKey);
     restore('OLLI_AUTOMATION_REVIEW_ENABLED',previousFlag);
+    restore('OLLI_AUTOMATION_REVIEW_ACADEMY_IDS',previousAcademies);
     await db.close();
   }};
 }

@@ -4,6 +4,7 @@ const test=require('node:test');
 const {startFixture,USER,B}=require('./fixtures/olli-automation-review-fixture.cjs');
 
 test('Olli review pilot checks availability, keeps revisions idempotent and restricts review to the academy',async t=>{
+  t.mock.method(Date,'now',()=>Date.parse('2026-12-09T12:00:00Z'));
   const fixture=await startFixture();
   t.after(()=>fixture.close());
   const request={division:'kinder',date:'2027-05-04',originalText:'never persist parent message'};
@@ -41,8 +42,11 @@ test('Olli review pilot checks availability, keeps revisions idempotent and rest
     has_function_privilege('service_role',
     'public.olli_automation_review_inbox(text,uuid,text,text,integer,text,jsonb,text)','EXECUTE') as server`);
   assert.deepEqual(grants.rows,[{browser:false,server:true}]);
-  delete process.env.OLLI_AUTOMATION_REVIEW_ENABLED;
   const before=new Map(fixture.reads);
+  process.env.OLLI_AUTOMATION_REVIEW_ACADEMY_IDS=USER.academyId;
+  assert.equal((await fixture.request({operation:'list'},outsider)).status,404);
+  assert.deepEqual(fixture.reads,before);
+  delete process.env.OLLI_AUTOMATION_REVIEW_ENABLED;
   const off=await fixture.request({operation:'list'});
   assert.equal(off.status,404);
   assert.deepEqual(fixture.reads,before);

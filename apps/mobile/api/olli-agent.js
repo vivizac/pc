@@ -41,7 +41,10 @@ export default async function handler(req, res) {
 
     if (mode==='automation_review') {
       res.setHeader('Cache-Control','no-store, private');
-      if(process.env.OLLI_AUTOMATION_REVIEW_ENABLED!=='1') {
+      const allowedAcademies=String(process.env.OLLI_AUTOMATION_REVIEW_ACADEMY_IDS || '').split(',')
+        .map(id=>id.trim()).filter(id=>/^[a-f0-9-]{36}$/i.test(id));
+      const requestedAcademy=safeText(body.academyId || body.academy_id,120);
+      if(process.env.OLLI_AUTOMATION_REVIEW_ENABLED!=='1' || !allowedAcademies.includes(requestedAcademy)) {
         return res.status(404).json({ok:false,code:'AUTOMATION_REVIEW_DISABLED'});
       }
       const contextModule=await import('./_lib/olli-agent/request-context.cjs');
