@@ -10,6 +10,8 @@ on:
       - 'apps/mobile/api/_lib/olli-agent/tools/waitlist-update-prepare-tools.cjs'
       - 'apps/mobile/api/_lib/olli-agent/tools/waitlist-cancel-prepare-tools.cjs'
       - 'apps/mobile/api/_lib/olli-agent/tools/timetable-read-tools.cjs'
+      - 'apps/mobile/api/_lib/olli-agent/tools/availability-tools.cjs'
+      - 'apps/mobile/api/_lib/olli-agent/tools/recurring-availability.cjs'
       - 'apps/mobile/api/_lib/olli-agent/tools/schedule-tools.cjs'
       - 'apps/mobile/api/_lib/olli-agent/tools/attendance-tools.cjs'
       - 'apps/mobile/api/_lib/olli-agent/tools/pickup-tools.cjs'
@@ -18,6 +20,7 @@ on:
       - 'apps/mobile/olli-talk-beta.js'
       - 'apps/mobile/tests/olli-agent-guest-waitlist-contract.test.cjs'
       - 'apps/mobile/tests/olli-agent-timetable-read-production-contract.test.cjs'
+      - 'apps/mobile/tests/olli-agent-recurring-availability.test.cjs'
       - 'apps/pc/tests/team-talk-timetable-read-agent-bridge.test.cjs'
       - 'apps/mobile/tests/team-talk-timetable-read-agent-bridge.test.cjs'
       - '.github/workflows/validate-timetable-read-guest-waitlist-agent.yml'
@@ -56,7 +59,7 @@ jobs:
           node --test tests/olli-agent-waitlist-update-prepare-tool.test.cjs
       - name: Validate timetable read server
         working-directory: apps/mobile
-        run: node --test tests/olli-agent-timetable-read-production-contract.test.cjs
+        run: node --test tests/olli-agent-timetable-read-production-contract.test.cjs tests/olli-agent-recurring-availability.test.cjs
       - name: Validate timetable read PC bridge
         working-directory: apps/pc
         run: node --test tests/team-talk-timetable-read-agent-bridge.test.cjs
