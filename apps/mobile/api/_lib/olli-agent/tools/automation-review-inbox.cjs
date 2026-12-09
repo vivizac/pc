@@ -4,6 +4,7 @@ const { createHash } = require('node:crypto');
 const { callSupabaseRpc } = require('../supabase-rpc.cjs');
 const { previewMakeupRequest,previewTrialRequest } = require('./makeup-automation-preview.cjs');
 const { consultationReviewPreview } = require('./consultation-review-preview.cjs');
+const { normalizeDateRange } = require('./availability-tools.cjs');
 const { previewRegularMove } = require('./regular-move-review-preview.cjs');
 
 function digest(input) {
@@ -53,7 +54,21 @@ async function automationReviewInbox({
   if (body.operation === 'consultation_preview') {
     return consultationReviewPreview({requestContext,body,callRpc});
   }
-  if (body.operation === 'list') {
+  if (body.operation === 'source_check') {
+    if(source!=='operator_preview') throw invalid('FORBIDDEN',403);
+    if(typeof body.eventKey!=='string'||!/^[a-f0-9]{64}$/.test(body.eventKey)||
+      !validRevision(body.revision)||typeof body.studentName!=='string'||
+      !body.studentName.trim()||body.studentName.length>80||
+      (body.enrollmentId!=null && (typeof body.enrollmentId!=='string'||
+        !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(body.enrollmentId)))) throw invalid('INVALID_REQUEST');
+    let date;
+    try { date=normalizeDateRange(body.sourceDate,body.sourceDate).startDate; }
+    catch (_) { throw invalid('INVALID_REQUEST'); }
+    result=await callRpc('olli_automation_source_check',{
+      ...args,p_event_key:body.eventKey,p_revision:body.revision,p_student_name:body.studentName.trim(),
+      p_source_date:date,p_enrollment_id:body.enrollmentId??null,
+    });
+  } else if (body.operation === 'list') {
     result = await callRpc('olli_automation_review_inbox',{ ...args, p_action:'list' });
   } else if (['prepare','prepare_trial','prepare_move'].includes(body.operation)) {
     const isTrial=body.operation==='prepare_trial';
@@ -73,7 +88,10 @@ async function automationReviewInbox({
       result = await callRpc('olli_automation_review_inbox',{
         ...eventArgs, p_action:'save',
         // No original message, student information, or execution authority is persisted.
-        p_draft:{ ...preview, source },
+        p_draft:{ ...preview, source,
+          ...(!isTrial?{division:request.division}:{}),
+          ...(isMove && preview.checkedThrough && request.date ? {moveStart:request.date}:{}),
+        },
       });
     }
   } else if (body.operation === 'review') {

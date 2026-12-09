@@ -25,6 +25,8 @@ on:
       - 'tests/olli-automation-release-rehearsal.test.cjs'
       - 'tests/olli-trial-review-preview.test.cjs'
       - 'tests/olli-regular-move-review-preview.test.cjs'
+      - 'tests/olli-automation-source-check.test.cjs'
+      - 'supabase/migrations/*_olli_automation_source_check.sql'
       - 'tests/fixtures/olli-automation-review-fixture.cjs'
       - '.github/workflows/validate-automation-review-inbox.yml'
 
@@ -47,6 +49,6 @@ jobs:
           OLLI_AGENT_PERF_LOGS: '0'
         run: |
           node --check packages/common/olli-automation-review.js
-          node --test tests/olli-automation-review-inbox.test.cjs tests/olli-gmail-naver-intake.test.cjs tests/olli-gmail-notice-checkpoint.test.cjs tests/olli-gmail-naver-history.test.cjs tests/olli-consultation-review-preview.test.cjs tests/olli-automation-release-rehearsal.test.cjs tests/olli-trial-review-preview.test.cjs tests/olli-regular-move-review-preview.test.cjs \
+          node --test tests/olli-automation-review-inbox.test.cjs tests/olli-gmail-naver-intake.test.cjs tests/olli-gmail-notice-checkpoint.test.cjs tests/olli-gmail-naver-history.test.cjs tests/olli-consultation-review-preview.test.cjs tests/olli-automation-release-rehearsal.test.cjs tests/olli-trial-review-preview.test.cjs tests/olli-regular-move-review-preview.test.cjs tests/olli-automation-source-check.test.cjs \
             apps/mobile/tests/olli-agent-automation-availability.test.cjs \
             apps/mobile/tests/olli-agent-makeup-automation-preview.test.cjs

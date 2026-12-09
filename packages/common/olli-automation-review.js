@@ -90,6 +90,52 @@
     time.addEventListener('input',clear);
     return check;
   }
+  function sourceCheck(row,draft) {
+    const check=element('form',null,'consultation-check');
+    const name=element('input'); name.type='text'; name.maxLength=80; name.required=true;
+    name.autocomplete='off';
+    const day=element('input'); day.type='date'; day.required=true;
+    const nameLabel=element('label','직원이 확인한 재원생 이름'); nameLabel.append(name);
+    const dayLabel=element('label',draft.kind==='regular_move_preview'?'이동 시작일 전후 6일 이내 기존 수업 날짜':'원래 수업 날짜');
+    dayLabel.append(day);
+    const submit=element('button','기존 수업 찾기'); submit.type='submit';
+    const choices=element('div',null,'actions');
+    const output=element('p',null,'status'); output.setAttribute('role','status');
+    check.append(nameLabel,dayLabel,submit,choices,output);
+    const messages={
+      selection_required:'학생이 맞는지 직접 확인하고 원래 수업을 선택해 주세요. 같은 이름과 같은 시간·반으로 구분할 수 없는 수업은 표시하지 않습니다.',
+      source_verified:'선택한 학생의 기존 정규수업을 확인했어요. 보강 가능 여부나 이동 확정이 아니며 어떤 일정도 바꾸지 않았습니다.',
+      source_unverified:'기존 수업을 하나로 확인하지 못했어요. 동명이인, 수업 날짜 또는 학생 상태를 직접 확인해 주세요.',
+      too_many_matches:'구분할 수 있는 수업이 너무 많아요. 올리 학생 시간표에서 직접 확인해 주세요.',
+      invalid_source:'기존 수업 날짜와 이름을 다시 확인해 주세요.',
+      division_required:'이 초안에 수업 구분이 없어요. 필요하면 새 초안을 만들어 주세요.',
+      move_start_required:'정규 이동 시작일과 자리 후보를 먼저 확인해 주세요.',
+      move_source_date_required:'이동 시작일 전후 6일 안의 기존 수업 날짜를 선택해 주세요.',
+    };
+    const clear=()=>{output.textContent='';choices.replaceChildren();};
+    const verify=(studentName,sourceDate,enrollmentId=null)=>run(async context=>{
+      clear();
+      if(key(context)!==viewKey) throw new Error('ACADEMY_CHANGED');
+      const result=await call({operation:'source_check',eventKey:row.event_key,revision:row.revision,
+        studentName,sourceDate,enrollmentId},context);
+      if(name.value!==studentName||day.value!==sourceDate) return;
+      output.textContent=messages[result.outcome] || '기존 수업을 확인하지 못했어요.';
+      if(result.outcome==='selection_required' && Array.isArray(result.choices)){
+        for(const option of result.choices){
+          choices.append(button(option.timeLabel+' '+option.classGroup+'반 선택',
+            ()=>verify(studentName,sourceDate,option.enrollmentId)));
+        }
+      }
+      if(result.outcome==='source_verified') name.value='';
+    });
+    check.addEventListener('submit',event=>{
+      event.preventDefault();
+      verify(name.value,day.value);
+    });
+    name.addEventListener('input',clear);
+    day.addEventListener('input',clear);
+    return check;
+  }
   function render(rows) {
     items.replaceChildren();
     for(const row of rows) {
@@ -112,6 +158,7 @@
       }
       if(row.review_state==='pending'){
         if(draft.kind==='naver_booking_notice') article.append(consultationCheck(row,draft));
+        if(['makeup_preview','regular_move_preview'].includes(draft.kind)) article.append(sourceCheck(row,draft));
         const actions=element('div',null,'actions');
         const decide=decision=>run(async context => {
           if(key(context)!==viewKey) throw new Error('ACADEMY_CHANGED');

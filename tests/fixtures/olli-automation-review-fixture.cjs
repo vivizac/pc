@@ -41,6 +41,16 @@ async function startFixture({port=0,host='127.0.0.1',dbDir='',initialize=true}={
     await db.exec(await fs.readFile(path.join(ROOT,'supabase/migrations/20261209081200_olli_automation_review_inbox.sql'),'utf8'));
     await db.exec(await fs.readFile(path.join(ROOT,'supabase/migrations/20261209085000_olli_gmail_notice_checkpoint.sql'),'utf8'));
     await db.exec(`
+      create table public.students(id uuid primary key,academy_id uuid,name text,division text,status text,
+        is_deleted boolean default false,is_stat_only boolean default false,paused_at timestamptz,
+        withdrawn_at timestamptz,status_changed_at timestamptz);
+      create table public.olli_schedule_enrollments(id uuid primary key,academy_id uuid,student_id uuid,
+        weekday integer,time_slot integer,class_group text,status text,effective_from date,effective_to date);
+      create table private.olli_student_lifecycle_requests(academy_id uuid,student_id uuid,
+        state text,effective_date date,applied_at timestamptz,target_status text,
+        expected_status text,expected_paused_at timestamptz);
+      create function private.olli_schedule_timetable_mode(uuid) returns text language sql stable as
+        \$\$select 'half_hour'::text\$\$;
       create schema olli_booking_private;
       create schema olli_consultation_private;
       create table public.olli_booking_settings(academy_id uuid primary key,timezone text,weeks int[],
@@ -60,6 +70,17 @@ async function startFixture({port=0,host='127.0.0.1',dbDir='',initialize=true}={
     const end=existing.indexOf('$function$;',start)+'$function$;'.length;
     await db.exec(existing.slice(start,end));
     await db.exec(await fs.readFile(path.join(ROOT,'supabase/migrations/20261209095500_olli_consultation_review_preview.sql'),'utf8'));
+    for(const [filename,functionName,endMark] of [
+      ['20261001083000_team_chat_pickup_completion_label.sql','private.olli_schedule_time_slot_label','$$;'],
+      ['20261204073246_dated_student_lifecycle.sql','private.olli_student_lifecycle_at_date','$$;'],
+    ]){
+      const input=await fs.readFile(path.join(ROOT,'supabase/migrations',filename),'utf8');
+      const head=input.indexOf('function '+functionName+'(');
+      const begin=input.lastIndexOf('create ',head);
+      const finish=input.indexOf(endMark,head)+endMark.length;
+      await db.exec(input.slice(begin,finish));
+    }
+    await db.exec(await fs.readFile(path.join(ROOT,'supabase/migrations/20261209113000_olli_automation_source_check.sql'),'utf8'));
   }
   const originalFetch=globalThis.fetch;
   const originalKey=process.env.SUPABASE_SECRET_KEY;
@@ -111,6 +132,11 @@ async function startFixture({port=0,host='127.0.0.1',dbDir='',initialize=true}={
       const values=k.map(k=>args[k]??null);
       if(values[6]!==null) values[6]=JSON.stringify(values[6]);
       data=(await db.query('select public.olli_automation_review_inbox($1,$2,$3,$4,$5,$6,$7,$8) as result',values)).rows[0].result;
+    } else if(rpc==='olli_automation_source_check') {
+      const values=['p_session_token','p_academy_id','p_event_key','p_revision','p_student_name','p_source_date',
+        'p_enrollment_id'].map(k=>args[k]??null);
+      data=(await db.query('select public.olli_automation_source_check($1,$2,$3,$4,$5,$6,$7) as result',
+        values)).rows[0].result;
     } else if(rpc==='olli_consultation_review_preview') {
       const argsInOrder=['p_session_token','p_academy_id','p_event_key','p_revision','p_date','p_time','p_reservation_id'];
       data=(await db.query('select public.olli_consultation_review_preview($1,$2,$3,$4,$5,$6,$7) as result',
