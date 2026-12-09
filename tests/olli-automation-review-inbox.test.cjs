@@ -42,6 +42,30 @@ test('Olli review pilot checks availability, keeps revisions idempotent and rest
     has_function_privilege('service_role',
     'public.olli_automation_review_inbox(text,uuid,text,text,integer,text,jsonb,text)','EXECUTE') as server`);
   assert.deepEqual(grants.rows,[{browser:false,server:true}]);
+  const {runMakeupInboxBatch}=require('../apps/mobile/api/_lib/olli-agent/tools/makeup-inbox-batch.cjs');
+  const backgroundContext={...USER,memberRole:'owner'};
+  const readEvents=async ({academyId,limit})=>{
+    assert.equal(academyId,USER.academyId);
+    assert.equal(limit,25);
+    return [
+      {academyId,id:'test-inquiry-0001',revision:1,kind:'makeup',request},
+      {academyId:B,id:'other-inquiry-0001',revision:1,kind:'makeup',request},
+    ];
+  };
+  for(let run=0;run<2;run++){
+    assert.deepEqual(await runMakeupInboxBatch({requestContext:backgroundContext,readEvents}),
+      {status:'complete',handled:1,skipped:1,retryRequired:false});
+  }
+  const backgroundList=await fixture.request({operation:'list'});
+  assert.equal(backgroundList.body.items.length,2);
+  const staged=backgroundList.body.items.find(row=>row.draft.source==='inbox_readonly');
+  assert.equal(staged.review_state,'pending');
+  assert.equal(staged.draft.booked,false);
+  assert.equal(staged.draft.sent,false);
+  assert.equal((await runMakeupInboxBatch({requestContext:backgroundContext,
+    readEvents:()=>assert.fail('paused poll must not read'),isPaused:()=>true})).status,'paused');
+  assert.equal((await runMakeupInboxBatch({requestContext:backgroundContext,
+    readEvents:()=>{throw new Error('private provider error');}})).status,'source_unavailable');
   const before=new Map(fixture.reads);
   process.env.OLLI_AUTOMATION_REVIEW_ACADEMY_IDS=USER.academyId;
   assert.equal((await fixture.request({operation:'list'},outsider)).status,404);

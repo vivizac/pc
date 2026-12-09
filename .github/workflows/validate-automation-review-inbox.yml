@@ -5,6 +5,7 @@ on:
     paths:
       - 'apps/mobile/api/olli-agent.js'
       - 'apps/mobile/api/_lib/olli-agent/tools/*automation*.cjs'
+      - 'apps/mobile/api/_lib/olli-agent/tools/makeup-inbox-batch.cjs'
       - 'packages/common/olli-automation-review.*'
       - 'packages/common/*runtime-manifest.json'
       - 'supabase/migrations/*_olli_automation_review_inbox.sql'

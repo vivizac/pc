@@ -38,9 +38,11 @@ function httpCode(code) {
 // Internal staff review only. No external connector can use this route directly.
 async function automationReviewInbox({
   requestContext, body, callRpc = callSupabaseRpc, createPreview = previewMakeupRequest,
+  source = 'operator_preview',
 }) {
   if (!requestContext?.academyId || !requestContext?.sessionToken ||
       !['owner','manager'].includes(requestContext.memberRole)) throw invalid('FORBIDDEN',403);
+  if (!['operator_preview','inbox_readonly'].includes(source)) throw invalid('INVALID_SOURCE');
   const args = {
     p_session_token:requestContext.sessionToken,
     p_academy_id:requestContext.academyId,
@@ -53,7 +55,7 @@ async function automationReviewInbox({
         !validRevision(body.revision)) throw invalid('INVALID_EVENT');
     const request = normalizedRequest(body.request);
     const eventArgs = {
-      ...args, p_event_key:digest('operator_preview:'+body.eventId),
+      ...args, p_event_key:digest(source+':'+body.eventId),
       p_revision:body.revision, p_fingerprint:digest(JSON.stringify(request)),
     };
     const existing = await callRpc('olli_automation_review_inbox',{ ...eventArgs, p_action:'lookup' });
@@ -64,7 +66,7 @@ async function automationReviewInbox({
       result = await callRpc('olli_automation_review_inbox',{
         ...eventArgs, p_action:'save',
         // No original message, student information, or execution authority is persisted.
-        p_draft:{ source:'operator_preview', ...preview },
+        p_draft:{ ...preview, source },
       });
     }
   } else if (body.operation === 'review') {
