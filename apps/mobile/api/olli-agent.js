@@ -41,17 +41,15 @@ export default async function handler(req, res) {
 
     if (mode==='automation_review') {
       res.setHeader('Cache-Control','no-store, private');
-      const allowedAcademies=String(process.env.OLLI_AUTOMATION_REVIEW_ACADEMY_IDS || '').split(',')
-        .map(id=>id.trim()).filter(id=>/^[a-f0-9-]{36}$/i.test(id));
       const requestedAcademy=safeText(body.academyId || body.academy_id,120);
-      if(process.env.OLLI_AUTOMATION_REVIEW_ENABLED!=='1' || !allowedAcademies.includes(requestedAcademy)) {
-        return res.status(404).json({ok:false,code:'AUTOMATION_REVIEW_DISABLED'});
-      }
+      const {createAutomationPreviewRpc}=await import('./_lib/olli-agent/automation-preview-rpc.cjs');
+      const callRpc=createAutomationPreviewRpc({academyId:requestedAcademy});
+      if(!callRpc) return res.status(404).json({ok:false,code:'AUTOMATION_REVIEW_DISABLED'});
       const contextModule=await import('./_lib/olli-agent/request-context.cjs');
       try {
-        const requestContext=await contextModule.loadOlliAgentRequestContext(body);
+        const requestContext=await contextModule.loadOlliAgentRequestContext(body,{callRpc});
         const {automationReviewInbox}=await import('./_lib/olli-agent/tools/automation-review-inbox.cjs');
-        return res.status(200).json(await automationReviewInbox({requestContext,body}));
+        return res.status(200).json(await automationReviewInbox({requestContext,body,callRpc}));
       } catch(error) {
         const known=['INVALID_REQUEST','INVALID_EVENT','INVALID_REVIEW','INVALID_OPERATION','FORBIDDEN',
           'EVENT_CONFLICT','STALE_REVIEW','INBOX_UNAVAILABLE','OLLI_AGENT_CONTEXT_REQUIRED',

@@ -10,6 +10,7 @@ const OWNER='00000000-0000-4000-8000-000000000010';
 const OTHER='00000000-0000-4000-8000-000000000011';
 const TEACHER='00000000-0000-4000-8000-000000000012';
 const USER={academyId:A,sessionToken:'synthetic-owner-token'};
+const TEST_DB_URL='https://isolatedollifake.supabase.co';
 const catalog={
   [USER.sessionToken]:{role:'owner',academyId:A,id:OWNER},
   'synthetic-other-token':{role:'owner',academyId:B,id:OTHER},
@@ -64,14 +65,23 @@ async function startFixture({port=0,host='127.0.0.1',dbDir='',initialize=true}={
   const originalKey=process.env.SUPABASE_SECRET_KEY;
   const previousFlag=process.env.OLLI_AUTOMATION_REVIEW_ENABLED;
   const previousAcademies=process.env.OLLI_AUTOMATION_REVIEW_ACADEMY_IDS;
+  const previousVercel=process.env.VERCEL_ENV;
+  const previousPreviewUrl=process.env.OLLI_AUTOMATION_REVIEW_SUPABASE_URL;
+  const previousPreviewKey=process.env.OLLI_AUTOMATION_REVIEW_SUPABASE_KEY;
+  process.env.VERCEL_ENV='preview';
+  process.env.OLLI_AUTOMATION_REVIEW_SUPABASE_URL=TEST_DB_URL;
+  process.env.OLLI_AUTOMATION_REVIEW_SUPABASE_KEY='sb_secret_synthetic-preview-key';
   process.env.SUPABASE_SECRET_KEY='synthetic-local-key';
   process.env.OLLI_AUTOMATION_REVIEW_ENABLED='1';
   process.env.OLLI_AUTOMATION_REVIEW_ACADEMY_IDS=A+','+B;
   const reads=new Map();
+  const origins=[];
   globalThis.fetch=async (url,opts)=>{
-    if(!String(url).startsWith('https://fvkxipjwgeyosgnfhdnx.supabase.co/rest/v1/rpc/')){
+    if(!String(url).startsWith('https://fvkxipjwgeyosgnfhdnx.supabase.co/rest/v1/rpc/') &&
+      !String(url).startsWith(TEST_DB_URL+'/rest/v1/rpc/')){
       throw new Error('Unexpected server request from test harness');
     }
+    origins.push(new URL(url).origin);
     const rpc=String(url).split('/').at(-1);
     const args=JSON.parse(opts.body);
     reads.set(rpc,(reads.get(rpc)||0)+1);
@@ -102,7 +112,7 @@ async function startFixture({port=0,host='127.0.0.1',dbDir='',initialize=true}={
       const values=['p_session_token','p_academy_id','p_source_key','p_action','p_lease_id','p_next_token','p_idle'].map(k=>args[k]??null);
       data=(await db.query('select public.olli_gmail_notice_checkpoint($1,$2,$3,$4,$5,$6,$7) as result',values)).rows[0].result;
     } else throw new Error('Unexpected RPC '+rpc);
-    return {ok:true,text:async()=>JSON.stringify(data)};
+    return {ok:true,text:async()=>JSON.stringify(data),json:async()=>data};
   };
   const {default:agent}=await import('../../apps/mobile/api/olli-agent.js');
   const server=createServer(async (req,res)=>{
@@ -128,7 +138,7 @@ async function startFixture({port=0,host='127.0.0.1',dbDir='',initialize=true}={
   function restore(key,value){
     if(value==null) delete process.env[key]; else process.env[key]=value;
   }
-  return { url,db,reads,async request(body, user=USER) {
+  return { url,db,reads,origins,async request(body, user=USER) {
     const res=await originalFetch(url+'/api/olli-agent',{
       method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({mode:'automation_review',...user,...body}),
@@ -140,10 +150,13 @@ async function startFixture({port=0,host='127.0.0.1',dbDir='',initialize=true}={
     restore('SUPABASE_SECRET_KEY',originalKey);
     restore('OLLI_AUTOMATION_REVIEW_ENABLED',previousFlag);
     restore('OLLI_AUTOMATION_REVIEW_ACADEMY_IDS',previousAcademies);
+    restore('VERCEL_ENV',previousVercel);
+    restore('OLLI_AUTOMATION_REVIEW_SUPABASE_URL',previousPreviewUrl);
+    restore('OLLI_AUTOMATION_REVIEW_SUPABASE_KEY',previousPreviewKey);
     await db.close();
   }};
 }
-module.exports={startFixture,USER,A,B};
+module.exports={startFixture,USER,A,B,TEST_DB_URL};
 if(require.main===module){
   startFixture({port:Number(process.env.PORT||0)}).then(({url})=>console.log(url));
 }
