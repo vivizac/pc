@@ -36,6 +36,7 @@ test('mail types are narrow, do not retain names or IDs, and never assert actual
     metadata('one','[네이버 예약] 중요 공지'),
     metadata('two','Re: [네이버 예약] 예약 신청'),
     metadata('three','[네이버 예약] 예약 변경 또는 예약 취소'),
+    metadata('ambiguous','[네이버 예약] 예약 변경 안내: 가상 신청자가 예약을 취소했습니다.'),
     metadata('four','[네이버 예약] 예약 취소',sender+'.other.test'),
     metadata('five','[네이버 예약] 예약 신청',sender,['not_the_label']),
     {...metadata('six','[네이버 예약] 예약 취소'),internalDate:'9999999999999'},

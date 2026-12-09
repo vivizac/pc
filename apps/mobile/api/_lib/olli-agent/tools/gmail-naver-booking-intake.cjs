@@ -48,16 +48,26 @@ function parseNaverBookingMetadata(message,{ labelId, sender }={}){
   const marker=subject.match(/^\[(?:네이버 예약|네이버예약)\]\s*(.+)$/);
   if(!marker) return null;
   const text=marker[1];
-  const kinds=Object.entries(TYPES).filter(([,words])=>words.some(word=>new RegExp(
+  const kinds=new Set(Object.entries(TYPES).filter(([,words])=>words.some(word=>new RegExp(
     '(?:^|[\\s(·:])'+word+'(?=$|[\\s)·:!]|되었|됐|되었습니다|했습니다)','u'
-  ).test(text))).map(([name])=>name);
-  if(kinds.length!==1 || !TYPES[kinds[0]].some(word=>text.startsWith(word)&&(
+  ).test(text))).map(([name])=>name));
+  // A notice can put the customer context before the status. Keep that prefix private
+  // and accept only a complete reservation-status phrase at the end.
+  const observed=[
+    ['confirmation',/(?:^|\s)예약이\s+확정\s*(?:되었습니다|됐습니다)[.!。]?$/u],
+    ['change',/(?:^|\s)예약을\s+변경\s*(?:했습니다|하였습니다|하셨습니다)[.!。]?$/u],
+    ['cancellation',/(?:^|\s)예약을\s+취소\s*(?:했습니다|하였습니다|하셨습니다)[.!。]?$/u],
+  ];
+  const observedKinds=observed.filter(([,pattern])=>pattern.test(text)).map(([name])=>name);
+  for(const kind of observedKinds) kinds.add(kind);
+  if(kinds.size!==1) return null;
+  const [kind]=kinds;
+  if(!observedKinds.includes(kind) && !TYPES[kind].some(word=>text.startsWith(word)&&(
     text.length===word.length||/^[\s·:!(]|^되었|^됐|^했습니다/.test(text.slice(word.length))
   ))) return null;
   const received=String(message.internalDate||'');
   const millis=/^\d{13}$/.test(received)?Number(received):0;
   if(millis<946684800000 || millis>=4102444800000) return null;
-  const kind=kinds[0];
   return {
     kind:'naver_booking_notice',
     source:'gmail_naver_notice',

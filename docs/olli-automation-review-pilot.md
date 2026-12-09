@@ -14,7 +14,7 @@
 - 예약 전용 라벨의 메일만 읽도록 Gmail `messages.list`의 `labelIds`를 사용한다. 설정에는 학원, 고정 메일함 키, 예약 라벨과 원장님이 확인한 발신 주소가 필요하다. `gmail.metadata` 권한은 메일함 메타데이터 접근을 허용하며, 라벨은 OAuth 권한 경계가 아니라 이 코드의 조회 범위다.
 - `messages.get`은 `format=metadata`와 필드 제한으로 제목, 발신 주소, 수신시각, 라벨만 받는다. 메일 본문·첨부를 읽지 않고 제목과 발신 주소도 검토함에는 저장하지 않는다. [목록 API](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list) · [조회 API](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/get) · [권한 범위](https://developers.google.com/workspace/gmail/api/auth/scopes)
 - 신청·확정·변경·취소 **알림**만 검토 대상으로 분류한다. 같은 메일을 다시 읽어도 하나의 카드로 남고, 이미 완료한 검토는 다시 열지 않는다. 변경·취소 알림을 읽어도 어떤 수업이나 예약도 수정하지 않는다.
-- 메일 제목 패턴은 가상 데이터로만 검증했다. 실제 발신 주소·제목 포맷은 연결 전 확인한다. 메일 알림만으로 학생 이름·나이·예약 시간이나 최종 예약 상태를 확인하지 않으며, 운영 예약 상세는 네이버의 공식 제공 경로를 별도 검증한다.
+- 원장님이 허용한 1회 확인에서 제목·발신자 헤더만 확인하고, 식별 정보가 없는 가상 예시로 제목 판별을 검증했다. 이때 확인된 발신자는 `naverbooking_noreply@navercorp.com`이며 본 계정을 올리에 연결하지 않았다. 메일 알림만으로 학생 이름·나이·예약 시간이나 최종 예약 상태를 확인하지 않으며, 운영 예약 상세는 네이버의 공식 제공 경로를 별도 검증한다.
 - 접근 토큰 발급·보관, Gmail 연결, 반복 실행, 배포는 아직 설정하지 않았다. 승인된 테스트 메일함부터 제목 형식을 검증한 뒤 운영 계획을 확정한다.
 
 ## 재시작·중단·연결 인수인계
