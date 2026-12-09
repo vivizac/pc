@@ -1,0 +1,89 @@
+'use strict';
+
+const { createHash } = require('node:crypto');
+const { callSupabaseRpc } = require('../supabase-rpc.cjs');
+const { previewMakeupRequest } = require('./makeup-automation-preview.cjs');
+
+function digest(input) {
+  return createHash('sha256').update(input).digest('hex');
+}
+function invalid(code, statusCode = 400) {
+  const error = new Error(code);
+  error.code = code;
+  error.statusCode = statusCode;
+  return error;
+}
+function normalizedRequest(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw invalid('INVALID_REQUEST');
+  const { division, date = null, recurring = false, weekday = 0, timeSlot = 0, classGroup = '' } = raw;
+  if (
+    !['kinder','elementary'].includes(division) ||
+    !(date === null || (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date))) ||
+    typeof recurring !== 'boolean' ||
+    !Number.isInteger(weekday) || weekday < 0 || weekday > 6 ||
+    !Number.isInteger(timeSlot) || timeSlot < 0 || timeSlot > 12 ||
+    !['','A','B'].includes(classGroup)
+  ) throw invalid('INVALID_REQUEST');
+  return { division,date,recurring,weekday,timeSlot,classGroup };
+}
+function validRevision(value) {
+  return Number.isInteger(value) && value > 0 && value <= 2147483647;
+}
+function httpCode(code) {
+  if (code === 'FORBIDDEN') return 403;
+  if (['EVENT_CONFLICT','STALE_REVIEW'].includes(code)) return 409;
+  return 400;
+}
+
+// Internal staff review only. No external connector can use this route directly.
+async function automationReviewInbox({
+  requestContext, body, callRpc = callSupabaseRpc, createPreview = previewMakeupRequest,
+}) {
+  if (!requestContext?.academyId || !requestContext?.sessionToken ||
+      !['owner','manager'].includes(requestContext.memberRole)) throw invalid('FORBIDDEN',403);
+  const args = {
+    p_session_token:requestContext.sessionToken,
+    p_academy_id:requestContext.academyId,
+  };
+  let result;
+  if (body.operation === 'list') {
+    result = await callRpc('olli_automation_review_inbox',{ ...args, p_action:'list' });
+  } else if (body.operation === 'prepare') {
+    if (typeof body.eventId !== 'string' || !/^[A-Za-z0-9_-]{12,100}$/.test(body.eventId) ||
+        !validRevision(body.revision)) throw invalid('INVALID_EVENT');
+    const request = normalizedRequest(body.request);
+    const eventArgs = {
+      ...args, p_event_key:digest('operator_preview:'+body.eventId),
+      p_revision:body.revision, p_fingerprint:digest(JSON.stringify(request)),
+    };
+    const existing = await callRpc('olli_automation_review_inbox',{ ...eventArgs, p_action:'lookup' });
+    if (existing?.ok !== true || existing.item) {
+      result = existing;
+    } else {
+      const preview = await createPreview({ requestContext, request, callRpc });
+      result = await callRpc('olli_automation_review_inbox',{
+        ...eventArgs, p_action:'save',
+        // No original message, student information, or execution authority is persisted.
+        p_draft:{ source:'operator_preview', ...preview },
+      });
+    }
+  } else if (body.operation === 'review') {
+    if (typeof body.eventKey !== 'string' || !/^[a-f0-9]{64}$/.test(body.eventKey) ||
+        !validRevision(body.revision) || !['reviewed','dismissed'].includes(body.decision)) {
+      throw invalid('INVALID_REVIEW');
+    }
+    result = await callRpc('olli_automation_review_inbox',{
+      ...args, p_action:'review', p_event_key:body.eventKey, p_revision:body.revision, p_decision:body.decision,
+    });
+  } else {
+    throw invalid('INVALID_OPERATION');
+  }
+  if (result?.ok !== true) {
+    const code = ['FORBIDDEN','EVENT_CONFLICT','STALE_REVIEW'].includes(result?.code)
+      ? result.code : 'INBOX_UNAVAILABLE';
+    throw invalid(code,code==='INBOX_UNAVAILABLE'?502:httpCode(code));
+  }
+  return result;
+}
+
+module.exports = { automationReviewInbox };

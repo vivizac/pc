@@ -1,0 +1,136 @@
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const form = $('request-form');
+  const items = $('items');
+  const refresh = $('refresh');
+  const recent = new Map();
+  let busy = false;
+  let viewKey = '';
+  let isEnabled = false;
+  const statuses = { candidate:'자리 후보', blocked:'예약 불가', needs_review:'추가 확인' };
+  const states = { pending:'검토 대기', reviewed:'검토 완료', dismissed:'검토 제외' };
+  const errors = {
+    AUTOMATION_REVIEW_DISABLED:'아직 이 학원에서 업무 검토함을 사용할 수 없습니다.',
+    OLLI_AGENT_CONTEXT_REQUIRED:'올리에 로그인한 뒤 다시 열어 주세요.',
+    OLLI_AGENT_AI_DISABLED:'올리 AI가 꺼져 있습니다.',
+    FORBIDDEN:'원장님 또는 매니저 계정에서만 열 수 있습니다.',
+    STALE_REVIEW:'요청이 이미 변경됐어요. 새로고침한 뒤 다시 검토해 주세요.',
+    EVENT_CONFLICT:'같은 요청이 다른 내용으로 저장됐어요. 새로고침해 주세요.',
+  };
+  function session() {
+    try {
+      const current=window.OlliStorageCore?.AcademyContext?.getCurrent?.() || {};
+      return {
+        sessionToken:localStorage.getItem('olli_account_session_token_v1') || '',
+        academyId:current.academyId || current.academy_id || localStorage.getItem('olli_current_academy_id') || '',
+      };
+    } catch (_) { return {}; }
+  }
+  function key(c) { return JSON.stringify([c.academyId,c.sessionToken]); }
+  function clearIfSwitched() {
+    if (key(session())===viewKey) return;
+    items.replaceChildren();
+    recent.clear();
+    isEnabled=false;
+    $('intake').hidden=true;
+    if(viewKey) status('학원이 바뀌었어요. 새로고침해 주세요.');
+  }
+  function status(message, error=false) {
+    $('status').textContent=message;
+    $('status').classList.toggle('error',error);
+  }
+  async function call(body, context = session()) {
+    if (!context.sessionToken || !context.academyId) throw new Error('OLLI_AGENT_CONTEXT_REQUIRED');
+    const result=await fetch('/api/olli-agent',{
+      method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',
+      body:JSON.stringify({mode:'automation_review',...context,...body}),
+    });
+    if (key(session())!==key(context)) throw new Error('ACADEMY_CHANGED');
+    const parsed=await result.json();
+    if (!result.ok || parsed.ok!==true) throw new Error(parsed.code || 'UNAVAILABLE');
+    return parsed;
+  }
+  function element(tag, text, className) {
+    const node=document.createElement(tag);
+    if (text) node.textContent=text;
+    if (className) node.className=className;
+    return node;
+  }
+  function button(text, action, className) {
+    const node=element('button',text,className); node.type='button';
+    node.addEventListener('click',action); return node;
+  }
+  function render(rows) {
+    items.replaceChildren();
+    for(const row of rows) {
+      const article=element('article');
+      const draft=row.draft || {};
+      const title=element('div',null,'row');
+      title.append(element('h3','보강 문의'),element('span',statuses[draft.status] || '추가 확인',
+        draft.status==='candidate'?'label':'label alert'));
+      article.append(title,element('p',draft.message || '별도 확인이 필요합니다.'),
+        element('p',states[row.review_state] || '검토 대기','stamp'));
+      if(Array.isArray(draft.slots) && draft.slots.length) {
+        const list=element('ul');
+        for(const s of draft.slots) list.append(element('li',
+          [s.date,s.timeLabel,s.classGroup?s.classGroup+'반':'',s.remaining+'자리'].filter(Boolean).join(' · ')));
+        article.append(list);
+      }
+      if(row.review_state==='pending'){
+        const actions=element('div',null,'actions');
+        const decide=decision=>run(async context => {
+          if(key(context)!==viewKey) throw new Error('ACADEMY_CHANGED');
+          await call({operation:'review',eventKey:row.event_key,revision:row.revision,decision},context);
+          await load(context,'검토 상태를 기록했어요. 수업 등록이나 답장은 하지 않았습니다.');
+        });
+        actions.append(button('검토 완료',()=>decide('reviewed'),'primary'),button('검토 제외',()=>decide('dismissed')));
+        article.append(actions);
+      }
+      items.append(article);
+    }
+  }
+  async function load(context, note='') {
+    const result=await call({operation:'list'},context);
+    viewKey=key(context);
+    isEnabled=true;
+    $('intake').hidden=false;
+    render(Array.isArray(result.items)?result.items:[]);
+    status(note || (result.items?.length ? result.items.length+'건' : '아직 검토할 업무가 없어요.'));
+  }
+  async function run(action) {
+    if(busy) return;
+    busy=true;
+    const context=session();
+    clearIfSwitched();
+    document.querySelectorAll('button').forEach(b=>{b.disabled=true;});
+    try { await action(context); }
+    catch (error) {
+      if (['ACADEMY_CHANGED','OLLI_AGENT_CONTEXT_REQUIRED','AUTOMATION_REVIEW_DISABLED','FORBIDDEN','OLLI_AGENT_AI_DISABLED'].includes(error.message)) {
+        items.replaceChildren();
+        $('intake').hidden=true;
+        recent.clear();
+        isEnabled=false;
+      }
+      status(errors[error.message] || '업무를 불러오지 못했어요. 다시 시도해 주세요.',true);
+    } finally {
+      busy=false;
+      document.querySelectorAll('button').forEach(b=>{b.disabled=false;});
+    }
+  }
+  form.addEventListener('submit',event=>{
+    event.preventDefault();
+    const data=new FormData(form);
+    const request={division:data.get('division'),date:data.get('date')};
+    run(async context=>{
+      if(!isEnabled || key(context)!==viewKey) throw new Error('ACADEMY_CHANGED');
+      const fingerprint=JSON.stringify(request);
+      if(!recent.has(fingerprint)) recent.set(fingerprint,crypto.randomUUID());
+      await call({operation:'prepare',eventId:recent.get(fingerprint),revision:1,request},context);
+      await load(context,'확인용 초안을 만들었어요.');
+    });
+  });
+  refresh.addEventListener('click',()=>run(load));
+  window.addEventListener('storage',clearIfSwitched);
+  run(load);
+})();

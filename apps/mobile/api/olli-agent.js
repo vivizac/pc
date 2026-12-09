@@ -33,10 +33,31 @@ export default async function handler(req, res) {
     const mode = safeText(body.mode, 40);
     requestMode = mode || 'probe';
 
-    if (!['interpret', 'context_read', 'context_resolve', 'context_makeup_prepare', 'route_outcome', 'probe', 'privacy_probe', 'profile_probe', 'schedule_probe', 'records_probe', 'feedback_analysis', 'availability_probe', 'attendance_probe', 'pickups_probe', 'timetable_read', 'schedule_read', 'attendance_read', 'pickup_read', 'timetable_admin_prepare', 'structured_timetable_admin_prepare', 'attendance_status_prepare', 'memo_prepare_probe', 'memo_prepare', 'structured_memo_prepare', 'batch_prepare', 'absence_prepare_probe', 'absence_prepare', 'class_once_prepare_probe', 'class_once_prepare', 'makeup_prepare_probe', 'makeup_update_prepare_probe', 'makeup_update_prepare', 'structured_makeup_update_prepare', 'structured_makeup_cancel_prepare', 'makeup_cancel_prepare_probe', 'makeup_cancel_prepare', 'makeup_prepare', 'trial_add_prepare_probe', 'trial_add_prepare', 'trial_cancel_prepare_probe', 'trial_cancel_prepare', 'structured_trial_cancel_prepare', 'trial_update_prepare_probe', 'trial_update_prepare', 'structured_trial_update_prepare', 'waitlist_add_prepare_probe', 'waitlist_add_prepare', 'waitlist_update_prepare_probe', 'waitlist_update_prepare', 'structured_waitlist_update_prepare', 'waitlist_cancel_prepare_probe', 'waitlist_cancel_prepare', 'structured_waitlist_cancel_prepare', 'move_prepare_probe', 'move_prepare', 'move_cancel_prepare_probe', 'move_cancel_prepare', 'structured_move_cancel_prepare', 'pickup_prepare_probe', 'pickup_update_prepare_probe', 'pickup_cancel_prepare_probe', 'pickup_cancel_prepare', 'pickup_update_prepare', 'pickup_prepare'].includes(mode)) {
+    if (!['automation_review', 'interpret', 'context_read', 'context_resolve', 'context_makeup_prepare', 'route_outcome', 'probe', 'privacy_probe', 'profile_probe', 'schedule_probe', 'records_probe', 'feedback_analysis', 'availability_probe', 'attendance_probe', 'pickups_probe', 'timetable_read', 'schedule_read', 'attendance_read', 'pickup_read', 'timetable_admin_prepare', 'structured_timetable_admin_prepare', 'attendance_status_prepare', 'memo_prepare_probe', 'memo_prepare', 'structured_memo_prepare', 'batch_prepare', 'absence_prepare_probe', 'absence_prepare', 'class_once_prepare_probe', 'class_once_prepare', 'makeup_prepare_probe', 'makeup_update_prepare_probe', 'makeup_update_prepare', 'structured_makeup_update_prepare', 'structured_makeup_cancel_prepare', 'makeup_cancel_prepare_probe', 'makeup_cancel_prepare', 'makeup_prepare', 'trial_add_prepare_probe', 'trial_add_prepare', 'trial_cancel_prepare_probe', 'trial_cancel_prepare', 'structured_trial_cancel_prepare', 'trial_update_prepare_probe', 'trial_update_prepare', 'structured_trial_update_prepare', 'waitlist_add_prepare_probe', 'waitlist_add_prepare', 'waitlist_update_prepare_probe', 'waitlist_update_prepare', 'structured_waitlist_update_prepare', 'waitlist_cancel_prepare_probe', 'waitlist_cancel_prepare', 'structured_waitlist_cancel_prepare', 'move_prepare_probe', 'move_prepare', 'move_cancel_prepare_probe', 'move_cancel_prepare', 'structured_move_cancel_prepare', 'pickup_prepare_probe', 'pickup_update_prepare_probe', 'pickup_cancel_prepare_probe', 'pickup_cancel_prepare', 'pickup_update_prepare', 'pickup_prepare'].includes(mode)) {
       return res.status(400).json({
         error: '지원하지 않는 Olli Agent mode입니다. 현재 production prepare에는 memo_prepare, batch_prepare, absence_prepare, class_once_prepare, makeup/trial/waitlist/move/pickup prepare 계열이 포함됩니다.',
       });
+    }
+
+    if (mode==='automation_review') {
+      res.setHeader('Cache-Control','no-store, private');
+      if(process.env.OLLI_AUTOMATION_REVIEW_ENABLED!=='1') {
+        return res.status(404).json({ok:false,code:'AUTOMATION_REVIEW_DISABLED'});
+      }
+      const contextModule=await import('./_lib/olli-agent/request-context.cjs');
+      try {
+        const requestContext=await contextModule.loadOlliAgentRequestContext(body);
+        const {automationReviewInbox}=await import('./_lib/olli-agent/tools/automation-review-inbox.cjs');
+        return res.status(200).json(await automationReviewInbox({requestContext,body}));
+      } catch(error) {
+        const known=['INVALID_REQUEST','INVALID_EVENT','INVALID_REVIEW','INVALID_OPERATION','FORBIDDEN',
+          'EVENT_CONFLICT','STALE_REVIEW','INBOX_UNAVAILABLE','OLLI_AGENT_CONTEXT_REQUIRED',
+          'OLLI_AGENT_AI_DISABLED','OLLI_AGENT_MEMBER_NOT_FOUND'];
+        const safe=known.includes(error?.code);
+        return res.status(safe ? error.statusCode : 502).json({
+          ok:false,code:safe ? error.code : 'AUTOMATION_REVIEW_UNAVAILABLE',
+        });
+      }
     }
 
     const contextModule = await import('./_lib/olli-agent/request-context.cjs');
