@@ -29,14 +29,17 @@ select (case token when 'synthetic-owner-token' then '${OWNER}' when 'synthetic-
 when 'synthetic-teacher-token' then '${TEACHER}' else null end)::uuid $$;
 `;
 
-async function startFixture({port=0,host='127.0.0.1'}={}){
-  // Dedicated in-memory test database, never connects to a real academy.
+async function startFixture({port=0,host='127.0.0.1',dbDir='',initialize=true}={}){
+  // Dedicated local test database, never connects to a real academy.
   const {PGlite}=require(require.resolve('@electric-sql/pglite',{
     paths:[process.env.OLLI_PGLITE_ROOT || path.join(ROOT,'/node_modules')],
   }));
-  const db=new PGlite();
-  await db.exec(seed);
-  await db.exec(await fs.readFile(path.join(ROOT,'supabase/migrations/20261209081200_olli_automation_review_inbox.sql'),'utf8'));
+  const db=dbDir?new PGlite(dbDir):new PGlite();
+  if(initialize){
+    await db.exec(seed);
+    await db.exec(await fs.readFile(path.join(ROOT,'supabase/migrations/20261209081200_olli_automation_review_inbox.sql'),'utf8'));
+    await db.exec(await fs.readFile(path.join(ROOT,'supabase/migrations/20261209085000_olli_gmail_notice_checkpoint.sql'),'utf8'));
+  }
   const originalFetch=globalThis.fetch;
   const originalKey=process.env.SUPABASE_SECRET_KEY;
   const previousFlag=process.env.OLLI_AUTOMATION_REVIEW_ENABLED;
@@ -71,6 +74,9 @@ async function startFixture({port=0,host='127.0.0.1'}={}){
       const values=k.map(k=>args[k]??null);
       if(values[6]!==null) values[6]=JSON.stringify(values[6]);
       data=(await db.query('select public.olli_automation_review_inbox($1,$2,$3,$4,$5,$6,$7,$8) as result',values)).rows[0].result;
+    } else if(rpc==='olli_gmail_notice_checkpoint') {
+      const values=['p_session_token','p_academy_id','p_source_key','p_action','p_lease_id','p_next_token'].map(k=>args[k]??null);
+      data=(await db.query('select public.olli_gmail_notice_checkpoint($1,$2,$3,$4,$5,$6) as result',values)).rows[0].result;
     } else throw new Error('Unexpected RPC '+rpc);
     return {ok:true,text:async()=>JSON.stringify(data)};
   };

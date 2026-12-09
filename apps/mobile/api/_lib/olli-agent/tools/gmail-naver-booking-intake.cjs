@@ -91,12 +91,19 @@ async function runGmailNaverIntakePage({
     return {...state,status:'blocked'};
   }
   if(await isPaused()) return {...state,status:'paused'};
-  async function read(url,{allowMissing=false}={}){
+  async function read(url,{allowMissing=false,hasPageToken=false}={}){
     const result=await fetchFn(url,{
       method:'GET',headers:{Authorization:'Bearer '+accessToken},redirect:'error',
       signal:AbortSignal.timeout(15000),
     });
     if(allowMissing && result.status===404) return null;
+    if(hasPageToken && result.status===400) {
+      const invalid=await result.json().catch(()=>null);
+      if(invalid?.error?.errors?.some?.(e=>e?.reason==='invalid' && e?.location==='pageToken') ||
+        /invalid page token/i.test(invalid?.error?.message||'')) {
+        throw Object.assign(new Error('Expired cursor'),{code:'GMAIL_INVALID_PAGE_TOKEN'});
+      }
+    }
     if(!result.ok) throw new Error('Gmail read unavailable');
     return result.json();
   }
@@ -107,13 +114,14 @@ async function runGmailNaverIntakePage({
   if(pageToken) list.searchParams.set('pageToken',pageToken);
   let page;
   try{
-    page=await read(list);
+    page=await read(list,{hasPageToken:Boolean(pageToken)});
     if(!page || (page.messages!==undefined&&!Array.isArray(page.messages))||
       (page.messages||[]).length>MAX_PAGE ||
       (page.nextPageToken!==undefined&&(typeof page.nextPageToken!=='string'||page.nextPageToken.length>1024))) {
       throw new Error('Invalid Gmail page');
     }
-  }catch(_){return {...state,status:'source_unavailable'};}
+  }catch(error){return {...state,status:error?.code==='GMAIL_INVALID_PAGE_TOKEN'?'invalid_page_token':'source_unavailable'};}
+  if(page.nextPageToken && page.nextPageToken===pageToken) return {...state,status:'source_unavailable'};
 
   const ids=new Set((page.messages||[]).map(m=>m?.id).filter(id=>typeof id==='string'&&KEY.test(id)));
   for(const id of ids){
@@ -129,6 +137,7 @@ async function runGmailNaverIntakePage({
       draft=raw?.id===id?parseNaverBookingMetadata(raw,config):null;
     }catch(_){return {...state,status:'source_unavailable'};}
     if(!draft){state.ignored++;continue;}
+    if(await isPaused()) return {...state,status:'paused'};
     try{
       const result=await callRpc('olli_automation_review_inbox',{
         p_session_token:requestContext.sessionToken,

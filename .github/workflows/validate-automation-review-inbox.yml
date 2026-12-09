@@ -7,11 +7,14 @@ on:
       - 'apps/mobile/api/_lib/olli-agent/tools/*automation*.cjs'
       - 'apps/mobile/api/_lib/olli-agent/tools/makeup-inbox-batch.cjs'
       - 'apps/mobile/api/_lib/olli-agent/tools/gmail-naver-booking-intake.cjs'
+      - 'apps/mobile/api/_lib/olli-agent/tools/gmail-notice-checkpoint.cjs'
       - 'packages/common/olli-automation-review.*'
       - 'packages/common/*runtime-manifest.json'
       - 'supabase/migrations/*_olli_automation_review_inbox.sql'
+      - 'supabase/migrations/*_olli_gmail_notice_checkpoint.sql'
       - 'tests/olli-automation-review-inbox.test.cjs'
       - 'tests/olli-gmail-naver-intake.test.cjs'
+      - 'tests/olli-gmail-notice-checkpoint.test.cjs'
       - 'tests/fixtures/olli-automation-review-fixture.cjs'
       - '.github/workflows/validate-automation-review-inbox.yml'
 
@@ -34,6 +37,6 @@ jobs:
           OLLI_AGENT_PERF_LOGS: '0'
         run: |
           node --check packages/common/olli-automation-review.js
-          node --test tests/olli-automation-review-inbox.test.cjs tests/olli-gmail-naver-intake.test.cjs \
+          node --test tests/olli-automation-review-inbox.test.cjs tests/olli-gmail-naver-intake.test.cjs tests/olli-gmail-notice-checkpoint.test.cjs \
             apps/mobile/tests/olli-agent-automation-availability.test.cjs \
             apps/mobile/tests/olli-agent-makeup-automation-preview.test.cjs
