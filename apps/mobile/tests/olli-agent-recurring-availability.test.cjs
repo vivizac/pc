@@ -162,3 +162,61 @@ test('the endpoint checks saved source before read and bypasses AI privacy/model
   const readBlock = source.slice(source.indexOf("if (mode === 'context_read' || mode === 'timetable_read'"));
   assert.match(readBlock, /validatePickupSourceMessage\([\s\S]+?readIntent\?\.intent==='recurring_availability'[\s\S]+?runRecurringAvailabilityRead\([\s\S]+?return res\.status\(200\)[\s\S]+?let prepared;/);
 });
+
+test('real HTTP handler validates member and saved message before loading anonymous capacity', async (t) => {
+  const { default: handler } = await import('../api/olli-agent.js');
+  const oldKey = process.env.SUPABASE_SECRET_KEY;
+  process.env.SUPABASE_SECRET_KEY = 'synthetic-test-key';
+  t.after(() => {
+    if (oldKey == null) delete process.env.SUPABASE_SECRET_KEY;
+    else process.env.SUPABASE_SECRET_KEY = oldKey;
+  });
+  const capacity = fixture({ fullOn:'2027-05-20' });
+  const calls = [];
+  let sender = 'synthetic-member';
+  t.mock.method(globalThis,'fetch',async (url, req) => {
+    const rpc = url.split('/').at(-1);
+    const args = JSON.parse(req.body);
+    assert.equal(args.p_academy_id, context.academyId);
+    assert.equal(args.p_session_token, context.sessionToken);
+    calls.push(rpc);
+    let result;
+    if (rpc === 'olli_team_talk_settings_get') result = { ok:true, ai_enabled:true };
+    else if (rpc === 'olli_team_chat_members') result = { ok:true, current_member_id:'synthetic-member' };
+    else if (rpc === 'olli_team_chat_list') {
+      assert.equal(args.p_before_message_id, 43);
+      result = { ok:true, current_member_id:'synthetic-member', messages:[
+        { id:42, sender_member_id:sender, message_type:'text', body:example },
+      ] };
+    } else if (rpc === 'olli_schedule_availability_slots') result = await capacity.callRpc(rpc,args);
+    else assert.fail('unexpected model, student, or write request: '+rpc);
+    return { ok:true, text:async () => JSON.stringify(result) };
+  });
+  const req = {
+    method:'POST',
+    body:{
+      mode:'timetable_read', ...context, message:example, sourceMessageId:42,
+      readIntent:router.parseRecurringAvailabilityQuery(example),
+    },
+  };
+  async function run() {
+    const res = {
+      once() {}, setHeader() {},
+      status(code) { this.code=code; return this; },
+      json(payload) { this.payload=payload; return this; },
+    };
+    await handler(req,res);
+    return res;
+  }
+  const ok = await run();
+  assert.equal(ok.code, 200);
+  assert.match(ok.payload.output, /2027-05-20/);
+  assert.doesNotMatch(JSON.stringify(ok.payload), /fixture-student|synthetic-member|test-token|test-academy/);
+  assert.equal(calls[2], 'olli_team_chat_list');
+  const completed = capacity.calls.length;
+  sender = 'other-member';
+  const denied = await run();
+  assert.equal(denied.code, 403);
+  assert.equal(denied.payload.code, 'OLLI_AGENT_PICKUP_SOURCE_MESSAGE_OWNER_MISMATCH');
+  assert.equal(capacity.calls.length, completed);
+});
