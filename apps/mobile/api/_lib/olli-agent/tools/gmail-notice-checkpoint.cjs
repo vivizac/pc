@@ -3,6 +3,7 @@
 const {createHash,randomUUID}=require('node:crypto');
 const {callSupabaseRpc}=require('../supabase-rpc.cjs');
 const {runGmailNaverIntakePage}=require('./gmail-naver-booking-intake.cjs');
+const {runGmailNaverHistoryPage}=require('./gmail-naver-history.cjs');
 
 function makeCheckpoint({requestContext,config,callRpc=callSupabaseRpc}={}){
   if(!requestContext?.academyId||!requestContext?.sessionToken||
@@ -47,7 +48,7 @@ async function runGmailPollingTick({runPage=runGmailNaverIntakePage,...input}={}
     if(page.status==='paused') return {status:'paused'};
     let ended;
     if(page.status==='complete'){
-      ended=await checkpoint('finish',{...lease,p_next_token:page.nextPageToken||null});
+      ended=await checkpoint('finish',{...lease,p_next_token:page.nextPageToken||null,p_idle:page.idle===true});
     }else if(page.status==='invalid_page_token'){
       ended=await checkpoint('restart',lease);
     }else{
@@ -61,4 +62,8 @@ async function runGmailPollingTick({runPage=runGmailNaverIntakePage,...input}={}
   }
 }
 
-module.exports={setGmailPollingPaused,runGmailPollingTick};
+function runGmailHistoryTick(input){
+  return runGmailPollingTick({...input,runPage:runGmailNaverHistoryPage});
+}
+
+module.exports={setGmailPollingPaused,runGmailPollingTick,runGmailHistoryTick};

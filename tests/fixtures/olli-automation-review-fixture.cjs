@@ -75,8 +75,8 @@ async function startFixture({port=0,host='127.0.0.1',dbDir='',initialize=true}={
       if(values[6]!==null) values[6]=JSON.stringify(values[6]);
       data=(await db.query('select public.olli_automation_review_inbox($1,$2,$3,$4,$5,$6,$7,$8) as result',values)).rows[0].result;
     } else if(rpc==='olli_gmail_notice_checkpoint') {
-      const values=['p_session_token','p_academy_id','p_source_key','p_action','p_lease_id','p_next_token'].map(k=>args[k]??null);
-      data=(await db.query('select public.olli_gmail_notice_checkpoint($1,$2,$3,$4,$5,$6) as result',values)).rows[0].result;
+      const values=['p_session_token','p_academy_id','p_source_key','p_action','p_lease_id','p_next_token','p_idle'].map(k=>args[k]??null);
+      data=(await db.query('select public.olli_gmail_notice_checkpoint($1,$2,$3,$4,$5,$6,$7) as result',values)).rows[0].result;
     } else throw new Error('Unexpected RPC '+rpc);
     return {ok:true,text:async()=>JSON.stringify(data)};
   };

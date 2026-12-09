@@ -84,27 +84,21 @@ function parseNaverBookingMetadata(message,{ labelId, sender }={}){
   };
 }
 
-// Bounded, resumable page for a future trusted scheduler; not an active polling job.
-// Use only Google's gmail.metadata scope and a booking-specific Gmail label.
-async function runGmailNaverIntakePage({
-  requestContext, config, accessToken, fetchFn=fetch, callRpc=callSupabaseRpc,
-  pageToken='', isPaused=()=>false,
-}={}){
-  const state={ savedOrSeen:0, ignored:0, nextPageToken:null };
-  if(!requestContext?.academyId||!requestContext?.sessionToken||
-    !['owner','manager'].includes(requestContext.memberRole)||
-    config?.academyId!==requestContext.academyId||
-    !KEY.test(config?.labelId||'')||!KEY.test(config?.sourceKey||'')||
-    !SENDER.test(config?.sender||'')||
-    typeof accessToken!=='string'||!accessToken||accessToken.length>4096||
-    /[\r\n]/.test(accessToken)||typeof pageToken!=='string'||pageToken.length>1024){
-    return {...state,status:'blocked'};
-  }
-  if(await isPaused()) return {...state,status:'paused'};
-  async function read(url,{allowMissing=false,hasPageToken=false}={}){
+function gmailInputAllowed({requestContext,config,accessToken,pageToken=''}){
+  return Boolean(requestContext?.academyId&&requestContext?.sessionToken&&
+    ['owner','manager'].includes(requestContext.memberRole)&&
+    config?.academyId===requestContext.academyId&&
+    KEY.test(config?.labelId||'')&&KEY.test(config?.sourceKey||'')&&
+    SENDER.test(config?.sender||'')&&
+    typeof accessToken==='string'&&accessToken.length>0&&accessToken.length<=4096&&
+    !/[\r\n]/.test(accessToken)&&typeof pageToken==='string'&&pageToken.length<=1024);
+}
+
+function createGmailMetadataReader({accessToken,fetchFn=fetch}){
+  return async function read(url,{allowMissing=false,hasPageToken=false}={}){
     const result=await fetchFn(url,{
       method:'GET',headers:{Authorization:'Bearer '+accessToken},redirect:'error',
-      signal:AbortSignal.timeout(15000),
+      signal:AbortSignal.timeout(8000),
     });
     if(allowMissing && result.status===404) return null;
     if(hasPageToken && result.status===400) {
@@ -116,25 +110,15 @@ async function runGmailNaverIntakePage({
     }
     if(!result.ok) throw new Error('Gmail read unavailable');
     return result.json();
-  }
-  const list=new URL(BASE);
-  list.searchParams.set('labelIds',config.labelId);
-  list.searchParams.set('maxResults',String(MAX_PAGE));
-  list.searchParams.set('fields','messages(id),nextPageToken');
-  if(pageToken) list.searchParams.set('pageToken',pageToken);
-  let page;
-  try{
-    page=await read(list,{hasPageToken:Boolean(pageToken)});
-    if(!page || (page.messages!==undefined&&!Array.isArray(page.messages))||
-      (page.messages||[]).length>MAX_PAGE ||
-      (page.nextPageToken!==undefined&&(typeof page.nextPageToken!=='string'||page.nextPageToken.length>1024))) {
-      throw new Error('Invalid Gmail page');
-    }
-  }catch(error){return {...state,status:error?.code==='GMAIL_INVALID_PAGE_TOKEN'?'invalid_page_token':'source_unavailable'};}
-  if(page.nextPageToken && page.nextPageToken===pageToken) return {...state,status:'source_unavailable'};
+  };
+}
 
-  const ids=new Set((page.messages||[]).map(m=>m?.id).filter(id=>typeof id==='string'&&KEY.test(id)));
-  for(const id of ids){
+async function stageGmailNoticeIds(ids,{config,requestContext,read,callRpc=callSupabaseRpc,isPaused=()=>false}){
+  const state={savedOrSeen:0,ignored:0,nextPageToken:null};
+  if(!Array.isArray(ids)||ids.length>MAX_PAGE||ids.some(id=>typeof id!=='string'||!KEY.test(id))){
+    return {...state,status:'source_unavailable'};
+  }
+  for(const id of new Set(ids)){
     if(await isPaused()) return {...state,status:'paused'};
     let draft;
     try{
@@ -166,6 +150,37 @@ async function runGmailNaverIntakePage({
       state.savedOrSeen++;
     }catch(_){return {...state,status:'review_unavailable'};}
   }
-  return {...state,status:'complete',nextPageToken:page.nextPageToken||null};
+  return {...state,status:'complete'};
 }
-module.exports={parseNaverBookingMetadata,runGmailNaverIntakePage};
+
+// Full label scan for a new or expired history cursor.
+async function runGmailNaverIntakePage({
+  requestContext, config, accessToken, fetchFn=fetch, callRpc=callSupabaseRpc,
+  pageToken='', isPaused=()=>false,
+}={}){
+  const state={ savedOrSeen:0, ignored:0, nextPageToken:null };
+  if(!gmailInputAllowed({requestContext,config,accessToken,pageToken})) return {...state,status:'blocked'};
+  if(await isPaused()) return {...state,status:'paused'};
+  const read=createGmailMetadataReader({accessToken,fetchFn});
+  const list=new URL(BASE);
+  list.searchParams.set('labelIds',config.labelId);
+  list.searchParams.set('maxResults',String(MAX_PAGE));
+  list.searchParams.set('fields','messages(id),nextPageToken');
+  if(pageToken) list.searchParams.set('pageToken',pageToken);
+  let page;
+  try{
+    page=await read(list,{hasPageToken:Boolean(pageToken)});
+    if(!page || (page.messages!==undefined&&!Array.isArray(page.messages))||
+      (page.messages||[]).length>MAX_PAGE ||
+      (page.nextPageToken!==undefined&&(typeof page.nextPageToken!=='string'||page.nextPageToken.length>1024))) {
+      throw new Error('Invalid Gmail page');
+    }
+  }catch(error){return {...state,status:error?.code==='GMAIL_INVALID_PAGE_TOKEN'?'invalid_page_token':'source_unavailable'};}
+  if(page.nextPageToken && page.nextPageToken===pageToken) return {...state,status:'source_unavailable'};
+
+  const result=await stageGmailNoticeIds((page.messages||[]).map(m=>m?.id),
+    {config,requestContext,read,callRpc,isPaused});
+  return result.status==='complete'?{...result,nextPageToken:page.nextPageToken||null}:result;
+}
+module.exports={parseNaverBookingMetadata,runGmailNaverIntakePage,gmailInputAllowed,
+  createGmailMetadataReader,stageGmailNoticeIds,MAX_PAGE};

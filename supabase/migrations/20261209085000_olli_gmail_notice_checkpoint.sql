@@ -15,7 +15,7 @@ revoke all on private.olli_gmail_notice_checkpoint from public, anon, authentica
 
 create function public.olli_gmail_notice_checkpoint(
   p_session_token text,p_academy_id uuid,p_source_key text,p_action text,
-  p_lease_id uuid default null,p_next_token text default null
+  p_lease_id uuid default null,p_next_token text default null,p_idle boolean default false
 )
 returns jsonb language plpgsql security definer set search_path=''
 as $$
@@ -77,7 +77,7 @@ begin
   elsif p_action='finish' then
     update private.olli_gmail_notice_checkpoint c
       set page_token=p_next_token,lease_id=null,lease_until=null,retry_count=0,
-        due_at=case when p_next_token is null then v_now+interval '5 minutes' else v_now end
+        due_at=case when p_next_token is null or p_idle is true then v_now+interval '5 minutes' else v_now end
       where c.academy_id=p_academy_id and c.source_key=p_source_key;
     return jsonb_build_object('ok',true,'status','complete');
   elsif p_action='restart' and v_row.page_token is not null then
@@ -96,7 +96,7 @@ begin
     case when v_row.retry_count>=4 then 'paused_after_failures' else 'retry_scheduled' end);
 end;
 $$;
-revoke all on function public.olli_gmail_notice_checkpoint(text,uuid,text,text,uuid,text)
+revoke all on function public.olli_gmail_notice_checkpoint(text,uuid,text,text,uuid,text,boolean)
   from public, anon, authenticated;
-grant execute on function public.olli_gmail_notice_checkpoint(text,uuid,text,text,uuid,text)
+grant execute on function public.olli_gmail_notice_checkpoint(text,uuid,text,text,uuid,text,boolean)
   to service_role;
