@@ -88,3 +88,77 @@ test('read errors fail without returning a partial positive and unspecified grou
     ...defaults, callRpc: async () => assert.fail('must not read'), classGroup: 'ALL',
   }), { code: 'OLLI_AGENT_RECURRING_AVAILABILITY_TARGET_INVALID' });
 });
+
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const router = require('../../../packages/common/olli-command-router-common.js');
+const { runRecurringAvailabilityRead } = require('../api/_lib/olli-agent/runtime.cjs');
+const example = '6개월 조회: 2026-12-09 유치부 목요일 5시 A반';
+
+test('only the explicit six-month command enters the new read path', () => {
+  assert.deepEqual(router.parseRecurringAvailabilityQuery(example), {
+    intent: 'recurring_availability', startDate: '2026-12-09', division: 'kinder',
+    weekday: 4, targetTimeLabel: '5시', classGroup: 'A',
+  });
+  assert.equal(router.parseRecurringAvailabilityQuery('유치부 목요일 5시 자리 있어?'), null);
+  assert.equal(router.parseRecurringAvailabilityQuery(example + ' 등록해줘'), null);
+  assert.equal(router.parseRecurringAvailabilityQuery(example + ' B반'), null);
+  assert.equal(router.parseRecurringAvailabilityQuery(example.replace('5시', '5시 반')).targetTimeLabel, '5시 30분');
+  assert.equal(router.parseAvailableSlotsIntent('유치부 목요일 5시 자리 있어?').scope, 'recurring');
+});
+
+test('server parses the source again and rejects a mismatched division without any RPC', async () => {
+  const readIntent = router.parseRecurringAvailabilityQuery(example);
+  await assert.rejects(runRecurringAvailabilityRead({
+    requestContext: context, sourceMessageText: example,
+    readIntent: { ...readIntent, division: 'elementary' },
+    callRpc: async () => assert.fail('mismatch must not call the database'),
+  }), { code: 'OLLI_AGENT_TIMETABLE_READ_INTENT_MISMATCH' });
+});
+
+for (const app of ['pc', 'mobile']) {
+  test(app + ' Team Chat routes the stored source through the read bridge and replies with a future conflict', async () => {
+    const pc = app === 'pc';
+    const source = fs.readFileSync(path.join(__dirname, pc ? '../../pc/pc-team-talk.js' : '../olli-talk-beta.js'), 'utf8');
+    const turn = pc ? 'resolveAiTurn' : 'resolveOlliTalkAiTurn';
+    const bridge = pc ? 'resolveSourceBoundReadAgentTurn' : 'resolveOlliTalkSourceBoundReadAgentTurn';
+    const bridgeEnd = pc ? 'resolveBatchAgentTurn' : 'resolveOlliTalkBatchAgentTurn';
+    const turnBlock = source.slice(source.indexOf('async function '+turn+'('), source.indexOf('    const pendingStructuredMakeupCancel=',source.indexOf('async function '+turn+'(')));
+    const bridgeBlock = source.slice(source.indexOf('async function '+bridge+'('), source.indexOf('async function '+bridgeEnd+'('));
+    const { callRpc } = fixture({ fullOn: '2027-05-20' });
+    let saved = 0;
+    const save = async (actualContext, reply, id) => {
+      assert.equal(actualContext, context);
+      assert.equal(id, 42);
+      assert.match(reply, /2027-05-20/);
+      saved++;
+      return { id:43 };
+    };
+    const fn = vm.runInNewContext(bridgeBlock + turnBlock + '\nthrow new Error("Expected read route");\n}\n' + turn, {
+      global: { OlliCommandRouter:router }, window: { OlliCommandRouter:router },
+      clean: (value) => String(value || '').trim(),
+      saveAssistantReply: save, saveOlliTalkOlliReply: save,
+      async fetch(url, req) {
+        const body = JSON.parse(req.body);
+        assert.equal(url, '/api/olli-agent');
+        assert.equal(body.mode, 'timetable_read');
+        assert.equal(body.sourceMessageId, 42);
+        assert.equal(body.message, example);
+        const output = await runRecurringAvailabilityRead({
+          requestContext:context, sourceMessageText:body.message, readIntent:body.readIntent, callRpc,
+        });
+        return { ok:true, json:async () => ({ ok:true, output }) };
+      },
+    });
+    const reply = await fn(example, context, 42);
+    assert.equal(reply.recordAi, false);
+    assert.equal(saved, 1);
+  });
+}
+
+test('the endpoint checks saved source before read and bypasses AI privacy/model setup for this command', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../api/olli-agent.js'), 'utf8');
+  const readBlock = source.slice(source.indexOf("if (mode === 'context_read' || mode === 'timetable_read'"));
+  assert.match(readBlock, /validatePickupSourceMessage\([\s\S]+?readIntent\?\.intent==='recurring_availability'[\s\S]+?runRecurringAvailabilityRead\([\s\S]+?return res\.status\(200\)[\s\S]+?let prepared;/);
+});

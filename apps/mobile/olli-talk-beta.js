@@ -2876,6 +2876,17 @@
     const schedule=window.OlliCommandSchedule;
     const rawCommandText=String(commandText || '').trim();
 
+    const recurringRead=router?.parseRecurringAvailabilityQuery?.(rawCommandText);
+    if(recurringRead){
+      return resolveOlliTalkSourceBoundReadAgentTurn({
+        mode:'timetable_read',
+        commandText:rawCommandText,
+        readIntent:recurringRead,
+        context,
+        replyToMessageId,
+      });
+    }
+
     const pendingStructuredMakeupCancel=olliTalkPendingActionReason?.__structuredMakeupCancel || null;
     if(
       String(olliTalkPendingActionReason?.intent || '').trim()==='cancel_makeup'

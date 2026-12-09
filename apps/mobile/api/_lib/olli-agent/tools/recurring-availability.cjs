@@ -38,13 +38,18 @@ async function assessRecurringAvailability({
   startDate,
   weekday,
   timeSlot,
+  targetTimeLabel,
   classGroup,
   callRpc = callSupabaseRpc,
 }) {
   const normalizedDivision = normalizeDivision(division);
   const slot = normalizeTimeFilter(timeSlot);
   const group = normalizeGroupFilter(classGroup);
-  if (!Number.isInteger(weekday) || weekday < 1 || weekday > 6 || !slot || group === 'ALL') {
+  const wanted = String(targetTimeLabel || '').trim();
+  if (wanted && (slot || !/^(?:[1-9]|1[0-2])시(?: 30분)?$/.test(wanted))) {
+    throw invalid('조회할 수업 시간을 확인해 주세요.');
+  }
+  if (!Number.isInteger(weekday) || weekday < 1 || weekday > 6 || (!slot && !wanted) || group === 'ALL') {
     throw invalid('정규수업을 확인할 요일, 시간, 반을 지정해 주세요.');
   }
   const startKey = normalizeDateRange(startDate, startDate).startDate;
@@ -87,7 +92,7 @@ async function assessRecurringAvailability({
         if (entry.date >= from && entry.date <= to) closed.add(entry.date);
       }
       for (const row of payload.slots) {
-        if (row.date < from || row.date > to || row.weekday !== weekday) continue;
+        if (row.date < from || row.date > to || row.weekday !== weekday || (wanted && row.time_label !== wanted)) continue;
         if (days.has(row.date)) inconsistent = true;
         days.set(row.date, row);
         if (label && label !== row.time_label) inconsistent = true;
@@ -131,4 +136,18 @@ async function assessRecurringAvailability({
   };
 }
 
-module.exports = { assessRecurringAvailability };
+function describeRecurringAvailability(result) {
+  const divisionLabel = result.division === 'kinder' ? '유치부' : '초등부';
+  const title = [divisionLabel, result.weekday_label, result.time_label, result.class_group + '반'].filter(Boolean).join(' ');
+  const period = result.start_date + '부터 ' + result.end_date + '까지';
+  if (result.status === 'conflict') {
+    return title + ': ' + period + ' 중 처음 정원에 걸리는 날은 ' + result.first_conflict_date + '입니다. 한 번의 빈자리와 정규수업 자리는 달라요.';
+  }
+  if (result.status === 'available_as_of_check') {
+    return title + ': 현재 예약 기준으로 ' + period + ' 수업일 ' + result.checked_class_dates + '회 모두 자리가 있습니다. 아직 등록하지 않았고, 일정이 바뀔 수 있어요.';
+  }
+  return title + ': ' + period + ' 전체의 정규수업 자리를 확인하지 못했어요.'
+    + (result.first_unverified_date ? ' 첫 미확인 날짜는 ' + result.first_unverified_date + '입니다.' : '');
+}
+
+module.exports = { assessRecurringAvailability, describeRecurringAvailability };
