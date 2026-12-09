@@ -640,7 +640,7 @@ const STUDENT_LEGACY_OPTIONAL_COLUMNS = new Set([
   'academy_name', 'academy_region', 'group_months', 'feedback_months'
 ]);
 
-async function postStudentWithColumnFallback(student) {
+async function postStudentWithColumnFallback(student, options = {}) {
   const payload = studentToSupabasePayload(student);
   const academyId = String(payload.academy_id || '').trim();
   const studentId = String(payload.id || '').trim();
@@ -656,8 +656,22 @@ async function postStudentWithColumnFallback(student) {
     studentId,
     forceCommon: true,
     data: payload,
+    ...(options.registrationSaveStatus ? { allowServerWithoutLocal: true } : {}),
     serverOptions: { operation: 'upsert' }
   });
+  if (options.registrationSaveStatus) {
+    Object.assign(options.registrationSaveStatus, {
+      serverSaved: result?.serverSaved === true && result?.verified === true,
+      localSaved: result?.localSaved === true,
+      localError: result?.localSaveError || result?.queueCleanupError || result?.queueError || null,
+      queued: result?.queued === true
+    });
+    if (!options.registrationSaveStatus.serverSaved) {
+      const error = new Error(result?.error?.message || '학생정보 서버 저장을 확인하지 못했습니다.');
+      error.code = result?.errorCode || 'STUDENT_SERVER_SAVE_UNCONFIRMED';
+      throw error;
+    }
+  }
 
   if (isOlliPendingCommonSaveResult(result)) {
     return [makeOlliPendingRow(payload, studentId)];
@@ -854,7 +868,7 @@ function mergeStudentInfoPreservingLocal(localStudent, remoteStudent) {
   return merged;
 }
 
-async function ensureStudentSavedToSupabase(student) {
+async function ensureStudentSavedToSupabase(student, options = {}) {
   if (!student?.name) throw new Error('학생 이름이 없습니다.');
   const academyId = requireOlliAcademyId('학생 저장');
   const safeStudent = normalizeStudentObject({
@@ -864,7 +878,7 @@ async function ensureStudentSavedToSupabase(student) {
   }, student.type || 'elementary');
 
   safeStudent.__olli_feedback_teacher_changed = student.__olli_feedback_teacher_changed === true;
-  const rows = await postStudentWithColumnFallback(safeStudent);
+  const rows = await postStudentWithColumnFallback(safeStudent, options);
   const savedRow = Array.isArray(rows) && rows.length ? rows[0] : null;
   if (safeStudent.__olli_feedback_teacher_changed && String(savedRow?.feedback_teacher || '').trim() !== String(safeStudent.feedback_teacher || '').trim()) {
     throw new Error('피드백 담임 서버 저장 결과가 일치하지 않습니다.');
@@ -873,7 +887,18 @@ async function ensureStudentSavedToSupabase(student) {
   const savedStudent = mergeStudentInfoPreservingLocal(safeStudent, remoteStudent);
   savedStudent.id = savedStudent.id || safeStudent.id;
   savedStudent.academy_id = academyId;
-  await saveStudent(savedStudent, { skipRemote: true });
+  if (!options.registrationSaveStatus) {
+    await saveStudent(savedStudent, { skipRemote: true });
+  } else {
+    try {
+      await saveStudent(savedStudent, { skipRemote: true });
+    } catch (error) {
+      // The verified server row must not be reported as a failed registration
+      // because the device's student-list cache could not be updated.
+      options.registrationSaveStatus.localSaved = false;
+      options.registrationSaveStatus.localError = error;
+    }
+  }
   return savedStudent;
 }
 
