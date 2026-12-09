@@ -67,10 +67,14 @@
       const article=element('article');
       const draft=row.draft || {};
       const title=element('div',null,'row');
-      title.append(element('h3','보강 문의'),element('span',statuses[draft.status] || '추가 확인',
+      title.append(element('h3',draft.kind==='naver_booking_notice'?'네이버 예약 알림':'보강 문의'),element('span',statuses[draft.status] || '추가 확인',
         draft.status==='candidate'?'label':'label alert'));
       article.append(title,element('p',draft.message || '별도 확인이 필요합니다.'),
         element('p',states[row.review_state] || '검토 대기','stamp'));
+      if(draft.kind==='naver_booking_notice' && draft.noticeReceivedAt) {
+        const received=new Date(draft.noticeReceivedAt);
+        if(!Number.isNaN(received.getTime())) article.append(element('p','메일 수신 '+received.toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}),'stamp'));
+      }
       if(Array.isArray(draft.slots) && draft.slots.length) {
         const list=element('ul');
         for(const s of draft.slots) list.append(element('li',
