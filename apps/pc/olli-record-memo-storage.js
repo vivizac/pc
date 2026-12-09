@@ -37,7 +37,11 @@ installObservationMemoStorage({
   }
 });
 
+let pcStudentRegistrationAttempt = null;
+let pcStudentRegistrationInFlight = false;
 function openStudentModal() {
+  if (pcStudentRegistrationInFlight) return;
+  pcStudentRegistrationAttempt = null;
   window.__olliPendingTrialRegistration = null;
   const targetView = (currentRecordView === 'elementary' || currentRecordView === 'kinder')
     ? currentRecordView
@@ -175,6 +179,7 @@ function closeStudentModal() {
   hideModalOnly('studentModal');
 }
 async function confirmStudent() {
+  if (pcStudentRegistrationInFlight) return;
   const name = document.getElementById('studentNameInput').value.trim();
   const year = Number(document.getElementById('studentYearBadge')?.value || getCurrentYear());
   const month = Number(document.getElementById('studentMonthInput').value);
@@ -203,7 +208,9 @@ async function confirmStudent() {
   const type = currentRecordView === 'kinder' ? 'kinder' : 'elementary';
   const list = getStudentsByType(type);
   const guardianRoot = document.querySelector('#studentModal .modalCard');
-  const previouslyRegistered = window.OlliGuardianContact?.registered(guardianRoot);
+  const attemptKey = JSON.stringify([getOlliCurrentAcademyId(), type, name, year, month, day]);
+  const previousAttempt = pcStudentRegistrationAttempt?.key === attemptKey ? pcStudentRegistrationAttempt : null;
+  const previouslyRegistered = window.OlliGuardianContact?.registered(guardianRoot) || previousAttempt?.savedStudent;
   const duplicate = list.some(student => String(student.id) !== String(previouslyRegistered?.id || '') && student.name === name && String(student.year) === String(year) && String(student.month) === String(month) && String(student.day) === String(day));
   if (duplicate) {
     alert('같은 이름과 등록일의 학생이 이미 등록되어 있습니다.');
@@ -231,17 +238,19 @@ async function confirmStudent() {
   }
 
   let registrationRouting = null;
+  pcStudentRegistrationInFlight = true;
   if (typeof window.olliPrepareStudentRegistrationRouting === 'function') {
     try {
       registrationRouting = await window.olliPrepareStudentRegistrationRouting(type);
     } catch (error) {
+      pcStudentRegistrationInFlight = false;
       alert(error?.message || error || '선택한 수업 클래스를 확인하지 못했습니다.');
       return;
     }
   }
 
   const newStudent = {
-    id: previouslyRegistered?.id || uid(),
+    id: previouslyRegistered?.id || previousAttempt?.id || uid(),
     type,
     name,
     year,
@@ -264,9 +273,12 @@ async function confirmStudent() {
     status: 'active'
   };
 
+  pcStudentRegistrationAttempt = { key: attemptKey, id: newStudent.id, savedStudent: previouslyRegistered || null };
+  const registrationSaveStatus = { serverSaved: false, localSaved: null, queued: false };
   try {
     const guardianDraft = window.OlliGuardianContact?.capture(guardianRoot);
-    const savedStudent = await ensureStudentSavedToSupabase(newStudent);
+    const savedStudent = await ensureStudentSavedToSupabase(newStudent, { registrationSaveStatus });
+    pcStudentRegistrationAttempt.savedStudent = savedStudent;
     window.OlliGuardianContact?.markRegistered(guardianRoot, savedStudent);
     await window.OlliGuardianContact?.save(guardianRoot, savedStudent, guardianDraft);
     if (trialRegistration && trialRegistration.previewStatus === 'ready') {
@@ -280,8 +292,13 @@ async function confirmStudent() {
       showPushToast('체험 피드백 없이 학생을 추가했습니다. 체험 피드백 원본은 그대로 보존됩니다.');
     }
     closeStudentModal();
-    await loadRecords('');
-    showPushToast(`${savedStudent.name} 학생이 저장되었습니다.`);
+    try { await loadRecords(''); }
+    catch (error) { console.warn('학생 서버 저장 후 목록 새로고침 실패:', error?.name || 'RefreshError'); }
+    if (registrationSaveStatus.localSaved === false || registrationSaveStatus.localError) {
+      alert('서버 저장 완료\n기기 저장 실패\n\n학생정보는 서버에 안전하게 저장되었습니다. 기기 저장공간 또는 기기 저장 상태를 확인해 주세요. 다시 등록할 필요는 없습니다.');
+    } else {
+      showPushToast(`${savedStudent.name} 학생 · 서버 저장 완료 / 기기 저장 완료`);
+    }
 
     // PC 클래스 라우팅이 활성화되어 있으면 그 경로가 시간표의 단일 원본입니다.
     // 그렇지 않은 화면에서는 기존 요일/시간 기반 저장을 하위 호환 경로로 유지합니다.
@@ -316,8 +333,19 @@ async function confirmStudent() {
       }
     }
   } catch (err) {
-    alert(`학생 저장에 실패했어요.\n\n${err.message || err}`);
+    if (registrationSaveStatus.serverSaved) {
+      const deviceStatus = registrationSaveStatus.localSaved === true && !registrationSaveStatus.localError
+        ? '기기 저장 완료' : '기기 저장 실패';
+      alert(`서버 저장 완료\n${deviceStatus}\n\n학생정보는 저장되었으나 후속 처리에 실패했습니다. 다시 등록하지 말고 입력 내용을 확인해 주세요.\n${err.message || err}`);
+    } else if (registrationSaveStatus.localSaved !== null) {
+      const deviceStatus = registrationSaveStatus.localSaved ? '기기 저장 완료' : '기기 저장 실패';
+      const queueStatus = registrationSaveStatus.queued ? '재전송 대기열에 보관했습니다.' : '입력 내용을 유지한 채 다시 저장해 주세요.';
+      alert(`서버 저장 미확인\n${deviceStatus}\n\n${queueStatus}\n${err.message || err}`);
+    } else {
+      alert(`학생 저장에 실패했어요.\n\n${err.message || err}`);
+    }
   } finally {
+    pcStudentRegistrationInFlight = false;
     if (registrationRouting?.handled === true && typeof window.olliReleaseStudentRegistrationRouting === 'function') {
       window.olliReleaseStudentRegistrationRouting();
     }
