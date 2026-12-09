@@ -7,6 +7,8 @@ on:
       - 'packages/common/olli-command-schedule-common.js'
       - 'apps/mobile/api/_lib/olli-agent/tools/automation-availability.cjs'
       - 'apps/mobile/tests/olli-agent-automation-availability.test.cjs'
+      - 'apps/mobile/api/_lib/olli-agent/tools/makeup-automation-preview.cjs'
+      - 'apps/mobile/tests/olli-agent-makeup-automation-preview.test.cjs'
       - 'apps/mobile/api/_lib/olli-agent/waitlist-guest-privacy.cjs'
       - 'apps/mobile/api/_lib/olli-agent/runtime.cjs'
       - 'apps/mobile/api/_lib/olli-agent/tools/waitlist-add-prepare-tools.cjs'
@@ -59,7 +61,7 @@ jobs:
           node --test tests/olli-agent-waitlist-update-prepare-tool.test.cjs
       - name: Validate timetable read server
         working-directory: apps/mobile
-        run: node --test tests/olli-agent-timetable-read-production-contract.test.cjs tests/olli-agent-automation-availability.test.cjs
+        run: node --test tests/olli-agent-timetable-read-production-contract.test.cjs tests/olli-agent-automation-availability.test.cjs tests/olli-agent-makeup-automation-preview.test.cjs
       - name: Validate timetable read PC bridge
         working-directory: apps/pc
         run: node --test tests/team-talk-timetable-read-agent-bridge.test.cjs
