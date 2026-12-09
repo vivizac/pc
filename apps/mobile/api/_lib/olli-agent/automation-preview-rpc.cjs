@@ -4,7 +4,7 @@ const { SUPABASE_URL }=require('./supabase-rpc.cjs');
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const READ_OR_REVIEW_ONLY=new Set([
   'olli_team_talk_settings_get','olli_team_chat_members',
-  'olli_automation_review_inbox','olli_gmail_notice_checkpoint','olli_consultation_review_preview','olli_schedule_availability_slots',
+  'olli_automation_review_inbox','olli_gmail_notice_checkpoint','olli_consultation_review_preview','olli_schedule_availability_slots','olli_schedule_availability_horizon','olli_schedule_calendar_range',
 ]);
 
 // An independently deployed preview must never silently use the regular Agent's database.

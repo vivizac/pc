@@ -2,8 +2,9 @@
 
 const { createHash } = require('node:crypto');
 const { callSupabaseRpc } = require('../supabase-rpc.cjs');
-const { previewMakeupRequest } = require('./makeup-automation-preview.cjs');
+const { previewMakeupRequest,previewTrialRequest } = require('./makeup-automation-preview.cjs');
 const { consultationReviewPreview } = require('./consultation-review-preview.cjs');
+const { previewRegularMove } = require('./regular-move-review-preview.cjs');
 
 function digest(input) {
   return createHash('sha256').update(input).digest('hex');
@@ -54,19 +55,21 @@ async function automationReviewInbox({
   }
   if (body.operation === 'list') {
     result = await callRpc('olli_automation_review_inbox',{ ...args, p_action:'list' });
-  } else if (body.operation === 'prepare') {
+  } else if (['prepare','prepare_trial','prepare_move'].includes(body.operation)) {
+    const isTrial=body.operation==='prepare_trial';
+    const isMove=body.operation==='prepare_move';
     if (typeof body.eventId !== 'string' || !/^[A-Za-z0-9_-]{12,100}$/.test(body.eventId) ||
         !validRevision(body.revision)) throw invalid('INVALID_EVENT');
     const request = normalizedRequest(body.request);
     const eventArgs = {
-      ...args, p_event_key:digest(source+':'+body.eventId),
+      ...args, p_event_key:digest(source+(isTrial?':trial:':isMove?':move:':':')+body.eventId),
       p_revision:body.revision, p_fingerprint:digest(JSON.stringify(request)),
     };
     const existing = await callRpc('olli_automation_review_inbox',{ ...eventArgs, p_action:'lookup' });
     if (existing?.ok !== true || existing.item) {
       result = existing;
     } else {
-      const preview = await createPreview({ requestContext, request, callRpc });
+      const preview = await (isTrial?previewTrialRequest:isMove?previewRegularMove:createPreview)({ requestContext, request, callRpc });
       result = await callRpc('olli_automation_review_inbox',{
         ...eventArgs, p_action:'save',
         // No original message, student information, or execution authority is persisted.

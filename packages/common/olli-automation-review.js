@@ -96,7 +96,7 @@
       const article=element('article');
       const draft=row.draft || {};
       const title=element('div',null,'row');
-      title.append(element('h3',draft.kind==='naver_booking_notice'?'네이버 예약 알림':'보강 문의'),element('span',statuses[draft.status] || '추가 확인',
+      title.append(element('h3',draft.kind==='naver_booking_notice'?'네이버 예약 알림':draft.kind==='trial_preview'?'체험수업 문의':draft.kind==='regular_move_preview'?'정규수업 이동 문의':'보강 문의'),element('span',statuses[draft.status] || '추가 확인',
         draft.status==='candidate'?'label':'label alert'));
       article.append(title,element('p',draft.message || '별도 확인이 필요합니다.'),
         element('p',states[row.review_state] || '검토 대기','stamp'));
@@ -156,11 +156,12 @@
     event.preventDefault();
     const data=new FormData(form);
     const request={division:data.get('division'),date:data.get('date')};
+    const operation=data.get('kind')==='trial'?'prepare_trial':data.get('kind')==='move'?'prepare_move':'prepare';
     run(async context=>{
       if(!isEnabled || key(context)!==viewKey) throw new Error('ACADEMY_CHANGED');
-      const fingerprint=JSON.stringify(request);
+      const fingerprint=JSON.stringify({operation,request});
       if(!recent.has(fingerprint)) recent.set(fingerprint,crypto.randomUUID());
-      await call({operation:'prepare',eventId:recent.get(fingerprint),revision:1,request},context);
+      await call({operation,eventId:recent.get(fingerprint),revision:1,request},context);
       await load(context,'확인용 초안을 만들었어요.');
     });
   });

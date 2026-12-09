@@ -99,6 +99,13 @@ async function startFixture({port=0,host='127.0.0.1',dbDir='',initialize=true}={
       data={ok:true,slots:closed?[]:[{date,weekday,time_slot:5,class_group:'A',grouped:true,
         capacity:5,remaining,available:remaining>0,class_full:remaining===0,student_name:'test-fixture-person'}],
         closed_dates:closed?[{date,reason:'휴원'}]:[]};
+    } else if(rpc==='olli_schedule_availability_horizon'||rpc==='olli_schedule_calendar_range'){
+      const start=args.p_start_date;
+      const dates={ok:true,start_date:start,end_date:args.p_end_date};
+      const fixtureSlot={division:'kinder',weekday:new Date(start).getUTCDay()||7,time_slot:5,class_group:'A',
+        effective_from:start};
+      data=rpc==='olli_schedule_calendar_range'?{...dates,days:[]}
+        :{...dates,kinder_capacity:5,enrollments:[fixtureSlot],one_time_sessions:[],class_teachers:[fixtureSlot]};
     } else if(rpc==='olli_automation_review_inbox'){
       const k=['p_session_token','p_academy_id','p_action','p_event_key','p_revision','p_fingerprint','p_draft','p_decision'];
       const values=k.map(k=>args[k]??null);

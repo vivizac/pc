@@ -15,13 +15,14 @@ label{display:block;font-size:.9rem;font-weight:670;margin:0 0 12px}input,select
 </head>
 <body>
 <main>
-  <header><span class="kicker">OLLI WORK / 보강</span><h1>업무 검토함</h1><p class="sub">보강 자리 후보와 확인이 필요한 예약 알림을 살펴봅니다.</p></header>
+  <header><span class="kicker">OLLI WORK</span><h1>업무 검토함</h1><p class="sub">보강·체험·정규수업 이동 후보와 확인이 필요한 예약 알림을 살펴봅니다.</p></header>
   <p class="notice">검토만 기록합니다. 시간표에 등록하거나 학부모에게 답장하지 않습니다.</p>
   <div class="grid">
     <section class="box" id="intake" hidden>
-      <h2>보강 문의 확인</h2>
+      <h2>수업 문의 확인</h2>
       <p class="sub">희망일을 선택하면 그날의 빈자리를 확인할 수 있어요.</p>
       <form id="request-form">
+        <label>업무 종류<select name="kind" required><option value="makeup">보강</option><option value="trial">체험수업</option><option value="move">정규수업 이동</option></select></label>
         <label>수업 구분<select name="division" required><option value="kinder">유치부</option><option value="elementary">초등부</option></select></label>
         <label>희망 날짜<input type="date" name="date" required></label>
         <button class="primary" type="submit">자리 확인하기</button>

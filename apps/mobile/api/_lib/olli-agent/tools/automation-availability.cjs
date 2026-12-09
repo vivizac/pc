@@ -54,11 +54,16 @@ async function readAutomationAvailability({
       change.division === slot.division && change.weekday === slot.weekday &&
       change.timeSlot === slot.timeSlot && change.classGroup === slot.classGroup && change.remaining === 0,
     );
+    const singleDateConflict=result.oneTimeExceptions.find((day)=>
+      day.division===slot.division && day.weekday===slot.weekday &&
+      day.timeSlot===slot.timeSlot && day.classGroup===slot.classGroup && day.remaining===0,
+    );
     return {
       weekday: slot.weekday, timeSlot: slot.timeSlot, classGroup: slot.classGroup,
       bookingAvailable: slot.bookingAvailable, firstBookingDate: slot.firstBookingDate || null,
       regularAdmissionAvailable: slot.regularAdmissionAvailable,
       firstRegularConflictDate: slot.remaining === 0 ? slot.date : (conflict?.date || null),
+      firstOneTimeConflictDate: singleDateConflict?.date || null,
     };
   });
   return {

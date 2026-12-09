@@ -24,14 +24,14 @@ async function runMakeupInboxBatch({
   }
   for(const event of events){
     if (await isPaused()) return {...summary,status:'paused'};
-    if (!event || event.academyId!==requestContext.academyId || event.kind!=='makeup') {
+    if (!event || event.academyId!==requestContext.academyId || !['makeup','trial'].includes(event.kind)) {
       summary.skipped++;
       continue;
     }
     try {
       await reviewInbox({
         requestContext,source:'inbox_readonly',
-        body:{operation:'prepare',eventId:event.id,revision:event.revision,request:event.request},
+        body:{operation:event.kind==='trial'?'prepare_trial':'prepare',eventId:event.id,revision:event.revision,request:event.request},
       });
       summary.handled++;
     } catch(error) {
