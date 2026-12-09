@@ -764,11 +764,21 @@
     return { available:false, firstDate:'' };
   }
 
+  function recurringAvailabilityWindow(date) {
+    const start = localDateKey(date || new Date());
+    return { startDate:start, endDate:addDaysKey(start, 365) };
+  }
+
   async function findRecurringAvailability(options) {
     const opts = options || {};
-    const start = localDateKey(opts.date || new Date());
-    const end = addDaysKey(start, 365);
-    const data = await loadAvailabilityHorizon(start, end);
+    const window = recurringAvailabilityWindow(opts.date);
+    const data = await loadAvailabilityHorizon(window.startDate, window.endDate);
+    return calculateRecurringAvailability(data, opts, window);
+  }
+
+  // Shared by Team Chat and read-only automation. Fetching stays with the caller.
+  function calculateRecurringAvailability(data, opts, window) {
+    const { startDate:start, endDate:end } = window;
     const candidates = candidateRecurringSlots(data, opts);
     const baselineSlots = candidates.map(candidate => recurringBaselineSlot(data, candidate, start));
     const regularChanges = [];
@@ -4582,6 +4592,8 @@
     findAvailableSlots,
     findWeekAvailability,
     findRecurringAvailability,
+    recurringAvailabilityWindow,
+    calculateRecurringAvailability,
     findRosterEntries,
     findPickups,
     findStudentSchedule,
@@ -4600,4 +4612,4 @@
     writeConfirmationMessage,
     writeSuccessMessage
   });
-})(window);
+})(typeof window === 'undefined' ? module.exports : window);

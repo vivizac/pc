@@ -712,14 +712,6 @@ export default async function handler(req, res) {
         ? (body.readIntent && typeof body.readIntent==='object' ? body.readIntent : null)
         : null;
 
-      if(effectiveMode==='timetable_read' && readIntent?.intent==='recurring_availability'){
-        // The source and academy were verified above. No AI prompt or student lookup is needed.
-        const output=await runtimeModule.runRecurringAvailabilityRead({
-          requestContext,sourceMessageText:executionMessage,readIntent,
-        });
-        return res.status(200).json({ok:true,mode:effectiveMode,output});
-      }
-
       if(effectiveMode==='timetable_read' && !readIntent){
         return res.status(400).json({
           error:'timetable_read에는 Router가 확정한 readIntent가 필요합니다.',

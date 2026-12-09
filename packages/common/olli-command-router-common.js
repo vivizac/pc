@@ -2022,20 +2022,6 @@
     };
   }
 
-  // Explicit Team Chat read command. Keep it out of the short-query and write routers.
-  function parseRecurringAvailabilityQuery(text) {
-    const match=cleanText(text).match(/^6\s*개월\s*조회\s*[:：]\s*(\d{4}-\d{2}-\d{2})\s+(유치부|초등부)\s+([월화수목금토])요일\s+(1[0-2]|[1-9])\s*시(\s*(?:30\s*분|반))?\s+([AaBb])\s*반[?!.。]?$/);
-    if(!match) return null;
-    return {
-      intent:'recurring_availability',
-      startDate:match[1],
-      division:match[2]==='유치부'?'kinder':'elementary',
-      weekday:WEEKDAY_MAP[match[3]],
-      targetTimeLabel:match[4]+'시'+(match[5]?' 30분':''),
-      classGroup:match[6].toUpperCase(),
-    };
-  }
-
   function parseQueryIntent(text) {
     const normalizedText = cleanText(text);
     return parseMultiQueryIntent(normalizedText)
@@ -4619,7 +4605,6 @@
     getStructuredWriteDraftState,
     updateStructuredWriteDraft,
     parseQueryIntent,
-    parseRecurringAvailabilityQuery,
     parseStudentScheduleQueryIntent,
     parseMultiQueryIntent,
     parseAvailableSlotsIntent,

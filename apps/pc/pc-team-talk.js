@@ -3759,17 +3759,6 @@
     const schedule = global.OlliCommandSchedule;
     const rawCommandText=clean(commandText);
 
-    const recurringRead=router?.parseRecurringAvailabilityQuery?.(rawCommandText);
-    if(recurringRead){
-      return resolveSourceBoundReadAgentTurn({
-        mode:'timetable_read',
-        commandText:rawCommandText,
-        readIntent:recurringRead,
-        current,
-        replyToMessageId,
-      });
-    }
-
     const pendingStructuredMakeupCancel=state.pendingActionReason?.__structuredMakeupCancel || null;
     if(
       clean(state.pendingActionReason?.intent)==='cancel_makeup'

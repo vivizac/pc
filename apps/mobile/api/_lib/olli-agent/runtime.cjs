@@ -6956,16 +6956,6 @@ async function runPickupRead({
   return Object.assign({},result,{output:restorePreparedSubjectLabels(result?.output,preparedPrivacy)});
 }
 
-async function runRecurringAvailabilityRead({requestContext,sourceMessageText,readIntent,callRpc}) {
-  const parsed=loadSharedCommandRouter().parseRecurringAvailabilityQuery(sourceMessageText);
-  if(!parsed || canonicalReadIntent(readIntent)!==canonicalReadIntent(parsed)){
-    throw runtimeError('저장된 원문과 6개월 조회 조건이 일치하지 않습니다.',409,'OLLI_AGENT_TIMETABLE_READ_INTENT_MISMATCH');
-  }
-  const {assessRecurringAvailability,describeRecurringAvailability}=require('./tools/recurring-availability.cjs');
-  const result=await assessRecurringAvailability({...parsed,requestContext,callRpc});
-  return describeRecurringAvailability(result);
-}
-
 async function runTimetableRead({
   agentContext,
   requestContext,
@@ -7385,7 +7375,6 @@ module.exports = {
   runContextualReadAgent,
   runStudentScheduleRead,
   runTimetableRead,
-  runRecurringAvailabilityRead,
   parseTimetableAdminSource,
   runTimetableAdminPrepare,
   runStructuredTimetableAdminPrepare,
