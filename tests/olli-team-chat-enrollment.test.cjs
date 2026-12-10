@@ -63,3 +63,35 @@ test('registration RPC receives the original message and academy context, and th
   assert.doesNotMatch(answer, /010/);
   assert.equal(await router.runNewEnrollment(parsed, context, 42, async () => ({ ok:false, message:'정원 마감' })), '정원 마감');
 });
+
+test('explicit enrollment date weekday must agree, but a separate recurring schedule can differ', () => {
+  assert.match(router.parseNewEnrollment('김올리 6세 12월 17일 수요일 5시 A반 신규등록해줘', today).message, /목요일.*서로 맞지/);
+  assert.match(router.parseNewEnrollment('김올리 6세 2027-01-07 수요일 5시 A반 신규등록해줘', today).message, /목요일.*서로 맞지/);
+  assert.equal(router.parseNewEnrollment('김올리 6세 12월 17일 목요일 5시 A반 금요일 4시 A반 신규등록해줘', today).pairs.length, 2);
+  assert.equal(router.parseNewEnrollment('김올리 6세 12월 17일 등록일, 수업은 금요일 5시 A반 신규등록해줘', today).pairs[0].weekday, 5);
+});
+
+test('missing enrollment fields use natural Korean particles', () => {
+  assert.equal(router.parseNewEnrollment('김올리 유치부 12월 17일 목요일 5시 A반 신규등록해줘', today).message, '유치부 나이를 알려 주세요.');
+  assert.equal(router.parseNewEnrollment('김올리 6세 12월 17일 신규등록해줘', today).message, '수업 요일과 시간을 알려 주세요.');
+});
+
+test('class roster accepts the roster keyword without the class keyword', () => {
+  assert.equal(router.parseRosterQueryIntent('다음 주 목요일 5시 명단 알려줘').rosterKind, 'class_roster');
+  assert.equal(router.parseRosterQueryIntent('오늘 4시 A반 명단').rosterKind, 'class_roster');
+  assert.equal(router.parseRosterQueryIntent('다음 주 보강 명단').rosterKind, 'makeup');
+  assert.equal(router.parseRosterQueryIntent('오늘 결석 명단').rosterKind, 'absence');
+  assert.equal(router.parseRosterQueryIntent('대기 명단').rosterKind, 'waitlist');
+  assert.equal(router.parseRosterQueryIntent('픽업 명단'), null);
+});
+
+test('recurring availability labels baseline and future minimum separately', () => {
+  global.window = {};
+  require('../packages/common/olli-command-schedule-common.js');
+  const schedule = global.window.OlliCommandSchedule;
+  const slot = {division:'kinder',weekday:3,timeSlot:5,classGroup:'A',grouped:true,regularCount:2,remaining:3,safeRegularRemaining:2,capacity:5};
+  const result = schedule.describeRecurringAvailability({purpose:'new_enrollment',division:'kinder',startDate:'2026-12-10',endDate:'2027-12-09',allSlots:[slot],displaySlots:[slot],regularChanges:[{...slot,date:'2027-01-13',regularCount:3,remaining:2}]});
+  assert.match(result, /확인 기간 중 최소 정규 잔여 자리 2자리/);
+  assert.match(result, /조회 시작일 기준 3자리/);
+  assert.match(result, /365일.*2027-12-09/);
+});
