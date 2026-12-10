@@ -1904,7 +1904,7 @@
     else if (/(?:보강|보충(?:수업)?)/.test(compact)) rosterKind = 'makeup';
     else if (/(?:체험(?:수업|클래스)?)/.test(compact)) rosterKind = 'trial';
     else if (/(?:대기(?:자|명단|리스트)?|웨이팅(?:리스트)?)/.test(compact)) rosterKind = 'waitlist';
-    else if (/(?:수업|클래스)/.test(compact)) rosterKind = 'class_roster';
+    else if (/(?:수업|클래스)/.test(compact) || (/명단/.test(compact) && !/(?:픽업|선생님|교사|강사|학부모|퇴원|휴원|재원생|신규등록)/.test(compact))) rosterKind = 'class_roster';
     if (!rosterKind) return null;
 
     const asksForRoster =
@@ -4718,8 +4718,24 @@
     if (division === 'kinder' ? !age : !grade && !age) missing.push(division === 'kinder' ? '유치부 나이' : '나이 또는 초등부 학년');
     if (!startDate) missing.push('신규등록 날짜');
     if (!pairs.length) missing.push('수업 요일과 시간');
-    if (missing.length) return { message:`${missing.join(', ')}을(를) 알려 주세요.` };
+    if (missing.length) {
+      const last = missing[missing.length - 1];
+      const code = last.charCodeAt(last.length - 1);
+      const particle = code >= 0xAC00 && code <= 0xD7A3 && (code - 0xAC00) % 28 !== 0 ? '을' : '를';
+      return { message:`${missing.join(', ')}${particle} 알려 주세요.` };
+    }
     if (startDate < today) return { message:'신규등록 날짜를 오늘 이후로 지정해 주세요.' };
+    // A weekday attached to the enrollment date must describe that date.
+    // A separately supplied recurring weekday may differ from the enrollment date.
+    const afterDate = details.slice(dateMatch.index + dateMatch[0].length);
+    const statedDay = afterDate.match(/^\s*(?:\(\s*([일월화수목금토])(?:요일)?\s*\)|([일월화수목금토])요일|([일월화수목금토])(?=\s*(?:오전|오후)?\s*\d{1,2}\s*(?:시|:)))/);
+    if (statedDay) {
+      const actualDay = new Date(startDate + 'T00:00:00Z').getUTCDay();
+      const stated = statedDay[1] || statedDay[2] || statedDay[3];
+      if (ENROLLMENT_DAYS.indexOf(stated) !== actualDay) {
+        return { message:`${startDate}의 실제 요일은 ${ENROLLMENT_DAYS[actualDay]}요일이에요. 신규등록 희망 날짜와 요일이 서로 맞지 않아요. 어느 쪽이 맞는지 알려 주세요.` };
+      }
+    }
     if (phoneMatch && !/^01[016789]\d{7,8}$/.test(phone)) return { message:'보호자 휴대전화 번호를 확인해 주세요.' };
     const phoneRedacted = input.includes(REDACTED_ENROLLMENT_PHONE);
     return { student:{ name, division, enrolled_at:startDate, age:age || null, grade:grade || null, kindergarten, school, phone_redacted:phoneRedacted }, pairs, phone };
