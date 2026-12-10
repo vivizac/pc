@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'packages/common/olli-command-router-common.js'
+      - 'packages/common/olli-command-schedule-common.js'
+      - 'tests/olli-new-enrollment-availability.test.cjs'
       - 'apps/mobile/api/_lib/olli-agent/waitlist-guest-privacy.cjs'
       - 'apps/mobile/api/_lib/olli-agent/runtime.cjs'
       - 'apps/mobile/api/_lib/olli-agent/tools/waitlist-add-prepare-tools.cjs'
@@ -36,6 +38,7 @@ jobs:
       - name: Check syntax
         run: |
           node --check packages/common/olli-command-router-common.js
+          node --check packages/common/olli-command-schedule-common.js
           node --check apps/mobile/api/_lib/olli-agent/waitlist-guest-privacy.cjs
           node --check apps/mobile/api/_lib/olli-agent/runtime.cjs
           node --check apps/mobile/api/_lib/olli-agent/tools/waitlist-add-prepare-tools.cjs
@@ -54,6 +57,8 @@ jobs:
           node --test tests/olli-agent-guest-waitlist-contract.test.cjs
           node --test tests/olli-agent-waitlist-add-prepare-tool.test.cjs
           node --test tests/olli-agent-waitlist-update-prepare-tool.test.cjs
+      - name: Validate new enrolment availability in Team Chat
+        run: node --test tests/olli-new-enrollment-availability.test.cjs
       - name: Validate timetable read server
         working-directory: apps/mobile
         run: node --test tests/olli-agent-timetable-read-production-contract.test.cjs

@@ -987,7 +987,10 @@
     const data = result || {};
     const display = Array.isArray(data.displaySlots) ? data.displaySlots : [];
     const allSlots = Array.isArray(data.allSlots) ? data.allSlots : [];
-    const lines = [];
+    const newEnrollment = clean(data.purpose) === 'new_enrollment';
+    const lines = newEnrollment && data.startDate && data.endDate
+      ? ['신규 정규 자리 확인 기간 ' + data.startDate + ' ~ ' + data.endDate]
+      : [];
     const relevantKeys = new Set(allSlots.map(slot => slotKey(slot)));
     const singleSlot = allSlots.length === 1;
     const baselineByKey = new Map(allSlots.map(slot => [slotKey(slot), slot]));
@@ -1078,9 +1081,13 @@
         lines.push(currentDetail(slot));
 
         const key = slotKey(slot);
+        const changesForSlot = regularChanges.filter(item => slotKey(item) === key);
+        if (newEnrollment) {
+          const firstFull = slot.remaining === 0 ? slot : changesForSlot.find(item => item.remaining === 0);
+          if (firstFull) lines.push(shortDateLabel(firstFull.date) + '은 확인 기간 중 처음 정규 인원만으로 마감되는 날이에요.');
+        }
         let previousRegularCount = Number(slot && slot.regularCount || 0);
-        regularChanges
-          .filter(item => slotKey(item) === key)
+        changesForSlot
           .slice(0, 12)
           .forEach(item => {
             const nextRegularCount = Number(item.regularCount || 0);
@@ -1098,9 +1105,15 @@
             previousRegularCount = nextRegularCount;
           });
 
-        exceptions
-          .filter(item => slotKey(item) === key)
-          .slice(0, 12)
+        const exceptionsForSlot = exceptions.filter(item => slotKey(item) === key);
+        const shownExceptions = exceptionsForSlot.slice(0, 12);
+        if (newEnrollment) {
+          const firstTemporaryFull = exceptionsForSlot.find(item => item.remaining === 0 && item.regularCount < item.capacity);
+          if (firstTemporaryFull && !shownExceptions.includes(firstTemporaryFull)) {
+            shownExceptions[shownExceptions.length - 1] = firstTemporaryFull;
+          }
+        }
+        shownExceptions
           .forEach(item => {
             const reservation = oneTimeReservationText(item);
             if (!reservation) return;
@@ -1112,7 +1125,9 @@
             } else {
               lines.push(
                 shortDateLabel(item.date) + '은 ' + reservation
-                + '이 예약되어 있어 해당 날짜도 마감입니다.'
+                + (newEnrollment && item.regularCount < item.capacity
+                  ? '이 예약되어 있어 해당 날짜의 수업만 마감입니다.'
+                  : '이 예약되어 있어 해당 날짜도 마감입니다.')
               );
             }
           });
