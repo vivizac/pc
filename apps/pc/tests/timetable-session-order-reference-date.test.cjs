@@ -8,40 +8,55 @@ const vm = require('node:vm');
 const timetable = fs.readFileSync(path.join(__dirname, '..', 'pc-timetable.js'), 'utf8');
 const service = fs.readFileSync(path.join(__dirname, '..', 'pc-timetable-service.js'), 'utf8');
 
-function referenceFor(visibleMonday, currentSaturday) {
-  const helper = timetable.match(/  function sessionOrderReferenceDate\(\) \{[\s\S]*?\n  \}/)?.[0];
-  assert.ok(helper, 'shared session-order reference date helper must exist');
+function referenceFor(visibleMonday, clickedDate) {
   const context = {
-    state: { weekStart: new Date(visibleMonday + 'T12:00:00') },
-    currentWeekEndDate: () => new Date(currentSaturday + 'T12:00:00'),
-    addDays(date, days) {
-      const next = new Date(date);
-      next.setDate(next.getDate() + days);
-      return next;
-    }
+    Date,
+    state: { weekStart: new Date(visibleMonday + 'T00:00:00') },
+    dialog: { fromTimetable: Boolean(clickedDate), effectiveDate: clickedDate },
+    clean: value => String(value || '')
   };
-  const date = vm.runInNewContext(helper + '\nsessionOrderReferenceDate()', context);
-  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
+  const dateHelpers = timetable.slice(timetable.indexOf('  function pad('), timetable.indexOf('  function koreanDate('));
+  const reference = timetable.match(/  function sessionOrderReferenceDate\(dialog\) \{[\s\S]*?\n  \}/)?.[0];
+  assert.ok(reference, 'shared session-order reference date helper must exist');
+  return vm.runInNewContext(dateHelpers + reference + '\ndateKey(sessionOrderReferenceDate(dialog))', context);
 }
 
-test('session-order reference uses week end so newly added Thursday is eligible on Tuesday', () => {
-  assert.equal(referenceFor('2026-11-02', '2026-11-07'), '2026-11-07');
+test('the January 6 card uses the January 4 week and includes a new Thursday registration', () => {
+  assert.equal(referenceFor('2027-01-04', '2027-01-06'), '2027-01-09');
+  assert.equal(referenceFor('2026-12-28', '2027-01-07'), '2027-01-09');
 });
 
-test('session-order reference follows the visible future week for upcoming registrations', () => {
-  assert.equal(referenceFor('2026-11-09', '2026-11-07'), '2026-11-14');
-  assert.equal(referenceFor('2026-10-26', '2026-11-07'), '2026-11-07');
+test('earlier cards and the sidebar use their displayed week', () => {
+  assert.equal(referenceFor('2026-12-28', '2026-12-30'), '2027-01-02');
+  assert.equal(referenceFor('2026-12-28'), '2027-01-02');
 });
 
-test('popup and save use the same effective date, not today', () => {
-  const setter = timetable.slice(timetable.indexOf('  async function setWeeklySessionOrder('), timetable.indexOf('  function cellMemoInfo('));
-  const popup = timetable.slice(timetable.indexOf('  function regularCardSettingsHtml('), timetable.indexOf('  function teacherControlsHtml(', timetable.indexOf('  function regularCardSettingsHtml(')) === -1 ? undefined : timetable.indexOf('  function teacherControlsHtml(', timetable.indexOf('  function regularCardSettingsHtml(')));
-  assert.match(setter, /const date = sessionOrderReferenceDate\(\)/);
-  assert.match(setter, /activeWeeklySessions\(studentId, date\)/);
-  assert.match(setter, /service\.setSessionOrder\(studentId, enrollmentId, Number\(order\), dateKey\(date\)\)/);
-  assert.doesNotMatch(setter, /todayKey\(\)/);
-  assert.match(popup, /const weekReferenceDate = sessionOrderReferenceDate\(\)/);
-  assert.match(popup, /enrollmentEffectiveOn\(item,\s*weekReferenceDate\)/);
+test('save sends Monday while validating the same Saturday roster as the popup', async () => {
+  const code = timetable.slice(timetable.indexOf('  async function setWeeklySessionOrder('), timetable.indexOf('  function cellMemoInfo('));
+  const dateHelpers = timetable.slice(timetable.indexOf('  function pad('), timetable.indexOf('  function koreanDate('));
+  const events = [];
+  const context = {
+    Date,
+    state: {},
+    dialog: { studentId: 'student' },
+    clean: value => String(value || ''),
+    sessionOrderReferenceDate: () => new Date('2027-01-09T00:00:00'),
+    activeWeeklySessions(student, date) {
+      events.push(['validate', student, date.getDate()]);
+      return [{ id: 'wed' }, { id: 'thu' }];
+    },
+    service: { async setSessionOrder(...args) { events.push(['save', ...args]); } },
+    async refreshStudentsFromServer() { events.push(['refresh']); },
+    async loadWeek() { events.push(['reload']); }
+  };
+  await vm.runInNewContext(dateHelpers + code + "\nsetWeeklySessionOrder(dialog, 'wed', 2)", context);
+  assert.deepEqual(events, [
+    ['validate', 'student', 9],
+    ['save', 'student', 'wed', 2, '2027-01-04'],
+    ['refresh'], ['reload']
+  ]);
+  assert.match(timetable, /const weekReferenceDate = sessionOrderReferenceDate\(dialog\)/);
+  assert.match(timetable, /const currentRows = activeWeeklySessions\(dialog.studentId, weekReferenceDate\)/);
 });
 
 test('stale or invalid session selection reports a failure instead of silently doing nothing', () => {

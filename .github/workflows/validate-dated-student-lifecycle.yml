@@ -3,10 +3,13 @@ on:
   pull_request:
     paths:
       - 'supabase/migrations/*dated_student_lifecycle.sql'
+      - 'supabase/migrations/*week_effective_session_order.sql'
       - 'apps/pc/pc-timetable.js'
       - 'packages/common/olli-command-schedule-common.js'
       - 'apps/mobile/olli-attendance-phone-adapter.js'
       - 'apps/pc/tests/timetable-dated-student-lifecycle-db.test.sql'
+      - 'apps/pc/tests/timetable-session-order-week-db.test.sql'
+      - 'apps/pc/tests/timetable-session-order-reference-date.test.cjs'
       - 'tests/dated-student-lifecycle.test.cjs'
       - '.github/workflows/validate-dated-student-lifecycle.yml'
 jobs:
@@ -34,12 +37,16 @@ jobs:
           node --check apps/pc/pc-timetable.js
           node --check apps/mobile/olli-attendance-phone-adapter.js
           node --check packages/common/olli-command-schedule-common.js
-          node --test tests/dated-student-lifecycle.test.cjs
+          node --test tests/dated-student-lifecycle.test.cjs apps/pc/tests/timetable-session-order-reference-date.test.cjs
       - name: Real PostgreSQL isolated lifecycle test
         env:
           DB_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           docker exec "$DB_CONTAINER" mkdir -p /tmp/olli/apps/pc/tests /tmp/olli/supabase/migrations
-          docker cp apps/pc/tests/timetable-dated-student-lifecycle-db.test.sql "$DB_CONTAINER:/tmp/olli/apps/pc/tests/"
-          docker cp supabase/migrations/20261204073246_dated_student_lifecycle.sql "$DB_CONTAINER:/tmp/olli/supabase/migrations/"
+          for fixture in timetable-dated-student-lifecycle-db.test.sql timetable-session-order-week-db.test.sql; do
+            docker cp "apps/pc/tests/$fixture" "$DB_CONTAINER:/tmp/olli/apps/pc/tests/"
+          done
+          for migration in 20260903021908_olli_schedule_history.sql 20261120062532_pc_timetable_move_week_projection.sql 20261204073246_dated_student_lifecycle.sql 20261210073000_week_effective_session_order.sql; do
+            docker cp "supabase/migrations/$migration" "$DB_CONTAINER:/tmp/olli/supabase/migrations/"
+          done
           docker exec "$DB_CONTAINER" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f /tmp/olli/apps/pc/tests/timetable-dated-student-lifecycle-db.test.sql

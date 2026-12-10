@@ -499,11 +499,9 @@
   function todayKey() { return dateKey(new Date()); }
   function nextWeekStartKey() { return dateKey(addDays(mondayOf(new Date()), 7)); }
   function currentWeekEndDate() { return addDays(mondayOf(new Date()), 5); }
-  // Popup and save must use the same effective week, including newly added future classes.
-  function sessionOrderReferenceDate() {
-    const currentEnd = currentWeekEndDate();
-    const visibleEnd = addDays(state.weekStart, 5);
-    return visibleEnd > currentEnd ? visibleEnd : currentEnd;
+  // Use the roster at the end of the selected card's week for both display and save.
+  function sessionOrderReferenceDate(dialog) {
+    return addDays(dialog.fromTimetable ? mondayOf(dialog.effectiveDate) : state.weekStart, 5);
   }
   function isReservedMoveDate(value) { return clean(value) >= nextWeekStartKey(); }
   function upcomingDateForWeekday(weekday) {
@@ -1003,18 +1001,18 @@
     return !!second && clean(second.id) === clean(item && item.id);
   }
 
-  async function setWeeklySessionOrder(studentId, enrollmentId, order) {
-    const date = sessionOrderReferenceDate();
+  async function setWeeklySessionOrder(dialog, enrollmentId, order) {
+    const studentId = dialog.studentId;
+    const date = sessionOrderReferenceDate(dialog);
     const weeklySessions = activeWeeklySessions(studentId, date);
     if (typeof service.setSessionOrder !== 'function') throw new Error('수업 회차 저장 기능을 불러오지 못했습니다.');
     if (weeklySessions.length !== 2) throw new Error('해당 주에 유효한 정규수업이 2개인지 확인해 주세요. 시간표를 새로고침한 후 다시 시도해 주세요.');
     const selected = weeklySessions.find((item) => clean(item.id) === clean(enrollmentId));
     if (!selected) throw new Error('선택한 수업이 해당 주에 유효하지 않습니다. 시간표를 새로고침해 주세요.');
     if (![1, 2].includes(Number(order))) throw new Error('1회차 또는 2회차를 선택해 주세요.');
-    await service.setSessionOrder(studentId, enrollmentId, Number(order), dateKey(date));
+    await service.setSessionOrder(studentId, enrollmentId, Number(order), dateKey(mondayOf(date)));
     await refreshStudentsFromServer();
-    state.data = null;
-    await loadWeek();
+    await loadWeek(undefined, { force: true });
     return true;
   }
 
@@ -3048,22 +3046,29 @@
   function regularCardSettingsHtml(dialog) {
     const student = studentByAnyId(dialog.studentId) || studentById(dialog.studentId);
     if (!student) return dialogHead('!', '학생 정보를 찾지 못했습니다.', '');
-    const rows = currentStudentEnrollments(dialog.studentId).sort((a,b) => Number(a.weekday)-Number(b.weekday) || Number(a.time_slot)-Number(b.time_slot));
     const division = divisionOf(student);
     const status = studentStatus(student);
-    const weekReferenceDate = sessionOrderReferenceDate();
-    const currentRows = rows.filter(item => enrollmentEffectiveOn(item, weekReferenceDate));
+    const weekReferenceDate = sessionOrderReferenceDate(dialog);
+    const currentRows = activeWeeklySessions(dialog.studentId, weekReferenceDate);
+    const currentIds = new Set(currentRows.map(item => item.id));
+    const editableRows = currentStudentEnrollments(dialog.studentId);
+    const editableIds = new Set(editableRows.map(item => item.id));
+    const rows = [...editableRows, ...currentRows.filter(item => !editableIds.has(item.id))]
+      .sort((a,b) => Number(a.weekday)-Number(b.weekday) || Number(a.time_slot)-Number(b.time_slot));
+    const orderStartLabel = currentRows.length === 2
+      ? `<small>회차 변경은 ${koreanDate(mondayOf(weekReferenceDate),true)} 주부터 적용됩니다.</small>` : '';
     const source = regularCardEnrollment(dialog);
     const statusChoices = [['paused','휴원'], ['withdrawn','퇴원'], ['active','재등록']];
     if(status==='paused')statusChoices.push(['undo_pause','휴원 취소']);
     const currentStatusButtons = statusChoices.map(([target,label]) => `<button type="button" class="olliTtChoice olliTtLifecycleChoice" data-tt-lifecycle-action="${target}"${status === target || (status === 'withdrawn' && target === 'paused') ? ' disabled' : ''}>${label}</button>`).join('');
     const sourceHtml = rows.length ? rows.map(item => {
-      const current = enrollmentEffectiveOn(item, weekReferenceDate);
+      const current = currentIds.has(item.id);
       const selected = clean(item.id) === clean(dialog.sourceEnrollmentId);
       const schedule = `${weekdayLabel(item.weekday)}요일 · ${scheduleSlotLabel(division,item.time_slot,item.class_group,item.weekday)}${classGroupLabel(division,item.class_group) ? ' · '+classGroupLabel(division,item.class_group) : ''}`;
       const order = currentRows.length === 2 && current ? (isSecondWeeklySession(item,weekReferenceDate) ? 2 : 1) : 0;
       const orderHtml = order ? `<div class="olliTtSessionOrder" role="group" aria-label="${esc(schedule)} 회차 설정"><button type="button" class="${order===1?'active':''}" data-tt-session-order="1" data-enrollment-id="${esc(item.id)}">1회차</button><button type="button" class="${order===2?'active':''}" data-tt-session-order="2" data-enrollment-id="${esc(item.id)}">2회차</button></div>` : '';
-      return `<div class="olliTtEnrollmentRow${order?' hasSessionOrder':''}"><div class="olliTtEnrollmentChoice${selected?' active':''}"><strong>${esc(schedule)}</strong></div>${orderHtml}<button type="button" class="olliTtEnrollmentDelete" data-tt-remove-enrollment="${esc(item.id)}" aria-label="${esc(schedule)} 삭제">삭제</button></div>`;
+      const deleteHtml = editableIds.has(item.id) ? `<button type="button" class="olliTtEnrollmentDelete" data-tt-remove-enrollment="${esc(item.id)}" aria-label="${esc(schedule)} 삭제">삭제</button>` : '';
+      return `<div class="olliTtEnrollmentRow${order?' hasSessionOrder':''}"><div class="olliTtEnrollmentChoice${selected?' active':''}"><strong>${esc(schedule)}</strong></div>${orderHtml}${deleteHtml}</div>`;
     }).join('') : '<div class="olliTtStatusNotice">현재 등록된 정규 수업이 없습니다.</div>';
     const moveRows = scheduledMoveRows(dialog.studentId);
     const moveStatusHtml = moveRows.length ? `<div class="olliTtField"><div class="olliTtFieldHead"><span>수업 이동 예약</span></div><div class="olliTtEnrollmentList">${moveRows.map(item => {
@@ -3079,7 +3084,7 @@
     const memoHtml = showMemo ? `<div class="olliTtAbsenceRow"><label class="olliTtAddMemo olliTtMoveMemo"><span>${esc(koreanDate(dialog.effectiveDate,true))} 메모</span><textarea data-tt-move-note maxlength="500" placeholder="메모를 입력하세요">${esc(dialog.note||'')}</textarea></label><button type="button" class="olliTtAbsenceBtn${dialog.absenceSelected?' active':''}" data-tt-absence-toggle aria-pressed="${dialog.absenceSelected?'true':'false'}">결석</button></div>` : '';
     return dialogHead('☰', `${student.name} 학생 관리`, `${divisionLabel(division)} · ${koreanDate(dialog.effectiveDate,true)}`)
       + '<div class="olliTtDialogBody"><div class="olliTtField"><div class="olliTtFieldHead"><span>학생 상태</span><small>선택한 수업 날짜가 기본 적용일입니다.</small></div><div class="olliTtLifecycleButtons">'+currentStatusButtons+'</div></div>'
-      + '<div class="olliTtCurrentLessons"><div class="olliTtCurrentLessonsHead"><span>현재 정규수업</span></div><div class="olliTtEnrollmentList">'+sourceHtml+'</div></div>'
+      + '<div class="olliTtCurrentLessons"><div class="olliTtCurrentLessonsHead"><span>정규수업</span>'+orderStartLabel+'</div><div class="olliTtEnrollmentList">'+sourceHtml+'</div></div>'
       + moveStatusHtml + legacyDeleteHtml + memoHtml
       + '<div class="olliTtDialogActions"><button type="button" class="olliTtDialogCancel" data-tt-dialog-close>닫기</button>'
       + (showMemo ? `<button type="button" class="olliTtDialogPrimary" data-tt-save-regular-memo${changed||clean(dialog.note)?'':' disabled'}>${saveLabel}</button>` : '') + '</div></div>';
@@ -3555,13 +3560,13 @@
       event.preventDefault();
       event.stopPropagation();
       if (!state.dialog || state.dialog.kind !== 'regularSettings') return;
-      const studentId = state.dialog.studentId;
+      const draft = state.dialog;
       const enrollmentId = button.dataset.enrollmentId;
       const sessionOrder = Number(button.dataset.ttSessionOrder);
       const buttons = Array.from(dialog.querySelectorAll('[data-tt-session-order]'));
       buttons.forEach((item) => { item.disabled = true; });
       try {
-        if (await setWeeklySessionOrder(studentId, enrollmentId, sessionOrder)) {
+        if (await setWeeklySessionOrder(draft, enrollmentId, sessionOrder)) {
           renderTimetable();
           if (state.dialog && state.dialog.kind === 'regularSettings') renderDialog();
         }

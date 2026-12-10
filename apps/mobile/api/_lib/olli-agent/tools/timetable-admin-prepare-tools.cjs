@@ -3,7 +3,7 @@
 const crypto=require('node:crypto');
 const {callSupabaseRpc}=require('../supabase-rpc.cjs');
 const {normalizeTimetableMode,timeLabel,weekdayLabel}=require('./schedule-tools.cjs');
-const {resolveDateSpec,mondayKey,isoWeekday}=require('./timetable-read-tools.cjs');
+const {resolveDateSpec,mondayKey,isoWeekday,addDaysKey}=require('./timetable-read-tools.cjs');
 
 function clean(value){return String(value==null?'':value).trim();}
 function adminError(message,statusCode=400,code='OLLI_AGENT_TIMETABLE_ADMIN_ERROR'){
@@ -224,11 +224,13 @@ async function prepareTimetableAdminAction({
     if(!subject?.studentId) throw adminError('수업 순서를 변경할 학생을 확인하지 못했습니다.',400,'OLLI_AGENT_SESSION_ORDER_STUDENT_REQUIRED');
     const effectiveDate=intent?.dateSpec?resolveDateSpec(intent.dateSpec,today):today;
     if(!effectiveDate) throw adminError('수업 순서 적용 날짜를 확인해 주세요.',400,'OLLI_AGENT_SESSION_ORDER_DATE_INVALID');
+    const weekStart=mondayKey(effectiveDate);
+    const weekEnd=addDaysKey(weekStart,5);
     const division=normalizeDivision(subject.division);
     const week=await readWeek(requestContext,effectiveDate,callRpc);
     const mode=normalizeTimetableMode(week?.timetable_mode);
     const active=(Array.isArray(week?.enrollments)?week.enrollments:[]).filter(row=>
-      clean(row?.student_id)===clean(subject.studentId)&&effectiveOn(row,effectiveDate)
+      clean(row?.student_id)===clean(subject.studentId)&&effectiveOn(row,weekEnd)
     );
     if(active.length!==2) throw adminError('주 2회 정규수업인 학생만 수업 순서를 변경할 수 있습니다.',409,'OLLI_AGENT_SESSION_ORDER_TWO_CLASSES_REQUIRED');
     const weekday=Number(intent?.weekday||0);
@@ -276,7 +278,7 @@ async function prepareTimetableAdminAction({
     payload={intent:actionType,studentId:subject.studentId,studentName:name,enrollmentId:clean(selected?.id),sessionOrder:order,effectiveDate,division,weekday:Number(selected?.weekday||0),timeSlot:Number(selected?.time_slot||0),classGroup:clean(selected?.class_group).toUpperCase()==='B'?'B':'A'};
     body=[
       name+' · '+weekdayLabel(Number(selected?.weekday||0))+' '+timeLabel(division,Number(selected?.weekday||0),Number(selected?.time_slot||0),mode),
-      String(order)+'회차로 변경할까요?'
+      dateDisplay(weekStart)+' 주부터 '+String(order)+'회차로 변경할까요?'
     ].join('\n');
   }else if(type==='set_normal_class_day'){
     const sessionDate=resolveDateSpec(intent?.dateSpec,today);
