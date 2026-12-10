@@ -1,0 +1,23 @@
+name: Validate timetable selected-date removal
+on:
+  pull_request:
+    paths:
+      - 'apps/pc/pc-timetable.js'
+      - 'apps/pc/index.html'
+      - 'apps/pc/tests/timetable-selected-date-removal.test.cjs'
+      - '.github/workflows/validate-timetable-selected-date-removal.yml'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Validate actual selected-date removal and existing date/cancellation contracts
+        working-directory: apps/pc
+        run: |
+          node --check pc-timetable.js
+          node --test tests/timetable-selected-date-removal.test.cjs tests/timetable-date-save-capacity-safety.test.cjs tests/timetable-move-reservation-cancel.test.cjs

@@ -3086,7 +3086,7 @@
       return `<div class="olliTtMoveReservationRow"><span class="olliTtMoveReservationSlot"><small>이동 전</small><strong>${esc(sourceText)}</strong></span><span aria-hidden="true">→</span><span class="olliTtMoveReservationSlot"><small>이동 후</small><strong>${esc(targetText)}</strong></span><button type="button" class="olliTtEnrollmentDelete" data-tt-cancel-change="${esc(item.id)}">이동 예약 취소</button></div>`;
     }).join('')}</div></div>` : '';
     const legacyDeleteRows = changes().filter(item => clean(item.student_id) === clean(dialog.studentId) && item.status === 'scheduled' && clean(item.change_type) === 'remove' && rows.some(row => clean(row.id) === clean(item.source_enrollment_id)));
-    const legacyDeleteHtml = legacyDeleteRows.length ? `<div class="olliTtField"><div class="olliTtFieldHead"><span>기존 삭제 예약</span></div><div class="olliTtEnrollmentList">${legacyDeleteRows.map(item=>`<button type="button" class="olliTtEnrollmentChoice" data-tt-cancel-change="${esc(item.id)}"><strong>${shortDate(item.effective_date)} · 기존 삭제 예약</strong><span>예약 취소</span></button>`).join('')}</div></div>` : '';
+    const legacyDeleteHtml = legacyDeleteRows.length ? `<div class="olliTtField"><div class="olliTtFieldHead"><span>삭제 예약</span></div><div class="olliTtEnrollmentList">${legacyDeleteRows.map(item=>`<button type="button" class="olliTtEnrollmentChoice" data-tt-cancel-change="${esc(item.id)}"><strong>${shortDate(item.effective_date)} · 삭제 예약</strong><span>예약 취소</span></button>`).join('')}</div></div>` : '';
     const showMemo = status === 'active' && source && validLifecycleDate(dialog.effectiveDate) && enrollmentActiveOn(source,parseDate(dialog.effectiveDate)) && !regularMoveInWeek(source.id,parseDate(dialog.effectiveDate),'source') && !temporaryMoveSource(source,parseDate(dialog.effectiveDate),oneTimeSessions());
     const changed = Boolean(dialog.absenceSelected) !== Boolean(dialog.originalAbsenceSelected);
     const saveLabel = changed ? (dialog.absenceSelected?'결석 저장':'결석 취소') : '메모 저장';
@@ -4537,7 +4537,7 @@ ${combined.memoError}`);
 
   async function removeSelectedEnrollment(enrollmentId) {
     const dialog = state.dialog;
-    if (!dialog || dialog.kind !== 'regularSettings') return;
+    if (!dialog || dialog.kind !== 'regularSettings' || state.saving) return;
     const selectedEnrollmentId = clean(enrollmentId || dialog.sourceEnrollmentId);
     if (!selectedEnrollmentId) return;
     const student = studentById(dialog.studentId);
@@ -4545,10 +4545,19 @@ ${combined.memoError}`);
     const today = todayKey();
     const sourceStart = clean(source && source.effective_from);
     const sourceEnd = clean(source && source.effective_to);
-    const isCurrent = Boolean(source && enrollmentEffectiveOn(source, new Date()));
-    const isFuture = Boolean(source && sourceStart && sourceStart > today && (!sourceEnd || sourceEnd >= sourceStart));
-    if (!student || !source || (!isCurrent && !isFuture)) {
+    if (!student || !source || !validLifecycleDate(sourceStart)) {
       alert('삭제할 현재 또는 예정 수업을 선택해 주세요.');
+      return;
+    }
+    // Timetable card actions always use the selected calendar date. The
+    // sidebar has no selected calendar date; keep its existing today/start behavior.
+    const removalDate = dialog.fromTimetable ? clean(dialog.effectiveDate) : (sourceStart > today ? sourceStart : today);
+    if (!validLifecycleDate(removalDate) || removalDate < today) {
+      alert('지난 날짜부터 수업을 삭제할 수 없습니다. 오늘 이후의 날짜를 선택해 주세요.');
+      return;
+    }
+    if (removalDate < sourceStart || (sourceEnd && removalDate > sourceEnd)) {
+      alert('선택한 날짜에 적용되는 정규수업이 아닙니다. 해당 수업 날짜 또는 변경 예약을 확인해 주세요.');
       return;
     }
 
@@ -4558,23 +4567,47 @@ ${combined.memoError}`);
     const linkedSourceChange = changes().find((item) => item.status === 'scheduled'
       && clean(item.source_enrollment_id) === selectedEnrollmentId);
 
-    if (isFuture && linkedTargetChange) {
+    // Never implicitly cancel a different pending change before a dated removal.
+    // Cancellation can restore another enrollment and change earlier dates.
+    if (linkedSourceChange) {
+      alert('이 수업에 이동 또는 삭제 예약이 연결되어 있습니다. 기존 예약을 먼저 확인해 주세요.');
+      return;
+    }
+    const academyId = currentSyncAcademyId();
+    if (sourceStart > today && linkedTargetChange) {
+      if (removalDate !== sourceStart) {
+        alert('시작 예정인 수업에 변경 예약이 연결되어 있습니다. 기존 예약을 먼저 확인해 주세요.');
+        return;
+      }
       const guide = clean(linkedTargetChange.change_type) === 'move'
         ? '예정된 수업 이동이 취소되고 기존 수업으로 돌아갑니다.'
-        : '예정된 수업이 바로 삭제됩니다.';
-      if (!global.confirm(`${student.name} 학생의 예정 ${schedule} 수업을 삭제할까요?\n${guide}`)) return;
-      const result = await withSaving(() => service.cancelChange(linkedTargetChange.id));
-      if (result) notify(`${student.name} 학생의 예정 ${schedule} 수업을 삭제했어요.`);
+        : '예정된 수업이 바로 취소됩니다.';
+      if (!global.confirm(`${student.name} 학생의 예정 ${schedule} 수업을 취소할까요?\\n적용일: ${koreanDate(removalDate,true)}\\n${guide}`)) return;
+      const result = await withSaving(async () => {
+        if (academyId !== currentSyncAcademyId()) throw new Error('학원이 변경되었습니다. 다시 시도해 주세요.');
+        const fresh = changes().find(item => clean(item.id) === clean(linkedTargetChange.id) && item.status === 'scheduled'
+          && clean(item.target_enrollment_id) === selectedEnrollmentId && clean(item.effective_date) > todayKey());
+        if (!fresh || changes().some(item => item.status === 'scheduled' && clean(item.source_enrollment_id) === selectedEnrollmentId)) {
+          throw new Error('연결된 변경 예약이 달라졌습니다. 다시 확인해 주세요.');
+        }
+        return service.cancelChange(fresh.id);
+      });
+      if (result) notify(`${student.name} 학생의 예정 ${schedule} 수업을 취소했어요.`);
       return;
     }
 
-    if (!global.confirm(`${student.name} 학생의 ${schedule} 수업을 삭제할까요?\n삭제는 바로 반영되며 지난 날짜의 시간표 기록은 그대로 유지됩니다.`)) return;
-    const removalDate = isFuture ? sourceStart : today;
+    const future = removalDate > today;
+    const dateLabel = koreanDate(removalDate,true);
+    if (!global.confirm(`${student.name} 학생의 ${schedule} 수업을 ${dateLabel}부터 ${future?'삭제 예약':'삭제'}할까요?\\n선택일 이전 시간표와 기존 출석·피드백 기록은 유지됩니다.`)) return;
     const result = await withSaving(async () => {
-      if (linkedSourceChange) await service.cancelChange(linkedSourceChange.id);
+      if (academyId !== currentSyncAcademyId()) throw new Error('학원이 변경되었습니다. 다시 시도해 주세요.');
+      if (removalDate < todayKey()) throw new Error('삭제 적용일이 지났습니다. 날짜를 다시 선택해 주세요.');
+      if (changes().some(item => item.status === 'scheduled' && (clean(item.source_enrollment_id) === selectedEnrollmentId || clean(item.target_enrollment_id) === selectedEnrollmentId))) {
+        throw new Error('연결된 변경 예약이 있습니다. 먼저 확인해 주세요.');
+      }
       return service.removeEnrollment(dialog.studentId, selectedEnrollmentId, removalDate);
     });
-    if (result) notify(`${student.name} 학생의 ${schedule} 수업을 삭제했어요.`);
+    if (result) notify(`${student.name} 학생의 ${schedule} 수업을 ${dateLabel}부터 ${future?'삭제 예약했어요.':'삭제했어요.'}`);
   }
 
   function studentInfoPanelHtml(student) {
@@ -4588,7 +4621,7 @@ ${combined.memoError}`);
     const statusRows = [
       `<div><strong>정규 수업</strong>　${esc(regularText)}</div>`,
       waits.length ? `<div><strong>대기</strong>　${waits.map((item) => `${weekdayLabel(item.target_weekday)} ${scheduleSlotLabel(divisionOf(student), item.target_time_slot, item.target_class_group, item.target_weekday)}`).join(' · ')}</div>` : '',
-      legacyDeletes.length ? `<div><strong>기존 삭제 예약</strong>　${legacyDeletes.map((item) => shortDate(item.effective_date)).join(' · ')}</div>` : ''
+      legacyDeletes.length ? `<div><strong>삭제 예약</strong>　${legacyDeletes.map((item) => shortDate(item.effective_date)).join(' · ')}</div>` : ''
     ].filter(Boolean).join('');
     return `<div class="olliTtStudentInfoPanel" data-tt-info-student="${esc(student.id)}"><div class="olliTtStudentInfoPanelHead"><div class="olliTtStudentInfoPanelTitle">수업 시간표</div><button type="button" class="olliTtStudentInfoManage">수업·대기 설정</button></div><div class="olliTtStudentInfoRows">${statusRows}</div></div>`;
   }
