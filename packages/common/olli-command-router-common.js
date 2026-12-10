@@ -1749,6 +1749,41 @@
   }
 
 
+  function newEnrollmentDateSpec(compact) {
+    const exact = compact.match(/(?:^|[^\d])(\d{4})(?:년(\d{1,2})월(\d{1,2})일|-(\d{2})-(\d{2})(?!\d))/);
+    if (!exact) return parseDateExpression(compact);
+    const year = Number(exact[1]);
+    const month = Number(exact[2] || exact[4]);
+    const day = Number(exact[3] || exact[5]);
+    return { mode:'enrollment_exact_date', year, month, day, label:year+'년 '+month+'월 '+day+'일' };
+  }
+
+  function newEnrollmentAvailabilityStart({dateSpec, weekday, weekOffset}) {
+    const seoulNow = new Date(Date.now() + 9 * 60 * 60 * 1000);
+    const today = new Date(seoulNow.getUTCFullYear(), seoulNow.getUTCMonth(), seoulNow.getUTCDate(), 12);
+    let date = today;
+    if (dateSpec && dateSpec.mode !== 'upcoming_weekday') {
+      if (dateSpec.mode === 'enrollment_exact_date') {
+        const {year, month, day} = dateSpec;
+        date = new Date(year, month - 1, day, 12);
+        if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) date = null;
+      } else {
+        date = resolveDateExpression(dateSpec, today);
+      }
+      if (!date) return {error:'신규 등록 시작 날짜를 확인해 주세요.'};
+      const actualWeekday = isoWeekdayOf(date);
+      if (weekday && weekday !== actualWeekday) {
+        return {error:'신규 등록 희망 날짜와 요일이 서로 맞지 않아요. 어느 쪽이 맞는지 알려 주세요.'};
+      }
+      if (date < today) return {error:'신규 등록 시작일이 이미 지났어요. 새 시작 날짜를 알려 주세요.'};
+      if (actualWeekday === 7) return {error:'신규 등록 희망일이 일요일이에요. 수업을 시작할 날짜를 다시 알려 주세요.'};
+      return {date,weekday:actualWeekday};
+    }
+    if (weekday === 7) return {error:'신규 등록 희망일이 일요일이에요. 수업을 시작할 날짜를 다시 알려 주세요.'};
+    if (weekOffset > 0) date = addDays(today, 1 - isoWeekdayOf(today) + weekOffset * 7);
+    return {date,weekday:weekday || dateSpec?.weekday || 0};
+  }
+
   function parseAvailableSlotsIntent(text) {
     const raw = cleanText(text);
     const compact = compactText(raw);
@@ -1809,7 +1844,7 @@
     const isThisWeek = /(?:이번주|이번주간|금주)/.test(compact);
     const isWeekAfterNext = /(?:다다음주)/.test(compact);
     const isNextWeek = !isWeekAfterNext && /(?:다음주|차주)/.test(compact);
-    const weekdayMatch = compact.match(/([월화수목금토])요일/);
+    const weekdayMatch = compact.match(purpose === 'new_enrollment' ? /([월화수목금토일])요일/ : /([월화수목금토])요일/);
     const hasScopedWeekday = !!weekdayMatch && (isThisWeek || isNextWeek || isWeekAfterNext);
     const hasTodayOrTomorrow = /(?:오늘|금일|내일)/.test(compact);
     const hasNumericDate = /(\d{1,2})월(\d{1,2})일/.test(compact) || /(?:^|[^\d월])(\d{1,2})일(?!요일)/.test(compact);
@@ -1817,12 +1852,13 @@
     let scope = 'recurring';
     let dateSpec = null;
     let weekOffset = 0;
-    let weekday = weekdayMatch ? WEEKDAY_MAP[weekdayMatch[1]] || 0 : 0;
+    const weekday = weekdayMatch ? (weekdayMatch[1] === '일' ? 7 : WEEKDAY_MAP[weekdayMatch[1]]) : 0;
     let dateLabel = '';
 
-    if (hasTodayOrTomorrow || hasNumericDate || hasScopedWeekday) {
+    const hasIsoEnrollmentDate = purpose === 'new_enrollment' && /\d{4}-\d{2}-\d{2}/.test(compact);
+    if (hasTodayOrTomorrow || hasNumericDate || hasScopedWeekday || hasIsoEnrollmentDate) {
       scope = 'date';
-      dateSpec = parseDateExpression(compact);
+      dateSpec = purpose === 'new_enrollment' ? newEnrollmentDateSpec(compact) : parseDateExpression(compact);
       if (!dateSpec) return null;
       dateLabel = dateSpec.label;
     } else if ((isThisWeek || isNextWeek || isWeekAfterNext) && !weekdayMatch) {
@@ -2296,6 +2332,7 @@
     }
 
     const availableSlots = queryIntent;
+    const isNewEnrollment = availableSlots.purpose === 'new_enrollment';
     if (typeof schedule.findAvailableSlots !== 'function') {
       return {
         handled:true,
@@ -2312,7 +2349,7 @@
       let result;
       let message;
 
-      if (availableSlots.scope === 'week') {
+      if (availableSlots.scope === 'week' && !isNewEnrollment) {
         if (typeof schedule.findWeekAvailability !== 'function') {
           throw new Error('주간 시간표 조회 기능을 아직 불러오지 못했어요.');
         }
@@ -2329,13 +2366,19 @@
         message = typeof schedule.describeWeekAvailability === 'function'
           ? schedule.describeWeekAvailability(result)
           : '주간 시간표를 확인했어요.';
-      } else if (availableSlots.scope === 'recurring') {
+      } else if (isNewEnrollment || availableSlots.scope === 'recurring') {
         if (typeof schedule.findRecurringAvailability !== 'function') {
           throw new Error('정규수업 기준 빈자리 조회 기능을 아직 불러오지 못했어요.');
         }
+        const start = isNewEnrollment ? newEnrollmentAvailabilityStart(availableSlots)
+          : {date:new Date(),weekday:availableSlots.weekday};
+        if (start.error) {
+          return {handled:true,kind:'command_result',intent:availableSlots.intent,text:normalizedText,
+            message:start.error,clearInput:true,payload:availableSlots};
+        }
         result = await schedule.findRecurringAvailability({
-          date:new Date(),
-          weekday:availableSlots.weekday,
+          date:start.date,
+          weekday:start.weekday,
           division:availableSlots.division,
           purpose:availableSlots.purpose,
           viewMode:availableSlots.viewMode,
@@ -2369,7 +2412,7 @@
         text:normalizedText,
         message,
         clearInput:true,
-        payload:Object.assign({}, availableSlots, { result })
+        payload:Object.assign({}, availableSlots, {scope:isNewEnrollment ? 'recurring' : availableSlots.scope,result})
       };
     } catch (error) {
       console.warn('올리 시간표 조회 실패:', error);
@@ -2756,7 +2799,8 @@
         let dateLabel='';
         let weekOffset=0;
 
-        if(weekOnly){
+        const isNewEnrollment=purpose==='new_enrollment';
+        if(weekOnly && !isNewEnrollment){
           scope='week';
           weekOffset=/다다음주/.test(compact) ? 2 : (/(?:다음주|차주)/.test(compact) ? 1 : 0);
           dateLabel=weekOffset===2 ? '다다음 주' : (weekOffset===1 ? '다음 주' : '이번 주');
@@ -2773,7 +2817,7 @@
           message=typeof schedule.describeWeekAvailability==='function'
             ? schedule.describeWeekAvailability(result)
             : '주간 빈자리를 확인했어요.';
-        }else if(dateExpression){
+        }else if(dateExpression && !isNewEnrollment){
           scope='date';
           const dateSpec=parseDateExpression(compact);
           if(!dateSpec) throw new Error('조회 날짜를 해석하지 못했습니다.');
@@ -2796,9 +2840,27 @@
           scope='recurring';
           const weekdayNames=['','월요일','화요일','수요일','목요일','금요일','토요일'];
           dateLabel=weekday>=1 && weekday<=6 ? weekdayNames[weekday] : '';
+          let start={date:new Date(),weekday};
+          if(isNewEnrollment){
+            const dateSpec=dateExpression && !weekOnly ? newEnrollmentDateSpec(compact) : null;
+            const weekdayToken=compact.match(/([월화수목금토일])요일/)?.[1];
+            const expressionWeekday=weekdayToken==='일' ? 7 : (WEEKDAY_MAP[weekdayToken] || 0);
+            if(dateExpression && !weekOnly && !dateSpec && !expressionWeekday) {
+              start={error:'신규 등록 시작 날짜를 확인해 주세요.'};
+            }else if(weekday && expressionWeekday && weekday!==expressionWeekday){
+              start={error:'신규 등록 희망 날짜와 요일이 서로 맞지 않아요. 어느 쪽이 맞는지 알려 주세요.'};
+            }else{
+              start=newEnrollmentAvailabilityStart({dateSpec,weekday:weekday || expressionWeekday,
+                weekOffset:weekOnly ? (/다다음주/.test(compact) ? 2 : (/(?:다음주|차주)/.test(compact) ? 1 : 0)) : 0});
+            }
+            if(start.error){
+              return {handled:true,kind:'command_result',intent:'find_available_slots',text:'',
+                message:start.error,clearInput:true,payload:command};
+            }
+          }
           result=await schedule.findRecurringAvailability({
-            date:new Date(),
-            weekday,
+            date:start.date,
+            weekday:start.weekday,
             division,
             purpose,
             viewMode:'availability',
