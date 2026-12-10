@@ -161,7 +161,7 @@ test('date-specific teacher change reads override state and stores pending overr
   noMutationCalls(calls);
 });
 
-test('session order resolves selected enrollment server-side and stores no student id in tool result',async()=>{
+test('session order includes later-week enrollments and resolves the selected enrollment server-side and stores no student id in tool result',async()=>{
   const calls=[];
   const studentId='44444444-4444-4444-8444-444444444444';
   const rpc=async(name,params)=>{
@@ -171,7 +171,7 @@ test('session order resolves selected enrollment server-side and stores no stude
         ok:true,timetable_mode:'hourly',
         enrollments:[
           {id:'e1',student_id:studentId,student_name:'민지',division:'elementary',weekday:2,time_slot:4,class_group:'A',session_order:2,effective_from:'2026-01-01'},
-          {id:'e2',student_id:studentId,student_name:'민지',division:'elementary',weekday:5,time_slot:5,class_group:'A',session_order:1,effective_from:'2026-01-01'},
+          {id:'e2',student_id:studentId,student_name:'민지',division:'elementary',weekday:5,time_slot:5,class_group:'A',session_order:1,effective_from:'2026-10-02'},
         ]
       };
     }
@@ -183,13 +183,14 @@ test('session order resolves selected enrollment server-side and stores no stude
     intent:{intent:'set_session_order',sessionOrder:1,weekday:2,timeSlot:4,timeMinute:0,classGroup:''},
     subjectAccess:{resolve(label){return label==='학생A'?{studentId,division:'elementary'}:null;}},
     studentLabel:'학생A',
-    currentDate:'2026-10-02',requestId:'order-1',replyToMessageId:82,sanitizePayload:p=>p,callRpc:rpc,
+    currentDate:'2026-09-29',requestId:'order-1',replyToMessageId:82,sanitizePayload:p=>p,callRpc:rpc,
   });
   assert.equal(result.action_type,'set_session_order');
   const action=calls.find(c=>c.name==='olli_team_chat_send_action');
   assert.equal(action.params.p_action_payload.studentId,studentId);
   assert.equal(action.params.p_action_payload.enrollmentId,'e1');
   assert.equal(action.params.p_action_payload.sessionOrder,1);
+  assert.equal(calls[0].params.p_week_start,'2026-09-28');
   noMutationCalls(calls);
   assert.doesNotMatch(JSON.stringify(result),/민지|44444444|e1/);
 });

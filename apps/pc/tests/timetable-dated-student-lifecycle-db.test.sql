@@ -91,4 +91,5 @@ begin
   if private.olli_student_lifecycle_apply_due()<>1 then raise exception 'due request missed';end if;
   if (select state from private.olli_student_lifecycle_requests where id=(r->>'id')::uuid)<>'blocked' then raise exception 'due conflict not blocked';end if;
 end $$;
+\ir timetable-session-order-week-db.test.sql
 rollback;
