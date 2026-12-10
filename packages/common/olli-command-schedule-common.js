@@ -672,6 +672,10 @@
     let previousCount = Number(baseline.regularCount || 0);
 
     while (date && date <= endDate) {
+      if (calendarDayFor(data,date)?.is_holiday === true) {
+        date = addDaysKey(date,7);
+        continue;
+      }
       const count = regularCount(
         data,
         baseline.division,
@@ -709,6 +713,7 @@
       const date = clean(row && row.session_date).slice(0, 10);
       if (!date || date < startDate || date > endDate) return;
       if (clean(row && row.status).toLowerCase() === 'cancelled') return;
+      if (calendarDayFor(data,date)?.is_holiday === true) return;
       const division = normalizeDivision(row && row.division);
       const weekday = isoWeekday(date);
       const timeSlot = Number(row && row.time_slot || 0);
@@ -777,12 +782,17 @@
     });
 
     const allBaselineSlots = baselineSlots.map(slot => {
-      const key = slotKey(slot);
-      const changes = regularChanges.filter(item => slotKey(item) === key);
-      const safeRegularRemaining = changes.reduce(
-        (minimum, item) => Math.min(minimum, Number(item.remaining || 0)),
-        Number(slot.remaining || 0)
-      );
+      // Capacity admission is evaluated only on actual teaching dates, as in
+      // olli_team_chat_register_student. Keep the baseline display separate.
+      let date=nextWeekdayKey(start,slot.weekday), safeRegularRemaining=null;
+      while(date && date<=end){
+        if(calendarDayFor(data,date)?.is_holiday !== true){
+          const remaining=Math.max(0,slot.capacity-regularCount(data,slot.division,date,slot.weekday,slot.timeSlot,slot.classGroup));
+          safeRegularRemaining=safeRegularRemaining===null?remaining:Math.min(safeRegularRemaining,remaining);
+        }
+        date=addDaysKey(date,7);
+      }
+      safeRegularRemaining=safeRegularRemaining??0;
       const booking = recurringBookingState(data, slot, start, end);
       return Object.assign({}, slot, {
         safeRegularRemaining,
