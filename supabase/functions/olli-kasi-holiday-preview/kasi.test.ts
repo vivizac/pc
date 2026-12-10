@@ -64,11 +64,19 @@ Deno.test("upstream failure does not read the DB or disclose raw exceptions",asy
 
 Deno.test("official gateway codes and empty data are distinguished",async()=>{
  const gateway=(code:string)=>`<OpenAPI_ServiceResponse><cmmMsgHeader><returnReasonCode>${code}</returnReasonCode></cmmMsgHeader></OpenAPI_ServiceResponse>`;
- for(const code of ["20","21","30","31","32","33"]) await rejects(()=>parsePage(gateway(code),period,1),"INVALID_SERVICE_KEY");
+ for(const code of ["20","21","30","32","33"]) await rejects(()=>parsePage(gateway(code),period,1),"INVALID_SERVICE_KEY");
  await rejects(()=>parsePage(gateway("22"),period,1),"RATE_LIMIT");
  await rejects(()=>parsePage(page("",0,100,1,"02"),period,1),"UPSTREAM_UNAVAILABLE");
  equal(parsePage(gateway("03"),period,1).holidays,[]);
 });
 Deno.test("partial second page never yields a successful month",async()=>{
  await rejects(()=>fetchHolidays(2027,2,async(_,p)=>p===1?page(item("20270207","설날"),2,1,1):page("",2,1,2)),"INCOMPLETE_RESPONSE");
+});
+
+Deno.test("expiry code 31 distinct from invalid credentials in both gateway shapes",async()=>{
+ await rejects(()=>parsePage(page("",0,100,1,"31"),period,1),"API_EXPIRED");
+ await rejects(()=>parsePage("<OpenAPI_ServiceResponse><cmmMsgHeader><returnReasonCode>31</returnReasonCode></cmmMsgHeader></OpenAPI_ServiceResponse>",period,1),"API_EXPIRED");
+ const handler=createHandler({authorize:()=>true,transport:async()=>page("",0,100,1,"31"),readExisting:async()=>{throw Error("must not read");}});
+ const r=await handler(new Request("https://example.invalid",{method:"POST",body:JSON.stringify(period)}));
+ equal(r.status,502);equal(await r.json(),{ok:false,code:"API_EXPIRED"});
 });
