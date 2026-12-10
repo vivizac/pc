@@ -3,6 +3,7 @@ name: Validate timetable read and guest waitlist Agent
 on:
   pull_request:
     paths:
+      - 'tests/olli-holiday-integration.test.cjs'
       - 'packages/common/olli-command-router-common.js'
       - 'packages/common/olli-command-schedule-common.js'
       - 'tests/olli-new-enrollment-availability.test.cjs'

@@ -2,6 +2,7 @@ name: Validate PC and mobile consultation feedback reads
 on:
   pull_request:
     paths:
+      - 'tests/olli-holiday-integration.test.cjs'
       - 'apps/pc/olli-data-consultation-summary.js'
       - 'apps/pc/olli-data-attendance-feedback.js'
       - 'apps/pc/pc-student-management.js'

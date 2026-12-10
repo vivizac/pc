@@ -2,6 +2,7 @@ name: Validate PC student management fixed dashboard grid
 on:
   pull_request:
     paths:
+      - 'tests/olli-holiday-integration.test.cjs'
       - 'apps/pc/pc-student-management.js'
       - 'apps/pc/olli-consultation-runtime.js'
       - 'apps/pc/olli-data-consultation-summary.js'

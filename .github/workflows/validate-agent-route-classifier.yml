@@ -3,6 +3,7 @@ name: Validate Olli Agent route classifier
 on:
   pull_request:
     paths:
+      - 'tests/olli-holiday-integration.test.cjs'
       - 'packages/common/olli-team-talk-agent-route-common.js'
       - 'packages/common/pc-runtime-manifest.json'
       - 'packages/common/mobile-runtime-manifest.json'

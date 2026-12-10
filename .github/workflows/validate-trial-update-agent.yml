@@ -3,6 +3,7 @@ name: Validate trial update Agent
 on:
   pull_request:
     paths:
+      - 'tests/olli-holiday-integration.test.cjs'
       - 'apps/mobile/api/_lib/olli-agent/trial-guest-privacy.cjs'
       - 'apps/mobile/api/_lib/olli-agent/tools/trial-update-prepare-tools.cjs'
       - 'apps/mobile/api/_lib/olli-agent/runtime.cjs'

@@ -2,6 +2,7 @@ name: Validate consultation server ownership
 on:
   pull_request:
     paths:
+      - 'tests/olli-holiday-integration.test.cjs'
       - 'apps/pc/olli-consultation-runtime.js'
       - 'apps/pc/olli-data-consultation-summary.js'
       - 'apps/pc/pc-student-management.js'

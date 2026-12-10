@@ -2,6 +2,7 @@ name: Validate Olli iPhone Shortcuts briefing
 on:
   pull_request:
     paths:
+      - 'tests/olli-holiday-integration.test.cjs'
       - 'apps/mobile/api/olli-shortcut-briefing.js'
       - 'apps/mobile/olli-shortcut-briefing-setup.js'
       - 'apps/mobile/olli-shortcut-briefing-setup.css'
