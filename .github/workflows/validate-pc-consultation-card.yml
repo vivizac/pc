@@ -3,6 +3,7 @@ name: Validate PC consultation tenure badge
 on:
   pull_request:
     paths:
+      - 'tests/olli-holiday-integration.test.cjs'
       - 'apps/pc/pc-student-management.js'
       - 'tests/pc-consultation-tenure-badge.test.cjs'
       - '.github/workflows/validate-pc-consultation-card.yml'

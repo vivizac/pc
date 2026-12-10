@@ -672,6 +672,10 @@
     let previousCount = Number(baseline.regularCount || 0);
 
     while (date && date <= endDate) {
+      if (calendarDayFor(data,date)?.is_holiday === true) {
+        date = addDaysKey(date,7);
+        continue;
+      }
       const count = regularCount(
         data,
         baseline.division,
@@ -709,6 +713,7 @@
       const date = clean(row && row.session_date).slice(0, 10);
       if (!date || date < startDate || date > endDate) return;
       if (clean(row && row.status).toLowerCase() === 'cancelled') return;
+      if (calendarDayFor(data,date)?.is_holiday === true) return;
       const division = normalizeDivision(row && row.division);
       const weekday = isoWeekday(date);
       const timeSlot = Number(row && row.time_slot || 0);
@@ -767,7 +772,7 @@
   async function findRecurringAvailability(options) {
     const opts = options || {};
     const start = localDateKey(opts.date || new Date());
-    const end = addDaysKey(start, 365);
+    const end = addDaysKey(start, 364); // Inclusive 365-day horizon, matching enrollment RPC.
     const data = await loadAvailabilityHorizon(start, end);
     const candidates = candidateRecurringSlots(data, opts);
     const baselineSlots = candidates.map(candidate => recurringBaselineSlot(data, candidate, start));
@@ -777,12 +782,17 @@
     });
 
     const allBaselineSlots = baselineSlots.map(slot => {
-      const key = slotKey(slot);
-      const changes = regularChanges.filter(item => slotKey(item) === key);
-      const safeRegularRemaining = changes.reduce(
-        (minimum, item) => Math.min(minimum, Number(item.remaining || 0)),
-        Number(slot.remaining || 0)
-      );
+      // Capacity admission is evaluated only on actual teaching dates, as in
+      // olli_team_chat_register_student. Keep the baseline display separate.
+      let date=nextWeekdayKey(start,slot.weekday), safeRegularRemaining=null;
+      while(date && date<=end){
+        if(calendarDayFor(data,date)?.is_holiday !== true){
+          const remaining=Math.max(0,slot.capacity-regularCount(data,slot.division,date,slot.weekday,slot.timeSlot,slot.classGroup));
+          safeRegularRemaining=safeRegularRemaining===null?remaining:Math.min(safeRegularRemaining,remaining);
+        }
+        date=addDaysKey(date,7);
+      }
+      safeRegularRemaining=safeRegularRemaining??0;
       const booking = recurringBookingState(data, slot, start, end);
       return Object.assign({}, slot, {
         safeRegularRemaining,
@@ -989,7 +999,7 @@
     const allSlots = Array.isArray(data.allSlots) ? data.allSlots : [];
     const newEnrollment = clean(data.purpose) === 'new_enrollment';
     const lines = newEnrollment && data.startDate && data.endDate
-      ? ['신규 정규 자리 확인 기간 ' + data.startDate + ' ~ ' + data.endDate]
+      ? ['신규 정규 자리 확인 기간 (365일) ' + data.startDate + ' ~ ' + data.endDate]
       : [];
     const relevantKeys = new Set(allSlots.map(slot => slotKey(slot)));
     const singleSlot = allSlots.length === 1;
@@ -1010,7 +1020,7 @@
       return divisionLabel(slot && slot.division) + ': '
         + Number(slot && slot.timeSlot || 0) + '시' + group
         + ' · 정규 ' + Number(slot && slot.regularCount || 0) + '명'
-        + ' (' + status + ')';
+        + ' (조회 시작일 기준 ' + status + ')';
     }
 
     function shortDateLabel(value) {
@@ -1070,12 +1080,12 @@
           : safeRemaining;
         if (reportedRemaining > 0) {
           lines.push(
-            label + (isScheduleView ? '는 현재 정규수업 기준 ' : '는 정규수업 기준 ')
+            label + (isScheduleView ? '는 조회 시작일 정규수업 기준 ' : '는 확인 기간 중 최소 정규 잔여 자리 ')
             + reportedRemaining + '자리 있습니다.'
           );
         } else {
           lines.push(
-            label + (isScheduleView ? '는 현재 정규수업 기준 마감되었습니다.' : '는 정규수업 기준 마감되었습니다.')
+            label + (isScheduleView ? '는 조회 시작일 정규수업 기준 마감되었습니다.' : '는 확인 기간 중 정규수업 정원이 마감되는 날이 있습니다.')
           );
         }
         lines.push(currentDetail(slot));
