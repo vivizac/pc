@@ -95,3 +95,88 @@ test('recurring availability labels baseline and future minimum separately', () 
   assert.match(result, /조회 시작일 기준 3자리/);
   assert.match(result, /365일.*2027-12-09/);
 });
+
+
+function enrollmentConfirmationFixture() {
+  const controller=router.createNewEnrollmentConfirmation();
+  const context={academyId:'test-academy',memberId:'test-member',sessionToken:'test-token'};
+  let active={...context};
+  const calls=[], replies=[], results=[];
+  let rpcImpl=async()=>({ok:true,first_class_date:'2027-01-07'});
+  const document={createElement(){
+    return {isConnected:true,children:[],events:{},append(...children){this.children.push(...children);},
+      addEventListener(type,handler){this.events[type]=handler;},click(){return this.events.click();}};
+  }};
+  const saveReply=async(ctx,body,id)=>{
+    replies.push({ctx,body,id});
+    return {id:99+replies.length,message_type:'ai',body,reply_to_message_id:id};
+  };
+  const options={document,getContext:()=>active,saveReply,classPrefix:'test',rpc:async(name,payload)=>{
+    calls.push({name,payload});return rpcImpl(name,payload);
+  },onResult:async result=>results.push(result)};
+  const parsed=router.parseNewEnrollment('김올리 6세 1월 7일 목요일 오후 5시 A반 01000000000 신규등록해줘',today);
+  return {controller,context,calls,replies,results,options,parsed,saveReply,
+    switchContext:next=>{active=next;},setRpc:fn=>{rpcImpl=fn;}};
+}
+
+test('local confirmation shows safe summary and writes once only after explicit confirmation',async()=>{
+  const f=enrollmentConfirmationFixture();
+  const turn=await f.controller.prepare(f.parsed,f.context,42,f.saveReply);
+  assert.equal(f.calls.length,0);
+  assert.match(turn.replyText,/김올리.*\n/);
+  assert.match(turn.replyText,/2027-01-07/);
+  assert.match(turn.replyText,/목요일 오후 5시 A반/);
+  assert.match(turn.replyText,/이 내용으로 신규등록을 진행할까요/);
+  assert.doesNotMatch(JSON.stringify(f.replies),/01000000000/);
+  const card=f.controller.render(turn.assistantMessage,f.options);
+  const [cancel,confirm]=card.children;
+  assert.equal(cancel.textContent,'취소');
+  assert.equal(confirm.textContent,'등록 확인');
+  await Promise.all([confirm.click(),confirm.click()]);
+  assert.equal(f.calls.length,1);
+  assert.equal(f.calls[0].payload.p_source_message_id,42);
+  assert.equal(f.calls[0].payload.p_phone,'01000000000');
+  assert.equal(f.results[0].ok,true);
+  assert.equal(confirm.disabled,true);
+  assert.match(f.replies[1].body,/등록을 완료/);
+});
+
+test('cancel and changed context never call the registration RPC',async()=>{
+  const f=enrollmentConfirmationFixture();
+  const turn=await f.controller.prepare(f.parsed,f.context,42,f.saveReply);
+  const card=f.controller.render(turn.assistantMessage,f.options);
+  await card.children[0].click();
+  await card.children[1].click();
+  assert.equal(f.calls.length,0);
+  assert.match(card.children[2].textContent,/취소/);
+  const turn2=await f.controller.prepare(f.parsed,f.context,43,f.saveReply);
+  const card2=f.controller.render(turn2.assistantMessage,f.options);
+  f.switchContext({...f.context,academyId:'other-academy'});
+  await card2.children[1].click();
+  assert.equal(f.calls.length,0);
+  assert.equal(f.controller.render(turn2.assistantMessage,f.options),null);
+  assert.equal(router.createNewEnrollmentConfirmation().render(turn.assistantMessage,f.options),null);
+});
+
+test('uncertain transport result retries original source id; rejected server result is final',async()=>{
+  const f=enrollmentConfirmationFixture();
+  const turn=await f.controller.prepare(f.parsed,f.context,42,f.saveReply);
+  const card=f.controller.render(turn.assistantMessage,f.options);
+  f.setRpc(async()=>{throw Error('network');});
+  await card.children[1].click();
+  assert.equal(card.children[1].disabled,false);
+  assert.match(card.children[2].textContent,/완료 여부를 확인하지 못/);
+  f.setRpc(async()=>({ok:false,message:'정원 마감'}));
+  await card.children[1].click();
+  assert.deepEqual(f.calls.map(c=>c.payload.p_source_message_id),[42,42]);
+  assert.equal(card.children[1].disabled,true);
+  assert.equal(f.results[0].ok,false);
+  assert.match(card.children[2].textContent,/정원 마감/);
+});
+
+test('invalid enrollment gets no confirmation card and no write',async()=>{
+  const f=enrollmentConfirmationFixture();
+  const turn=await f.controller.prepare({message:'날짜 오류'},f.context,42,f.saveReply);
+  assert.equal(f.controller.render(turn.assistantMessage,f.options),null);
+  assert.equal(f.calls.length,0);
+});
