@@ -767,7 +767,7 @@
   async function findRecurringAvailability(options) {
     const opts = options || {};
     const start = localDateKey(opts.date || new Date());
-    const end = addDaysKey(start, 365);
+    const end = addDaysKey(start, 364); // Inclusive 365-day horizon, matching enrollment RPC.
     const data = await loadAvailabilityHorizon(start, end);
     const candidates = candidateRecurringSlots(data, opts);
     const baselineSlots = candidates.map(candidate => recurringBaselineSlot(data, candidate, start));
@@ -989,7 +989,7 @@
     const allSlots = Array.isArray(data.allSlots) ? data.allSlots : [];
     const newEnrollment = clean(data.purpose) === 'new_enrollment';
     const lines = newEnrollment && data.startDate && data.endDate
-      ? ['신규 정규 자리 확인 기간 ' + data.startDate + ' ~ ' + data.endDate]
+      ? ['신규 정규 자리 확인 기간 (365일) ' + data.startDate + ' ~ ' + data.endDate]
       : [];
     const relevantKeys = new Set(allSlots.map(slot => slotKey(slot)));
     const singleSlot = allSlots.length === 1;
@@ -1010,7 +1010,7 @@
       return divisionLabel(slot && slot.division) + ': '
         + Number(slot && slot.timeSlot || 0) + '시' + group
         + ' · 정규 ' + Number(slot && slot.regularCount || 0) + '명'
-        + ' (' + status + ')';
+        + ' (조회 시작일 기준 ' + status + ')';
     }
 
     function shortDateLabel(value) {
@@ -1070,12 +1070,12 @@
           : safeRemaining;
         if (reportedRemaining > 0) {
           lines.push(
-            label + (isScheduleView ? '는 현재 정규수업 기준 ' : '는 정규수업 기준 ')
+            label + (isScheduleView ? '는 조회 시작일 정규수업 기준 ' : '는 확인 기간 중 최소 정규 잔여 자리 ')
             + reportedRemaining + '자리 있습니다.'
           );
         } else {
           lines.push(
-            label + (isScheduleView ? '는 현재 정규수업 기준 마감되었습니다.' : '는 정규수업 기준 마감되었습니다.')
+            label + (isScheduleView ? '는 조회 시작일 정규수업 기준 마감되었습니다.' : '는 확인 기간 중 정규수업 정원이 마감되는 날이 있습니다.')
           );
         }
         lines.push(currentDetail(slot));
