@@ -167,8 +167,7 @@ begin
     'latest_material_requester', v_latest_material_requester
   );
 end;
-$function$
-
+$function$;
 CREATE OR REPLACE FUNCTION public.olli_team_chat_list(p_session_token text, p_academy_id uuid, p_before_message_id bigint DEFAULT NULL::bigint, p_limit integer DEFAULT 50)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -315,8 +314,7 @@ begin
     'messages',v_messages
   );
 end;
-$function$
-
+$function$;
 grant select on public.academies,public.academy_members to service_role;
 grant select,insert on public.olli_team_chat_messages to service_role;
 grant usage,select on sequence public.olli_team_chat_messages_id_seq to service_role;
