@@ -57,8 +57,7 @@ AS $function$
     when p_audience='management' and p_member_role in ('owner','manager') then true
     else false
   end;
-$function$
-
+$function$;
 -- No mention rows: legacy mention summary does not recheck current role.
 -- The normal Work summary and chat list already call the visibility predicate.
 -- No public broadcast/push RPC is invoked.
