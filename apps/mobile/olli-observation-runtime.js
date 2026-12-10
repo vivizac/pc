@@ -1077,6 +1077,19 @@ async function confirmStudent() {
   }
 
   const extraInfo = typeof window.olliGetStudentAddExtra === 'function' ? window.olliGetStudentAddExtra(type) : {};
+  const scheduleDate = extraInfo.schedule_start_date;
+  const schedulePairs = Array.isArray(extraInfo.schedule_pairs) ? extraInfo.schedule_pairs.filter(Boolean) : [];
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
+  const registrationDate = new Date(year, month - 1, day);
+  if (registrationDate.getMonth() !== month - 1 || registrationDate.getDate() !== day) {
+    alert('등록 날짜를 올바르게 입력해 주세요.');
+    return;
+  }
+  if (schedulePairs.length && (!scheduleDate || scheduleDate < today)) {
+    alert('수업 시작일을 오늘 이후로 지정해 주세요.');
+    return;
+  }
   const selectedGroup = type === 'elementary' ? (extraInfo.group || '') : '';
   const selectedGroupMonths = type === 'elementary' ? elementaryGroupMonthsToText(extraInfo.group_months || extraInfo.feedback_months || getElementaryGroupFeedbackMonths(selectedGroup)) : '';
 
@@ -1100,19 +1113,17 @@ async function confirmStudent() {
   };
 
   try {
+    if (schedulePairs.length) await window.olliValidateStudentAddSchedule(type, schedulePairs, scheduleDate);
     const guardianDraft = window.OlliGuardianContact?.capture(guardianRoot);
     const savedStudent = await ensureStudentSavedToSupabase(newStudent);
     window.OlliGuardianContact?.markRegistered(guardianRoot, savedStudent);
     await window.OlliGuardianContact?.save(guardianRoot, savedStudent, guardianDraft);
     let scheduleError = null;
-    const schedulePairs = Array.isArray(extraInfo.schedule_pairs) ? extraInfo.schedule_pairs.filter(Boolean) : [];
 
     if (schedulePairs.length) {
       try {
         const service = window.OlliPhoneStudentScheduleService;
         if (!service?.saveSchedule) throw new Error('시간표 저장 기능을 찾지 못했습니다.');
-        const now = new Date();
-        const scheduleDate = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
         await service.saveSchedule(savedStudent, type, schedulePairs, scheduleDate);
       } catch (error) {
         scheduleError = error;

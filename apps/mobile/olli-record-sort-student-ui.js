@@ -8,6 +8,8 @@
   let studentModalScheduleDraft = [];
   let studentModalScheduleOptions = [];
   let studentModalScheduleLoading = false;
+  let studentModalScheduleStartDate = '';
+  let studentModalScheduleLoadId = 0;
   let studentModalScheduleOpen = false;
   let studentModalScheduleDivision = 'elementary';
 
@@ -229,6 +231,15 @@
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
   }
+  function studentAddScheduleDate(){
+    if (studentModalScheduleStartDate) return studentModalScheduleStartDate;
+    const year = Number(document.getElementById('studentYearBadge')?.value);
+    const month = Number(document.getElementById('studentMonthInput')?.value);
+    const day = Number(document.getElementById('studentDayInput')?.value);
+    const date = new Date(year, month - 1, day);
+    if (year < 1900 || year > 2100 || date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return '';
+    return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  }
   function studentAddTeacherLabel(value){
     const name = studentAddClean(value);
     if (!name) return '';
@@ -262,11 +273,10 @@
       Number(row?.weekday) === Number(weekday) && Number(row?.time_slot) === Number(timeSlot)
     );
   }
-  function buildStudentAddScheduleOptions(data, division){
+  function buildStudentAddScheduleOptions(data, division, effectiveDate){
     const enrollments = Array.isArray(data?.enrollments) ? data.enrollments : [];
     const assignments = Array.isArray(data?.class_teachers) ? data.class_teachers : [];
     const capacity = studentAddCapacity(data, division);
-    const effectiveDate = studentAddTodayKey();
     const halfHour = studentAddIsHalfHourMode();
     const slotMap = new Map();
     const addSlot = (weekday, timeSlot) => {
@@ -322,7 +332,9 @@
             Number(item?.weekday) === slot.weekday &&
             Number(item?.time_slot) === slot.time_slot &&
             (halfHour || studentAddGroupValue(item?.class_group) === classGroup) &&
-            (!item?.status || studentAddClean(item.status).toLowerCase() === 'active')
+            (!item?.status || studentAddClean(item.status).toLowerCase() === 'active') &&
+            (!item?.effective_from || item.effective_from <= effectiveDate) &&
+            (!item?.effective_to || item.effective_to >= effectiveDate)
           ).length;
           const classLabel = halfHour ? '' : (division === 'kinder'
             ? (merged ? '합반' : classGroup + '반')
@@ -330,7 +342,7 @@
 
           options.push({
             division, weekday:slot.weekday, time_slot:slot.time_slot,
-            class_group:'A', half_hour:halfHour,
+            class_group:classGroup, half_hour:halfHour,
             teacher_name:teacherRaw, teacher_label:studentAddTeacherLabel(teacherRaw),
             class_label:classLabel, count, capacity, full:count >= capacity
           });
@@ -377,7 +389,8 @@
                   return '<button type="button" class="studentAddScheduleOption '+(selected?'active':'')+'" data-student-add-schedule-key="'+key+'" '+(disabled?'disabled':'')+'><span><b>'+day+'요일 '+studentAddTimeLabel(studentModalScheduleDivision,option.time_slot,option.weekday)+'</b><small>'+escapeTeacherHtml(meta)+'</small></span><em>'+(selected?'선택됨':(disabled?'정원 마감':'선택'))+'</em></button>';
                 }).join('')
               : '<div class="studentAddScheduleEmpty">선택 가능한 수업시간이 없습니다.</div>')
-        )+'</div>'
+        )+'</div>'+
+        `<div class="kinderInfoModalField"><label for="studentAddScheduleStartDate">수업 시작일</label> <input class="modalInput" id="studentAddScheduleStartDate" type="date" min="${studentAddTodayKey()}" value="${studentAddScheduleDate()}"></div>`
       : '';
 
     box.innerHTML =
@@ -385,6 +398,10 @@
       '<div class="studentAddScheduleSummary">'+studentAddScheduleSummaryHtml()+'</div>'+
       optionsHtml;
 
+    box.querySelector('#studentAddScheduleStartDate')?.addEventListener('change', function(event){
+      studentModalScheduleStartDate = event.target.value;
+      loadStudentAddScheduleOptions(studentModalScheduleDivision);
+    });
     box.querySelectorAll('[data-student-add-schedule-key]').forEach(button => {
       button.addEventListener('click', function(event){
         event.preventDefault();
@@ -395,6 +412,10 @@
         if (index >= 0) {
           studentModalScheduleDraft.splice(index,1);
         } else {
+          const sameTime = studentModalScheduleDraft.findIndex(item =>
+            item.weekday === option.weekday && item.time_slot === option.time_slot
+          );
+          if (sameTime >= 0) studentModalScheduleDraft.splice(sameTime, 1);
           if (studentModalScheduleDraft.length >= 2) {
             alert('수업시간은 최대 2회차까지 선택할 수 있습니다.');
             return;
@@ -409,19 +430,21 @@
     updateStudentAddTeacherReadonly();
   }
   async function loadStudentAddScheduleOptions(division){
+    const loadId = ++studentModalScheduleLoadId;
+    const effectiveDate = studentAddScheduleDate() || studentAddTodayKey();
     studentModalScheduleLoading = true;
     renderStudentAddScheduleBox();
     try {
       const service = window.OlliPhoneStudentScheduleService;
       if (!service?.loadWeek) throw new Error('시간표 서비스를 찾지 못했습니다.');
-      const weekData = await service.loadWeek(studentAddTodayKey());
-      if (studentModalScheduleDivision !== division) return;
-      studentModalScheduleOptions = buildStudentAddScheduleOptions(weekData, division);
+      const weekData = await service.loadWeek(effectiveDate);
+      if (studentModalScheduleLoadId !== loadId) return;
+      studentModalScheduleOptions = buildStudentAddScheduleOptions(weekData, division, effectiveDate);
     } catch (error) {
       console.warn('학생추가 수업시간 불러오기 실패:', error?.message || error);
-      studentModalScheduleOptions = [];
+      if (studentModalScheduleLoadId === loadId) studentModalScheduleOptions = [];
     } finally {
-      if (studentModalScheduleDivision === division) {
+      if (studentModalScheduleLoadId === loadId) {
         studentModalScheduleLoading = false;
         renderStudentAddScheduleBox();
       }
@@ -430,6 +453,7 @@
   function prepareStudentAddSchedule(division){
     studentModalScheduleDivision = division === 'kinder' ? 'kinder' : 'elementary';
     studentModalScheduleDraft = [];
+    studentModalScheduleStartDate = '';
     studentModalScheduleOptions = [];
     studentModalScheduleOpen = false;
     studentModalScheduleLoading = false;
@@ -437,9 +461,27 @@
     renderStudentAddScheduleBox();
     loadStudentAddScheduleOptions(studentModalScheduleDivision);
   }
+  window.olliValidateStudentAddSchedule = async function(division, pairs, effectiveDate){
+    const service = window.OlliPhoneStudentScheduleService;
+    if (!service?.loadWeek) throw new Error('시간표 서비스를 찾지 못했습니다.');
+    const week = await service.loadWeek(effectiveDate);
+    const available = new Map(buildStudentAddScheduleOptions(week, division, effectiveDate)
+      .map(option => [studentAddScheduleKey(option), option]));
+    for (const pair of pairs) {
+      const option = available.get(studentAddScheduleKey(pair));
+      if (!option || option.full) throw new Error('선택한 날짜에 수업 정원이 마감되었거나 클래스가 변경되었어요.');
+    }
+  };
+  document.addEventListener('change', function(event){
+    if (!studentModalScheduleOpen || studentModalScheduleStartDate) return;
+    if (['studentYearBadge','studentMonthInput','studentDayInput'].includes(event.target.id)) {
+      loadStudentAddScheduleOptions(studentModalScheduleDivision);
+    }
+  });
   window.toggleStudentAddScheduleOptions = function(){
     studentModalScheduleOpen = !studentModalScheduleOpen;
-    renderStudentAddScheduleBox();
+    if (studentModalScheduleOpen) loadStudentAddScheduleOptions(studentModalScheduleDivision);
+    else renderStudentAddScheduleBox();
   };
 
   function tuneStudentModalGuideTextSource(){
@@ -536,6 +578,7 @@
       className: '',
       personality: studentModalPersonalityDraft || '',
       teacher: studentAddTeacherRaw(studentModalScheduleDraft[0]?.teacher_name || ''),
+      schedule_start_date: studentAddScheduleDate(),
       schedule_pairs: studentModalScheduleDraft.map((item,index) => ({
         weekday: Number(item.weekday),
         time_slot: Number(item.time_slot),

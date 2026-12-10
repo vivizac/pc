@@ -10,6 +10,7 @@
   const registration = {
     division: 'elementary',
     selected: [],
+    startDate: '',
     options: [],
     expanded: false,
     loading: false,
@@ -73,6 +74,7 @@
     if (d.getFullYear() !== year || d.getMonth() !== month - 1 || d.getDate() !== day) return '';
     return dateKey(d);
   }
+  function registrationStartDate() { return registration.startDate || registrationDate(); }
   function teacherDisplay(value) {
     const name = clean(value);
     if (!name) return '';
@@ -229,6 +231,11 @@
       else if (dateRow && dateRow.nextSibling) card.insertBefore(host, dateRow.nextSibling);
       else card.appendChild(host);
       host.addEventListener('click', onRegistrationClassClick);
+      host.addEventListener('change', (event) => {
+        if (event.target.id !== 'pcStudentRegistrationStartDate') return;
+        registration.startDate = parseDateKey(event.target.value) ? event.target.value : '';
+        refreshRegistrationOptions();
+      });
     }
     return host;
   }
@@ -245,17 +252,18 @@
       host.innerHTML = header;
       return;
     }
+    const effectiveDate = registrationStartDate();
+    const calendar = `<div class="pcStudentRegistrationClassGuide"><label for="pcStudentRegistrationStartDate">수업 시작일</label> <input id="pcStudentRegistrationStartDate" type="date" class="modalInput" min="${dateKey(new Date())}" value="${esc(effectiveDate)}"></div>`;
     if (registration.loading) {
-      host.innerHTML = header + '<div class="pcStudentRegistrationClassState">시간표의 클래스와 정원을 확인하고 있어요.</div>';
+      host.innerHTML = header + '<div class="pcStudentRegistrationClassState">시간표의 클래스와 정원을 확인하고 있어요.</div>' + calendar;
       return;
     }
-    const effectiveDate = registrationDate();
     if (!effectiveDate) {
-      host.innerHTML = header + '<div class="pcStudentRegistrationClassState">등록 날짜를 입력하면 선택 가능한 수업을 확인할 수 있어요.</div>';
+      host.innerHTML = header + '<div class="pcStudentRegistrationClassState">수업 시작일을 선택하면 가능한 수업을 확인할 수 있어요.</div>' + calendar;
       return;
     }
     if (!registration.options.length) {
-      host.innerHTML = header + '<div class="pcStudentRegistrationClassState">선택 가능한 수업이 없습니다.</div>';
+      host.innerHTML = header + '<div class="pcStudentRegistrationClassState">선택 가능한 수업이 없습니다.</div>' + calendar;
       return;
     }
     const groupedByDay = new Map();
@@ -286,12 +294,12 @@
           }).join('');
         return `<section class="pcStudentRegistrationDay"><div class="pcStudentRegistrationDayHead"><strong>${esc(dayLabel)}</strong></div><div class="pcStudentRegistrationDaySlots">${slots}</div></section>`;
       }).join('');
-    host.innerHTML = header + '<div class="pcStudentRegistrationDays">' + body + '</div><div class="pcStudentRegistrationClassGuide">수업을 아직 정하지 않았다면 선택하지 않고 학생 정보만 등록할 수 있습니다.</div>';
+    host.innerHTML = header + '<div class="pcStudentRegistrationDays">' + body + '</div><div class="pcStudentRegistrationClassGuide">수업을 아직 정하지 않았다면 선택하지 않고 학생 정보만 등록할 수 있습니다.</div>' + calendar;
   }
 
   async function refreshRegistrationOptions() {
     const token = ++registration.loadToken;
-    const effectiveDate = registrationDate();
+    const effectiveDate = registrationStartDate();
     if (!effectiveDate) {
       registration.options = [];
       registration.loading = false;
@@ -360,14 +368,12 @@
     renderRegistrationPicker();
   }
 
-  async function validateRegistrationSelection() {
-    if (!registration.selected.length) return true;
-    const effectiveDate = registrationDate();
-    if (!effectiveDate) throw new Error('등록 날짜를 먼저 입력해 주세요.');
+  async function validateRegistrationSelection(effectiveDate, pairs) {
+    if (!effectiveDate || effectiveDate < dateKey(new Date())) throw new Error('수업 시작일을 오늘 이후로 지정해 주세요.');
     const data = await loadWeekForRegistration(effectiveDate);
     const fresh = buildRegistrationOptions(data, registration.division, effectiveDate);
     const freshMap = new Map(fresh.map((row) => [classKey(row), row]));
-    for (const selected of registration.selected) {
+    for (const selected of pairs) {
       const option = freshMap.get(classKey(selected));
       if (!option) throw new Error('선택한 클래스가 시간표에서 변경되었습니다. 다시 선택해 주세요.');
       if (option.full) throw new Error(`${NUM_DAY[option.weekday]}요일 ${option.time_slot}시 ${optionLabel(option)}의 정원이 마감되었습니다.`);
@@ -404,6 +410,8 @@
     global.olliPcClassRoutingAfterPrepareStudentAdd = function(type) {
       registration.division = type === 'kinder' ? 'kinder' : 'elementary';
       registration.selected = [];
+      registration.startDate = '';
+      registration.loadToken += 1;
       registration.options = [];
       registration.expanded = false;
       hideLegacyRegistrationScheduleFields();
@@ -422,14 +430,14 @@
       if (registration.saving) throw new Error('학생 등록을 저장하고 있습니다.');
       registration.saving = true;
       registration.division = type === 'kinder' ? 'kinder' : 'elementary';
-      const effectiveDate = registrationDate();
+      const effectiveDate = registrationStartDate();
       const pairs = registration.selected.map((row) => ({
         weekday: row.weekday,
         time_slot: row.time_slot,
         class_group: row.class_group
       }));
       try {
-        if (pairs.length) await validateRegistrationSelection();
+        if (pairs.length) await validateRegistrationSelection(effectiveDate, pairs);
         return { handled: true, effectiveDate, pairs };
       } catch (error) {
         registration.saving = false;
@@ -441,7 +449,7 @@
     global.olliCommitStudentRegistrationRouting = async function(savedStudent, context) {
       const studentId = clean(savedStudent && savedStudent.id);
       if (!studentId) throw new Error('등록된 학생 ID를 확인하지 못했습니다.');
-      const effectiveDate = clean(context && context.effectiveDate) || registrationDate();
+      const effectiveDate = clean(context && context.effectiveDate) || registrationStartDate();
       const pairs = Array.isArray(context && context.pairs) ? context.pairs : [];
       if (!pairs.length) return;
       await setRegistrationSchedule(studentId, pairs, effectiveDate);
@@ -464,6 +472,7 @@
     let dateTimer = 0;
     document.addEventListener('input', (event) => {
       if (!event.target || !['studentYearBadge','studentMonthInput','studentDayInput'].includes(event.target.id)) return;
+      if (registration.startDate) return;
       clearTimeout(dateTimer);
       dateTimer = setTimeout(refreshRegistrationOptions, 180);
     });
