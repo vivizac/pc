@@ -3,6 +3,7 @@ name: Validate absence Agent
 on:
   pull_request:
     paths:
+      - 'tests/olli-holiday-integration.test.cjs'
       - 'apps/mobile/api/_lib/olli-agent/privacy.cjs'
       - 'apps/mobile/api/_lib/olli-agent/tools/absence-prepare-tools.cjs'
       - 'apps/mobile/api/_lib/olli-agent/runtime.cjs'

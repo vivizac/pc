@@ -3,6 +3,7 @@ name: Validate class once Agent
 on:
   pull_request:
     paths:
+      - 'tests/olli-holiday-integration.test.cjs'
       - 'apps/mobile/api/_lib/olli-agent/tools/class-once-prepare-tools.cjs'
       - 'apps/mobile/api/_lib/olli-agent/runtime.cjs'
       - 'apps/mobile/api/olli-agent.js'

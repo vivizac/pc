@@ -3,6 +3,7 @@ name: Validate timetable admin Agent
 on:
   pull_request:
     paths:
+      - 'tests/olli-holiday-integration.test.cjs'
       - 'packages/common/olli-command-router-common.js'
       - 'apps/mobile/api/_lib/olli-agent/runtime.cjs'
       - 'apps/mobile/api/_lib/olli-agent/tools/timetable-admin-prepare-tools.cjs'

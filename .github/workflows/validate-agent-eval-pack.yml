@@ -3,6 +3,7 @@ name: Validate Olli Agent eval pack
 on:
   pull_request:
     paths:
+      - 'tests/olli-holiday-integration.test.cjs'
       - 'apps/mobile/api/_lib/olli-agent/eval-contracts.cjs'
       - 'apps/mobile/api/_lib/olli-agent/observability.cjs'
       - 'apps/mobile/api/_lib/olli-agent/runtime.cjs'

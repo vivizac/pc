@@ -2,6 +2,7 @@ name: Validate delegated PC consultation access
 on:
   pull_request:
     paths:
+      - 'tests/olli-holiday-integration.test.cjs'
       - 'supabase/migrations/*_pc_teacher_consultation_record_access.sql'
       - 'tests/pc-teacher-consultation-access*'
       - 'packages/common/olli-settings-members.js'

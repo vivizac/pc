@@ -2,6 +2,7 @@ name: Validate stats-only Olli students
 on:
   pull_request:
     paths:
+      - 'tests/olli-holiday-integration.test.cjs'
       - 'packages/common/olli-data-students.js'
       - 'apps/pc/olli-data-student-operations.js'
       - 'apps/mobile/olli-data-student-operations.js'
