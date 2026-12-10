@@ -1,0 +1,30 @@
+name: Validate KASI renewal reminder
+on:
+  pull_request:
+    paths:
+      - 'supabase/migrations/20261211030000_olli_kasi_renewal_reminder.sql'
+      - 'tests/sql/olli-kasi-renewal-reminder.test.sql'
+      - '.github/workflows/validate-kasi-renewal-reminder.yml'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: test-only
+          POSTGRES_DB: holiday_test
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: test-only
+      PGDATABASE: holiday_test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Disposable database renewal and existing holiday regressions
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/sql/olli-kasi-renewal-reminder.test.sql
