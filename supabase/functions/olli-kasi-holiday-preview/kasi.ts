@@ -74,7 +74,8 @@ export function parsePage(xml: string, period: Period, page: number) {
   const rows = integer(body,"numOfRows");
   if (integer(body,"pageNo") !== page || rows < 1 || rows > 100 || total > 1000) fail("INVALID_RESPONSE");
   const containers = body.children.filter(n=>n.name==="items");
-  if (containers.length > 1 || (total > 0 && containers.length !== 1)) fail("INVALID_RESPONSE");
+  if (containers.length > 1) fail("INVALID_RESPONSE");
+  if (total > 0 && containers.length !== 1) fail("INCOMPLETE_RESPONSE");
   const items = containers[0]?.children ?? [];
   const expected = Math.max(0,Math.min(rows,total-(page-1)*rows));
   if (items.length !== expected || items.some(n=>n.name!=="item")) fail("INCOMPLETE_RESPONSE");
@@ -115,9 +116,9 @@ export function createKasiTransport(readSecret: (name: string)=>string|undefined
         while (true) {
           const {done,value}=await reader.read(); if(done) break;
           bytes+=value.byteLength; if(bytes>262144) { await reader.cancel(); fail("INVALID_RESPONSE"); }
-          result+=decoder.decode(value,{stream:true});
+          try {result+=decoder.decode(value,{stream:true});} catch (_) {fail("INVALID_RESPONSE");}
         }
-        result+=decoder.decode();
+        try {result+=decoder.decode();} catch (_) {fail("INVALID_RESPONSE");}
         if(!response.ok){
           let code:string|null=null;
           try {code=gatewayError(xmlTree(result));} catch (_) {}
@@ -133,7 +134,6 @@ export function createKasiTransport(readSecret: (name: string)=>string|undefined
       // Never return or log request URLs, raw response bodies, or network errors.
       if(e instanceof KasiError) throw e;
       if(e instanceof Error && (e.name==="TimeoutError"||e.name==="AbortError")) fail("TIMEOUT");
-      if(e instanceof TypeError && /encod|utf-?8/i.test(e.message)) fail("INVALID_RESPONSE");
       fail("UPSTREAM_UNAVAILABLE");
     }
   };
