@@ -1904,7 +1904,7 @@
     else if (/(?:보강|보충(?:수업)?)/.test(compact)) rosterKind = 'makeup';
     else if (/(?:체험(?:수업|클래스)?)/.test(compact)) rosterKind = 'trial';
     else if (/(?:대기(?:자|명단|리스트)?|웨이팅(?:리스트)?)/.test(compact)) rosterKind = 'waitlist';
-    else if (/(?:수업|클래스)/.test(compact)) rosterKind = 'class_roster';
+    else if (/(?:수업|클래스)/.test(compact) || (/명단/.test(compact) && !/(?:픽업|선생님|교사|강사|학부모|퇴원|휴원|재원생|신규등록)/.test(compact))) rosterKind = 'class_roster';
     if (!rosterKind) return null;
 
     const asksForRoster =
@@ -4718,8 +4718,24 @@
     if (division === 'kinder' ? !age : !grade && !age) missing.push(division === 'kinder' ? '유치부 나이' : '나이 또는 초등부 학년');
     if (!startDate) missing.push('신규등록 날짜');
     if (!pairs.length) missing.push('수업 요일과 시간');
-    if (missing.length) return { message:`${missing.join(', ')}을(를) 알려 주세요.` };
+    if (missing.length) {
+      const last = missing[missing.length - 1];
+      const code = last.charCodeAt(last.length - 1);
+      const particle = code >= 0xAC00 && code <= 0xD7A3 && (code - 0xAC00) % 28 !== 0 ? '을' : '를';
+      return { message:`${missing.join(', ')}${particle} 알려 주세요.` };
+    }
     if (startDate < today) return { message:'신규등록 날짜를 오늘 이후로 지정해 주세요.' };
+    // A weekday attached to the enrollment date must describe that date.
+    // A separately supplied recurring weekday may differ from the enrollment date.
+    const afterDate = details.slice(dateMatch.index + dateMatch[0].length);
+    const statedDay = afterDate.match(/^\s*(?:\(\s*([일월화수목금토])(?:요일)?\s*\)|([일월화수목금토])요일|([일월화수목금토])(?=\s*(?:오전|오후)?\s*\d{1,2}\s*(?:시|:)))/);
+    if (statedDay) {
+      const actualDay = new Date(startDate + 'T00:00:00Z').getUTCDay();
+      const stated = statedDay[1] || statedDay[2] || statedDay[3];
+      if (ENROLLMENT_DAYS.indexOf(stated) !== actualDay) {
+        return { message:`${startDate}의 실제 요일은 ${ENROLLMENT_DAYS[actualDay]}요일이에요. 신규등록 희망 날짜와 요일이 서로 맞지 않아요. 어느 쪽이 맞는지 알려 주세요.` };
+      }
+    }
     if (phoneMatch && !/^01[016789]\d{7,8}$/.test(phone)) return { message:'보호자 휴대전화 번호를 확인해 주세요.' };
     const phoneRedacted = input.includes(REDACTED_ENROLLMENT_PHONE);
     return { student:{ name, division, enrolled_at:startDate, age:age || null, grade:grade || null, kindergarten, school, phone_redacted:phoneRedacted }, pairs, phone };
@@ -4729,9 +4745,9 @@
     return String(text || '').replace(new RegExp(ENROLLMENT_PHONE.source, 'g'), REDACTED_ENROLLMENT_PHONE);
   }
 
-  async function runNewEnrollment(parsed, context, sourceMessageId, rpc) {
-    if (parsed.message) return parsed.message;
-    if (!sourceMessageId) return '신규등록을 요청한 팀챗 메시지를 찾지 못했어요.';
+  async function executeNewEnrollment(parsed, context, sourceMessageId, rpc) {
+    if (parsed.message) return {ok:false,message:parsed.message};
+    if (!sourceMessageId) return {ok:false,message:'신규등록을 요청한 팀챗 메시지를 찾지 못했어요.'};
     const response = await rpc('olli_team_chat_register_student', {
       p_session_token:context.sessionToken,
       p_academy_id:context.academyId,
@@ -4741,14 +4757,153 @@
       p_phone:parsed.phone || null
     });
     const result = Array.isArray(response) ? response[0] : response;
-    if (result?.ok !== true) return result?.message || '신규등록을 완료하지 못했어요.';
+    if (result?.ok !== true) return {ok:false,message:result?.message || '신규등록을 완료하지 못했어요.'};
     const firstClass = result.first_class_date ? ` 첫 수업은 ${result.first_class_date}입니다.` : '';
-    return `${parsed.student.name} 학생의 정규수업 등록을 완료했어요.${firstClass}`;
+    return {ok:true,message:`${parsed.student.name} 학생의 정규수업 등록을 완료했어요.${firstClass}`};
   }
+
+  async function runNewEnrollment(parsed, context, sourceMessageId, rpc) {
+    return (await executeNewEnrollment(parsed, context, sourceMessageId, rpc)).message;
+  }
+
+  // Only this page instance owns these drafts. Do not serialize them into
+  // Team Chat message/action payloads, localStorage, or AI conversation history.
+  function createNewEnrollmentConfirmation() {
+    const pending = new Map();
+    const key = context => JSON.stringify([context?.academyId,context?.memberId,context?.sessionToken]);
+    const prompt = parsed => {
+      const s = parsed.student;
+      const age = [s.age ? s.age + '세' : '', s.grade ? s.grade + '학년' : ''].filter(Boolean).join(' / ');
+      const classes = parsed.pairs.map(p => ENROLLMENT_DAYS[p.weekday] + '요일 '
+        + (p.period ? p.period + ' ' : '') + (p.period ? (p.hour % 12 || 12) : p.hour) + '시'
+        + (p.minute ? ' ' + p.minute + '분' : '') + (p.group ? ' ' + p.group + '반' : ''));
+      return [
+        '신규등록 내용을 확인해 주세요.',
+        '이름: ' + s.name,
+        '소속: ' + (s.division === 'kinder' ? '유치부' : '초등부'),
+        '나이/학년: ' + age,
+        '등록일: ' + s.enrolled_at,
+        '정규수업: ' + classes.join(', '),
+        (s.division === 'kinder' ? '유치원: ' + (s.kindergarten || '미입력') : '학교: ' + (s.school || '미입력')),
+        '보호자 연락처: ' + (parsed.phone ? '입력됨 (비공개)' : '미입력'),
+        '이 내용으로 신규등록을 진행할까요?',
+        '확인 버튼은 요청한 화면에서만 표시됩니다. 새로고침 후에는 다시 요청해 주세요.'
+      ].join('\n');
+    };
+    function prune(context) {
+      for (const [id,entry] of pending) {
+        if (!entry.busy && (entry.contextKey !== key(context) || Date.now() > entry.expires)) {
+          entry.parsed = null;
+          pending.delete(id);
+        }
+      }
+    }
+    async function prepare(parsed, context, sourceMessageId, saveReply) {
+      prune(context);
+      let message = parsed.message;
+      if (!message && !sourceMessageId) message = '신규등록을 요청한 팀챗 메시지를 찾지 못했어요.';
+      if (!message && parsed.student.phone_redacted && !parsed.phone) {
+        message = '연락처가 비공개 처리된 이전 요청이에요. 연락처를 포함해 신규등록을 다시 요청해 주세요.';
+      }
+      if (message) return {assistantMessage:await saveReply(context,message,sourceMessageId),replyText:message,recordAi:false};
+      message = prompt(parsed);
+      const id = String(sourceMessageId);
+      const entry = {parsed,contextKey:key(context),sourceMessageId,body:message,expires:Date.now()+15*60*1000,busy:false,status:'',cards:new Set()};
+      pending.set(id,entry);
+      try {
+        const assistantMessage = await saveReply(context,message,sourceMessageId);
+        return {assistantMessage,replyText:message,recordAi:false};
+      } catch (error) {
+        entry.parsed = null;
+        pending.delete(id);
+        throw error;
+      }
+    }
+    function render(item, options) {
+      const current = options.getContext();
+      prune(current);
+      const entry = pending.get(String(item?.reply_to_message_id || ''));
+      if (item?.message_type !== 'ai' || !entry || entry.contextKey !== key(current) || cleanText(item.body) !== entry.body) return null;
+      const doc = options.document || global.document;
+      const card = doc.createElement('div');
+      card.className = options.classPrefix + 'ActionCard';
+      const cancel = doc.createElement('button');
+      cancel.type = 'button';
+      cancel.className = options.classPrefix + 'ActionButton secondary';
+      cancel.textContent = '취소';
+      const confirm = doc.createElement('button');
+      confirm.type = 'button';
+      confirm.className = options.classPrefix + 'ActionButton primary';
+      confirm.textContent = '등록 확인';
+      const status = doc.createElement('span');
+      status.className = options.classPrefix + 'ActionStatus';
+      function paint() {
+        cancel.disabled = confirm.disabled = entry.busy || !entry.parsed;
+        status.textContent = entry.status;
+        status.hidden = !entry.status;
+      }
+      for (const existing of entry.cards) if (!existing.card.isConnected) entry.cards.delete(existing);
+      entry.cards.add({card,paint});
+      function refreshCards() { for (const existing of entry.cards) existing.paint(); }
+      async function resolve(operation) {
+        const active = options.getContext();
+        if (!card.isConnected || entry.busy || !entry.parsed) return;
+        if (entry.contextKey !== key(active) || Date.now() > entry.expires || pending.get(String(entry.sourceMessageId)) !== entry) {
+          entry.parsed = null;
+          entry.status = '확인 시간이 지났거나 학원이 변경되었어요. 다시 요청해 주세요.';
+          refreshCards();
+          return;
+        }
+        if (operation === 'cancel') {
+          entry.parsed = null;
+          entry.status = '신규등록을 취소했어요.';
+          refreshCards();
+          return;
+        }
+        entry.busy = true;
+        entry.status = '등록 중…';
+        refreshCards();
+        let result;
+        try {
+          result = await executeNewEnrollment(entry.parsed,active,entry.sourceMessageId,options.rpc);
+        } catch (_) {
+          entry.busy = false;
+          entry.status = '서버에서 등록 완료 여부를 확인하지 못했어요. 등록 확인을 다시 눌러 주세요.';
+          refreshCards();
+          return;
+        }
+        // A definite server response is final; never retry a write just because
+        // saving its chat reply or refreshing the timetable fails.
+        entry.parsed = null;
+        entry.busy = false;
+        entry.status = result.message;
+        refreshCards();
+        try {
+          await options.saveReply(active,result.message,entry.sourceMessageId);
+        } catch (_) {
+          entry.status = result.message + ' (팀챗 결과 메시지를 저장하지 못했어요.)';
+          refreshCards();
+        }
+        if (entry.contextKey === key(options.getContext())) {
+          try { await options.onResult?.(result); } catch (_) {}
+        }
+      }
+      cancel.addEventListener('click', () => resolve('cancel'));
+      confirm.addEventListener('click', () => resolve('confirm'));
+      card.append(cancel,confirm,status);
+      paint();
+      return card;
+    }
+    return {prepare,render};
+  }
+
+  const newEnrollmentConfirmation = createNewEnrollmentConfirmation();
 
   global.OlliCommandRouter = Object.freeze({
     parseNewEnrollment,
     runNewEnrollment,
+    createNewEnrollmentConfirmation,
+    newEnrollmentConfirmation,
     maskNewEnrollmentPhone,
     VERSION,
     route,
