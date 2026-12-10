@@ -777,16 +777,23 @@
     };
   }
 
+  function normalizeAbsenceCommandText(text) {
+    return cleanText(text).replace(
+      /(^|\s)다은\s*주(?=\s*[월화수목금토]요일)/g,
+      '$1다음 주'
+    );
+  }
+
   function parseAbsenceMutationIntent(text) {
     const reasonInfo = extractExplicitReason(text);
-    const raw = reasonInfo.commandText;
+    const raw = normalizeAbsenceCommandText(reasonInfo.commandText);
     const compact = compactText(raw);
     if (!raw || !hasAbsenceWord(compact)) return null;
 
     const dateSpec = parseDateExpression(compact);
     const studentName = extractStudentName(
       raw,
-      /(?:결석)(?:\s*처리)?/g,
+      /(?:결석)(?:\s*처리)?|(?:^|\s)(?:정규\s*)?수업(?:을|를|은|는|이|가)?(?=\s|$)/g,
       /(?:처리(?:해줘요|해주세요|해줘|해줄래|할래|해|줘|주세요)?|해줘요|해주세요|해줘|해줄래|할래|해|줘|주세요)/g
     );
 
@@ -4620,6 +4627,7 @@
     parseWaitlistUpdateMutationIntent,
     parseTrialMutationIntent,
     parseTrialUpdateMutationIntent,
+    normalizeAbsenceCommandText,
     parseAbsenceMutationIntent,
     parseMakeupCancelMutationIntent,
     parseTrialCancelMutationIntent,
