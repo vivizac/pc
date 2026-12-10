@@ -13,7 +13,7 @@ function contextError(message, statusCode, code) {
   return error;
 }
 
-async function loadOlliAgentRequestContext(body = {}) {
+async function loadOlliAgentRequestContext(body = {}, { callRpc = callSupabaseRpc } = {}) {
   const sessionToken = clean(body.sessionToken || body.session_token);
   const academyId = clean(body.academyId || body.academy_id);
 
@@ -26,11 +26,11 @@ async function loadOlliAgentRequestContext(body = {}) {
   }
 
   const [settings, members] = await Promise.all([
-    callSupabaseRpc('olli_team_talk_settings_get', {
+    callRpc('olli_team_talk_settings_get', {
       p_session_token: sessionToken,
       p_academy_id: academyId,
     }),
-    callSupabaseRpc('olli_team_chat_members', {
+    callRpc('olli_team_chat_members', {
       p_session_token: sessionToken,
       p_academy_id: academyId,
     }),

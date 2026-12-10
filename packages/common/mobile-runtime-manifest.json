@@ -5,6 +5,8 @@
   "mobile_production_baseline_tree": "8f56ad46a9ec014506e5a4bc0512737b483ab666",
   "pc_common_baseline_commit": "0b56edcf5493d1a5224874eb30f0c2d1c68eadc6",
   "files": [
+    "olli-automation-review.html",
+    "olli-automation-review.js",
     "observation-memo-edit-state-core.js",
     "observation-memo-common.js",
     "observation-memo-save-common.js",

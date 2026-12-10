@@ -1,0 +1,48 @@
+name: Validate Olli automation review inbox
+
+on:
+  pull_request:
+    paths:
+      - 'apps/mobile/api/olli-agent.js'
+      - 'apps/pc/api/olli-agent.js'
+      - 'apps/mobile/api/_lib/olli-agent/automation-preview-rpc.cjs'
+      - 'apps/mobile/api/_lib/olli-agent/request-context.cjs'
+      - 'apps/mobile/api/_lib/olli-agent/tools/*automation*.cjs'
+      - 'apps/mobile/api/_lib/olli-agent/tools/regular-move-review-preview.cjs'
+      - 'apps/mobile/api/_lib/olli-agent/tools/availability-tools.cjs'
+      - 'apps/mobile/tests/olli-agent-automation-availability.test.cjs'
+      - 'apps/mobile/tests/olli-agent-makeup-automation-preview.test.cjs'
+      - 'packages/common/olli-command-schedule-common.js'
+      - 'packages/common/olli-automation-review.*'
+      - 'packages/common/*runtime-manifest.json'
+      - 'supabase/migrations/*_olli_automation_review_inbox.sql'
+      - 'tests/olli-automation-review-inbox.test.cjs'
+      - 'tests/olli-trial-review-preview.test.cjs'
+      - 'tests/olli-regular-move-review-preview.test.cjs'
+      - 'tests/olli-automation-source-check.test.cjs'
+      - 'supabase/migrations/*_olli_automation_source_check.sql'
+      - 'tests/fixtures/olli-automation-review-fixture.cjs'
+      - '.github/workflows/validate-automation-review-inbox.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Add isolated test database runtime
+        run: npm install --prefix "$RUNNER_TEMP/olli-automation-db" --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.3.10
+      - name: Test staff access, revisions, and the disabled release gate
+        env:
+          OLLI_PGLITE_ROOT: ${{ runner.temp }}/olli-automation-db
+          OLLI_AGENT_PERF_LOGS: '0'
+        run: |
+          node --check packages/common/olli-automation-review.js
+          node --test tests/olli-automation-review-inbox.test.cjs tests/olli-trial-review-preview.test.cjs tests/olli-regular-move-review-preview.test.cjs tests/olli-automation-source-check.test.cjs \
+            apps/mobile/tests/olli-agent-automation-availability.test.cjs \
+            apps/mobile/tests/olli-agent-makeup-automation-preview.test.cjs
