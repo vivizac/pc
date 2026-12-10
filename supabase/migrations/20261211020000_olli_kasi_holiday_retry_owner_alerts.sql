@@ -158,20 +158,32 @@ begin
  if exists(select 1 from private.olli_kasi_sync_jobs where status='running') then
   return jsonb_build_object('ok',true,'job',null);
  end if;
- if c.cycle_day is null or (c.finished_on is not null and c.finished_on<v_today) then
+ -- A new regular daily scan must not be held hostage by a permanently failed month.
+ -- Keep the retry metadata; completed months are refreshed only in a new daily scan.
+ if c.cycle_day is null or c.cycle_day<v_today then
   update private.olli_kasi_sync_control set cycle_day=v_today,finished_on=null,blocked_until=null where singleton;
   c.cycle_day:=v_today;c.finished_on:=null;
   insert into private.olli_kasi_sync_jobs(year,month,cycle_day,status,next_attempt_at)
   select y,m,v_today,'queued',now()
   from generate_series(greatest(2027,v_year),v_year+4) y cross join generate_series(1,12) m
-  on conflict(year,month) do update set cycle_day=excluded.cycle_day,status='queued',
-   next_attempt_at=excluded.next_attempt_at,lease=null,lease_until=null,error_code=null,attempts=0;
+  on conflict(year,month) do update set cycle_day=excluded.cycle_day,
+   status=case when private.olli_kasi_sync_jobs.status='retry' then 'retry' else 'queued' end,
+   next_attempt_at=case when private.olli_kasi_sync_jobs.status='retry' then private.olli_kasi_sync_jobs.next_attempt_at else excluded.next_attempt_at end,
+   lease=null,lease_until=null,
+   error_code=case when private.olli_kasi_sync_jobs.status='retry' then private.olli_kasi_sync_jobs.error_code else null end,
+   attempts=case when private.olli_kasi_sync_jobs.status='retry' then private.olli_kasi_sync_jobs.attempts else 0 end;
  end if;
  if c.finished_on is not null then return jsonb_build_object('ok',true,'job',null);end if;
  -- An unfinished cycle can cross New Year. Expired planning periods cannot be
  -- passed to the stage-3 writer; retain their metadata and close them as out of scope.
  update private.olli_kasi_sync_jobs set status='done',lease=null,lease_until=null
- where cycle_day=c.cycle_day and year<greatest(2027,v_year) and status<>'done';
+ where year<greatest(2027,v_year) and status<>'done';
+ -- Retiring an out-of-horizon period is not proof of recovery.
+ -- Do not emit a recovery solely because the period is no longer queried.
+ update private.olli_kasi_notice_state n set active=false
+ where n.active and n.code<>'RECOVERED'
+ and not exists(select 1 from private.olli_kasi_sync_jobs j where j.error_code=n.code and j.status<>'done')
+ and exists(select 1 from private.olli_kasi_sync_jobs j where j.error_code=n.code and j.year<greatest(2027,v_year));
  select * into j from private.olli_kasi_sync_jobs
  where cycle_day=c.cycle_day and status in ('queued','retry') and next_attempt_at<=now()
  order by case status when 'retry' then 0 else 1 end,next_attempt_at,year,month limit 1;
