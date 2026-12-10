@@ -95,7 +95,6 @@ function commandWindow(calendarDays,mobile=false,extra={}){
  return {schedule:window.OlliCommandSchedule,reads};
 }
 test('PC and mobile shared availability/preparation block public holidays and allow normal override/estimate',async()=>{
- const rows=await calendar('2027-01-01','2028-05-05');
  const closed=await calendar('2027-01-01','2027-12-31');
  for(const mobile of [false,true]){
   const {schedule}=commandWindow(closed,mobile);
