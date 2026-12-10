@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'supabase/migrations/20261211030000_olli_kasi_renewal_reminder.sql'
+      - 'supabase/migrations/20261211030100_olli_kasi_actual_expiry_notice.sql'
       - 'tests/sql/olli-kasi-renewal-reminder.test.sql'
       - '.github/workflows/validate-kasi-renewal-reminder.yml'
 permissions:

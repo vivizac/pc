@@ -1,9 +1,10 @@
 import { fetchHolidays, KasiError, SECRET_NAME, validatePeriod, type Holiday, type PageTransport } from "../olli-kasi-holiday-preview/kasi.ts";
 export type SyncJob={year:number;month:number;lease:string};
-export type SyncError="SETUP_INCOMPLETE"|"INVALID_SERVICE_KEY"|"RATE_LIMIT"|"INVALID_RESPONSE"|"NETWORK_ERROR"|"PARTIAL_RESPONSE"|"DATABASE_ERROR";
+export type SyncError="SETUP_INCOMPLETE"|"INVALID_SERVICE_KEY"|"API_EXPIRED"|"RATE_LIMIT"|"INVALID_RESPONSE"|"NETWORK_ERROR"|"PARTIAL_RESPONSE"|"DATABASE_ERROR";
 export function classifySyncError(e:unknown):SyncError{
  const code=e instanceof KasiError?e.code:"UPSTREAM_UNAVAILABLE";
  if(code==="MISSING_SERVICE_KEY")return "SETUP_INCOMPLETE";
+ if(code==="API_EXPIRED")return "API_EXPIRED";
  if(code==="INVALID_SERVICE_KEY")return "INVALID_SERVICE_KEY";
  if(code==="RATE_LIMIT")return "RATE_LIMIT";
  if(code==="INCOMPLETE_RESPONSE")return "PARTIAL_RESPONSE";

@@ -20,7 +20,7 @@ Deno.test("setup incomplete and unauthorized requests never claim or call upstre
  eq(calls,0);
 });
 Deno.test("error categories reach DB without any holiday writes or raw diagnostic",async()=>{
- for(const [raw,expected] of [["MISSING_SERVICE_KEY","SETUP_INCOMPLETE"],["INVALID_SERVICE_KEY","INVALID_SERVICE_KEY"],["RATE_LIMIT","RATE_LIMIT"],["INVALID_RESPONSE","INVALID_RESPONSE"],["TIMEOUT","NETWORK_ERROR"],["UPSTREAM_UNAVAILABLE","NETWORK_ERROR"],["INCOMPLETE_RESPONSE","PARTIAL_RESPONSE"]]){
+ for(const [raw,expected] of [["MISSING_SERVICE_KEY","SETUP_INCOMPLETE"],["INVALID_SERVICE_KEY","INVALID_SERVICE_KEY"],["API_EXPIRED","API_EXPIRED"],["RATE_LIMIT","RATE_LIMIT"],["INVALID_RESPONSE","INVALID_RESPONSE"],["TIMEOUT","NETWORK_ERROR"],["UPSTREAM_UNAVAILABLE","NETWORK_ERROR"],["INCOMPLETE_RESPONSE","PARTIAL_RESPONSE"]]){
  const writes:unknown[]=[];
  const h=createSyncHandler({authorize:()=>true,hasKey:()=>true,currentYear:()=>2026,claim:async()=>job,transport:async()=>{throw new KasiError(raw);},finish:async(...args)=>{writes.push(args);}});
  eq(await(await h(req())).json(),{ok:true,skipped:true,code:expected});
@@ -42,4 +42,11 @@ Deno.test("database finish failure is not an upstream failure or a second write"
  let calls=0;
  const h=createSyncHandler({authorize:()=>true,hasKey:()=>true,currentYear:()=>2026,claim:async()=>job,transport:async()=>positive,finish:async()=>{calls++;throw Error("private diagnostic");}});
  const r=await h(req());eq(r.status,503);eq(await r.json(),{ok:false,code:"DATABASE_ERROR"});eq(calls,1);
+});
+
+Deno.test("actual gateway expiry reaches the owner notice pipeline without writing holiday rows",async()=>{
+ const writes:unknown[]=[];
+ const h=createSyncHandler({authorize:()=>true,hasKey:()=>true,currentYear:()=>2026,claim:async()=>job,transport:async()=>"<OpenAPI_ServiceResponse><cmmMsgHeader><returnReasonCode>31</returnReasonCode></cmmMsgHeader></OpenAPI_ServiceResponse>",finish:async(...args)=>{writes.push(args);}});
+ eq(await(await h(req())).json(),{ok:true,skipped:true,code:"API_EXPIRED"});
+ eq(writes,[[job,null,"API_EXPIRED"]]);
 });

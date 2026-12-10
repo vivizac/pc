@@ -52,7 +52,8 @@ function integer(node: XmlNode, name: string): number {
 function gatewayCode(code:string): string {
   if (code==="03") return "NO_DATA";
   if (code==="22") return "RATE_LIMIT";
-  if (["20","21","30","31","32","33"].includes(code)) return "INVALID_SERVICE_KEY";
+  if (code==="31") return "API_EXPIRED";
+  if (["20","21","30","32","33"].includes(code)) return "INVALID_SERVICE_KEY";
   if (["01","02","04","05"].includes(code)) return "UPSTREAM_UNAVAILABLE";
   return "INVALID_RESPONSE";
 }
@@ -122,7 +123,7 @@ export function createKasiTransport(readSecret: (name: string)=>string|undefined
         if(!response.ok){
           let code:string|null=null;
           try {code=gatewayError(xmlTree(result));} catch (_) {}
-          if(code==="RATE_LIMIT"||code==="INVALID_SERVICE_KEY") fail(code);
+          if(code==="RATE_LIMIT"||code==="INVALID_SERVICE_KEY"||code==="API_EXPIRED") fail(code);
           if(response.status===401||response.status===403) fail("INVALID_SERVICE_KEY");
           if(response.status>=500) fail("UPSTREAM_UNAVAILABLE");
           if(code==="NO_DATA") return result;
