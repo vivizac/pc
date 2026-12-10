@@ -38,6 +38,7 @@ returns jsonb language plpgsql security definer set search_path = ''
 as $$
 declare
   v_member uuid;
+  v_academy_name text;
   v_row private.olli_automation_review_inbox%rowtype;
   v_list jsonb;
   v_cursor_pending boolean;
@@ -46,7 +47,7 @@ declare
   v_pending_count bigint;
   v_next_cursor jsonb;
 begin
-  select m.id into v_member
+  select m.id, coalesce(to_jsonb(a)->>'name',to_jsonb(a)->>'academy_name') into v_member, v_academy_name
     from public.academy_members m join public.academies a on a.id=m.academy_id
     where m.academy_id=p_academy_id and a.status='active' and a.deleted_at is null
       and m.account_id=public.olli_account_id_from_session(p_session_token)
@@ -82,15 +83,19 @@ begin
     select count(*) into v_pending_count from private.olli_automation_review_inbox i
       where i.academy_id=p_academy_id and i.review_state='pending';
     return jsonb_build_object('ok',true,'items',v_list,'pendingCount',v_pending_count,
-      'nextCursor',v_next_cursor);
+      'nextCursor',v_next_cursor,'academyName',v_academy_name);
   end if;
 
   if p_event_key is null or p_event_key !~ '^[a-f0-9]{64}$' or
-    p_revision is null or p_revision < 1 then
+    (p_action <> 'get' and (p_revision is null or p_revision < 1)) then
     return jsonb_build_object('ok',false,'code','INVALID_EVENT');
   end if;
 
-  if p_action = 'lookup' then
+  if p_action = 'get' then
+    select i.* into v_row from private.olli_automation_review_inbox i
+      where i.academy_id=p_academy_id and i.event_key=p_event_key;
+    if not found then return jsonb_build_object('ok',false,'code','INBOX_ITEM_NOT_FOUND'); end if;
+  elsif p_action = 'lookup' then
     select i.* into v_row from private.olli_automation_review_inbox i
       where i.academy_id=p_academy_id and i.event_key=p_event_key;
     if not found or v_row.revision < p_revision then
@@ -138,7 +143,7 @@ begin
     return jsonb_build_object('ok',false,'code','INVALID_ACTION');
   end if;
 
-  return jsonb_build_object('ok',true,'item',jsonb_build_object(
+  return jsonb_build_object('ok',true,'academyName',v_academy_name,'item',jsonb_build_object(
     'event_key',v_row.event_key,'revision',v_row.revision,'draft',v_row.draft,
     'review_state',v_row.review_state,'updated_at',v_row.updated_at
   ));

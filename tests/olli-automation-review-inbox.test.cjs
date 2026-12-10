@@ -103,3 +103,91 @@ test('pending work stays visible and cursor returns older items exactly once', a
   assert.equal(new Set([...first.body.items,...next.body.items].map(row=>row.event_key)).size,51);
   assert.equal((await fixture.request({operation:'list',cursor:{pending:true}})).status,400);
 });
+
+test('detail, external intake dedupe and preferred slots stay separate across academies', async t=>{
+  t.mock.method(Date,'now',()=>Date.parse('2026-12-09T12:00:00Z'));
+  const fixture=await startFixture();
+  t.after(()=>fixture.close());
+  const secondAcademy={...USER,academyId:B};
+  const intake={channel:'kakao',intent:'availability',reference:'synthetic-kakao-message-102'};
+  const request={division:'kinder',date:'2027-05-20',requestedTimeLabel:'4시 30분',classGroup:'B'};
+  const command={operation:'prepare',eventId:'intake-event-0102',revision:1,intake,request};
+  const first=await fixture.request(command);
+  assert.equal(first.status,200);
+  const item=first.body.item;
+  assert.deepEqual(item.draft.intake,{channel:'kakao',intent:'availability'});
+  assert.deepEqual(item.draft.request,{division:'kinder',date:request.date,timeLabel:'4시 30분',classGroup:'B'});
+  assert.deepEqual(item.draft.slots,[{date:request.date,timeLabel:'4시 30분',classGroup:'B',remaining:1}]);
+  assert.doesNotMatch(JSON.stringify(item),/synthetic-kakao-message|test-fixture-person/);
+  const repeat=await fixture.request({...command,eventId:'different-intake-event-0102'});
+  assert.equal(repeat.body.item.event_key,item.event_key);
+  assert.equal(fixture.reads.get('olli_schedule_availability_slots'),1);
+  assert.equal((await fixture.request({...command,request:{...request,classGroup:'A'}})).status,409);
+
+  const detail={operation:'get',eventKey:item.event_key};
+  assert.equal((await fixture.request(detail)).body.item.event_key,item.event_key);
+  assert.equal((await fixture.request(detail,secondAcademy)).status,404);
+  const other=await fixture.request(command,secondAcademy);
+  assert.equal(other.status,200);
+  assert.notEqual(other.body.item.event_key,item.event_key);
+  assert.equal((await fixture.request({operation:'get',eventKey:other.body.item.event_key})).status,404);
+  assert.equal((await fixture.request({operation:'review',eventKey:item.event_key,revision:1,decision:'reviewed'},secondAcademy)).status,409);
+
+  const [a,b]=await Promise.all([
+    fixture.request({operation:'list'}),
+    fixture.request({operation:'list'},secondAcademy),
+  ]);
+  assert.equal(a.body.academyId,USER.academyId);
+  assert.equal(a.body.academyName,'가상 본점');
+  assert.equal(b.body.academyId,B);
+  assert.equal(b.body.academyName,'가상 2호점');
+  assert.deepEqual(a.body.items.map(i=>i.event_key),[item.event_key]);
+  assert.deepEqual(b.body.items.map(i=>i.event_key),[other.body.item.event_key]);
+  assert.equal((await fixture.request(detail,{...USER,sessionToken:'synthetic-teacher-token'})).status,403);
+});
+
+test('PC review traffic reaches only the configured isolated preview endpoint', async t=>{
+  const {default:handler}=await import('../apps/pc/api/olli-agent.js');
+  const requests=[];
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+    requests.push({url,...options});
+    return {status:200,headers:new Headers(),text:async()=>'{}'};
+  });
+  const envKeys=['VERCEL_ENV','OLLI_AUTOMATION_REVIEW_AGENT_URL','OLLI_AUTOMATION_REVIEW_AGENT_PREVIEW_SECRET'];
+  const original=Object.fromEntries(envKeys.map(key=>[key,process.env[key]]));
+  t.after(()=>{
+    for(const [key,value] of Object.entries(original)){
+      if(value==null) delete process.env[key];
+      else process.env[key]=value;
+    }
+  });
+  async function send(body) {
+    const res={
+      statusCode:200, once(){}, setHeader(){},
+      status(code){this.statusCode=code;return this;},
+      json(value){this.body=value;return this;},
+      end(value){this.body=value;return this;},
+    };
+    await handler({method:'POST',body},res);
+    return res;
+  }
+  const review={mode:'automation_review',operation:'list'};
+  process.env.VERCEL_ENV='production';
+  process.env.OLLI_AUTOMATION_REVIEW_AGENT_URL='https://olli-agent-preview.vercel.app/api/olli-agent';
+  process.env.OLLI_AUTOMATION_REVIEW_AGENT_PREVIEW_SECRET='synthetic-preview-secret';
+  assert.equal((await send(review)).statusCode,404);
+  assert.equal(requests.length,0);
+
+  process.env.VERCEL_ENV='preview';
+  assert.equal((await send(review)).statusCode,200);
+  assert.equal(requests[0].url,process.env.OLLI_AUTOMATION_REVIEW_AGENT_URL);
+  assert.equal(requests[0].redirect,'error');
+  assert.equal(requests[0].headers['x-vercel-protection-bypass'],'synthetic-preview-secret');
+  assert.equal((await send({mode:'interpret'})).statusCode,200);
+  assert.equal(requests[1].url,'https://vivizac-feedback.vercel.app/api/olli-agent');
+  assert.equal(requests[1].headers['x-vercel-protection-bypass'],undefined);
+
+  process.env.OLLI_AUTOMATION_REVIEW_AGENT_URL='https://vivizac-feedback.vercel.app/api/olli-agent';
+  assert.equal((await send(review)).statusCode,404);
+  assert.equal(requests.length,2);
+});

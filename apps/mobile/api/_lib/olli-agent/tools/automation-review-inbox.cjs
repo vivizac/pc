@@ -16,24 +16,48 @@ function invalid(code, statusCode = 400) {
   error.statusCode = statusCode;
   return error;
 }
+const EVENT_KEY = /^[a-f0-9]{64}$/;
+const REFERENCE = /^[A-Za-z0-9_-]{1,100}$/;
+const TIME_LABEL = /^(?:[1-9]|1[0-2])시(?: 30분)?$/;
+
+function normalizedIntake(raw, source) {
+  if (raw == null) return null;
+  if (source !== 'operator_preview' || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw invalid('INVALID_REQUEST');
+  }
+  const { channel, intent, reference = '' } = raw;
+  if (!['manual','kakao','gmail'].includes(channel) ||
+      !['availability','registration','unconfirmed'].includes(intent) ||
+      typeof reference !== 'string' || (reference && !REFERENCE.test(reference)) ||
+      (channel === 'manual' && reference)) {
+    throw invalid('INVALID_REQUEST');
+  }
+  return {channel,intent,reference};
+}
+
 function normalizedRequest(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw invalid('INVALID_REQUEST');
-  const { division, date = null, recurring = false, weekday = 0, timeSlot = 0, classGroup = '' } = raw;
+  const { division, date = null, recurring = false, weekday = 0, timeSlot = 0, classGroup = '', requestedTimeLabel = '' } = raw;
   if (
     !['kinder','elementary'].includes(division) ||
     !(date === null || (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date))) ||
     typeof recurring !== 'boolean' ||
     !Number.isInteger(weekday) || weekday < 0 || weekday > 6 ||
     !Number.isInteger(timeSlot) || timeSlot < 0 || timeSlot > 12 ||
-    !['','A','B'].includes(classGroup)
+    !['','A','B'].includes(classGroup) ||
+    typeof requestedTimeLabel !== 'string' || (requestedTimeLabel && !TIME_LABEL.test(requestedTimeLabel)) ||
+    (timeSlot && requestedTimeLabel)
   ) throw invalid('INVALID_REQUEST');
-  return { division,date,recurring,weekday,timeSlot,classGroup };
+  return { division,date,recurring,weekday,timeSlot,classGroup,
+    ...(requestedTimeLabel ? {requestedTimeLabel} : {}),
+  };
 }
 function validRevision(value) {
   return Number.isInteger(value) && value > 0 && value <= 2147483647;
 }
 function httpCode(code) {
   if (code === 'FORBIDDEN') return 403;
+  if (code === 'INBOX_ITEM_NOT_FOUND') return 404;
   if (['EVENT_CONFLICT','STALE_REVIEW'].includes(code)) return 409;
   return 400;
 }
@@ -81,16 +105,26 @@ async function automationReviewInbox({
         pending:cursor.pending, eventKey:cursor.eventKey, updatedAt:cursor.updatedAt,
       }} : {}),
     });
-    result = page?.ok === true ? {...page, canCheckConsultation:requestContext.memberRole==='owner'} : page;
+    result = page;
+  } else if (body.operation === 'get') {
+    if (typeof body.eventKey !== 'string' || !EVENT_KEY.test(body.eventKey)) throw invalid('INVALID_REQUEST');
+    result = await callRpc('olli_automation_review_inbox',{
+      ...args, p_action:'get', p_event_key:body.eventKey,
+    });
   } else if (['prepare','prepare_trial','prepare_move'].includes(body.operation)) {
     const isTrial=body.operation==='prepare_trial';
     const isMove=body.operation==='prepare_move';
     if (typeof body.eventId !== 'string' || !/^[A-Za-z0-9_-]{12,100}$/.test(body.eventId) ||
         !validRevision(body.revision)) throw invalid('INVALID_EVENT');
     const request = normalizedRequest(body.request);
+    const intake = normalizedIntake(body.intake, source);
+    const details = intake ? {channel:intake.channel,intent:intake.intent} : null;
+    const eventKey = intake?.reference
+      ? digest(JSON.stringify([requestContext.academyId,source,body.operation,intake.channel,intake.reference]))
+      : digest(source+(isTrial?':trial:':isMove?':move:':':')+body.eventId);
     const eventArgs = {
-      ...args, p_event_key:digest(source+(isTrial?':trial:':isMove?':move:':':')+body.eventId),
-      p_revision:body.revision, p_fingerprint:digest(JSON.stringify(request)),
+      ...args, p_event_key:eventKey, p_revision:body.revision,
+      p_fingerprint:digest(JSON.stringify(details ? {request,details} : request)),
     };
     const existing = await callRpc('olli_automation_review_inbox',{ ...eventArgs, p_action:'lookup' });
     if (existing?.ok !== true || existing.item) {
@@ -101,6 +135,10 @@ async function automationReviewInbox({
         ...eventArgs, p_action:'save',
         // No original message, student information, or execution authority is persisted.
         p_draft:{ ...preview, source,
+          ...(details ? {intake:details, request:{
+            division:request.division, date:request.date, timeLabel:request.requestedTimeLabel || '',
+            classGroup:request.classGroup,
+          }} : {}),
           ...(!isTrial?{division:request.division}:{}),
           ...(isMove && preview.checkedThrough && request.date ? {moveStart:request.date}:{}),
         },
@@ -118,9 +156,12 @@ async function automationReviewInbox({
     throw invalid('INVALID_OPERATION');
   }
   if (result?.ok !== true) {
-    const code = ['FORBIDDEN','EVENT_CONFLICT','STALE_REVIEW'].includes(result?.code)
+    const code = ['FORBIDDEN','EVENT_CONFLICT','STALE_REVIEW','INBOX_ITEM_NOT_FOUND'].includes(result?.code)
       ? result.code : 'INBOX_UNAVAILABLE';
     throw invalid(code,code==='INBOX_UNAVAILABLE'?502:httpCode(code));
+  }
+  if (['list','get'].includes(body.operation)) {
+    return {...result, academyId:requestContext.academyId, canCheckConsultation:requestContext.memberRole==='owner'};
   }
   return result;
 }

@@ -165,6 +165,7 @@ function safeAvailabilityPayload(raw, {
   endDate,
   timeSlot = 0,
   classGroup = 'ALL',
+  requestedTimeLabel = '',
 }) {
   if (!raw?.ok) {
     throw availabilityToolError(
@@ -184,6 +185,7 @@ function safeAvailabilityPayload(raw, {
     .map((row) => normalizeSlot(row, normalizedDivision, timetableMode))
     .filter(Boolean)
     .filter((slot) => !timeFilter || slot.time_slot === timeFilter)
+    .filter((slot) => !requestedTimeLabel || slot.time_label === requestedTimeLabel)
     .filter((slot) => groupFilter === 'ALL' || slot.class_group === groupFilter)
     .slice(0, 240);
 
@@ -218,6 +220,7 @@ async function readScheduleAvailability({
   endDate,
   timeSlot = 0,
   classGroup = 'ALL',
+  requestedTimeLabel = '',
   sanitizePayload,
   callRpc = callSupabaseRpc,
 }) {
@@ -251,6 +254,7 @@ async function readScheduleAvailability({
     endDate: range.endDate,
     timeSlot: normalizedTime,
     classGroup: normalizedGroup,
+    requestedTimeLabel,
   });
 
   return sanitizePayload(payload);

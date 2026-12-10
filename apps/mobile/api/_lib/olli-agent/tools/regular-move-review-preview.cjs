@@ -11,7 +11,7 @@ function result(status,reason,message,extras={}){
 function localToday(){return new Date(Date.now()+9*3600000).toISOString().slice(0,10);}
 
 async function previewRegularMove({requestContext,request,asOfDate=localToday(),callRpc=callSupabaseRpc}={}){
-  const {division,date,timeSlot=0,classGroup=''}=request||{};
+  const {division,date,timeSlot=0,classGroup='',requestedTimeLabel=''}=request||{};
   if(!requestContext?.academyId||!requestContext?.sessionToken||
     !['elementary','kinder'].includes(division)||!date||request?.recurring!==false||
     !Number.isInteger(timeSlot)||timeSlot<0||timeSlot>12||!['','A','B'].includes(classGroup)){
@@ -30,7 +30,7 @@ async function previewRegularMove({requestContext,request,asOfDate=localToday(),
 
   try{
     const initial=await readScheduleAvailability({requestContext,division,purpose:'regular',
-      startDate:start,endDate:start,timeSlot,classGroup:classGroup||'ALL',sanitizePayload(v){return v;},callRpc});
+      startDate:start,endDate:start,timeSlot,classGroup:classGroup||'ALL',requestedTimeLabel,sanitizePayload(v){return v;},callRpc});
     if(initial.closed_dates.some(d=>d.date===start)){
       return result('blocked','closed_date','희망 시작일은 수업이 없는 날이에요.');
     }

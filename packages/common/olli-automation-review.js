@@ -4,6 +4,28 @@
   const form = $('request-form');
   const items = $('items');
   const refresh = $('refresh');
+  const preference = $('requested-time');
+  for(let hour=1;hour<=12;hour++){
+    for(const label of [hour+'시',hour+'시 30분']){
+      const option=document.createElement('option');
+      option.value=label;
+      option.textContent=label;
+      preference.append(option);
+    }
+  }
+  const channelInput=form.elements.namedItem('channel');
+  const referenceInput=form.elements.namedItem('reference');
+  function updateReferenceField(){
+    const isManual=channelInput.value==='manual';
+    $('reference-field').hidden=isManual;
+    referenceInput.disabled=isManual;
+    if(isManual) referenceInput.value='';
+  }
+  channelInput.addEventListener('change',updateReferenceField);
+  updateReferenceField();
+  const channels={manual:'직접 확인',kakao:'카카오채널',gmail:'Gmail'};
+  const intents={availability:'자리 문의',registration:'등록·이동 요청',unconfirmed:'요청 내용 확인 필요'};
+  const divisions={kinder:'유치부',elementary:'초등부'};
   const pendingIntake = new Map();
   let pageCursors = [null];
   let busy = false;
@@ -17,7 +39,11 @@
     OLLI_AGENT_AI_DISABLED:'올리 AI가 꺼져 있습니다.',
     FORBIDDEN:'원장님 또는 매니저 계정에서만 열 수 있습니다.',
     STALE_REVIEW:'요청이 이미 변경됐어요. 새로고침한 뒤 다시 검토해 주세요.',
-    EVENT_CONFLICT:'같은 요청이 다른 내용으로 저장됐어요. 새로고침해 주세요.',
+    EVENT_CONFLICT:'같은 문의 ID에 다른 내용이 기록되어 있어요. 기존 업무를 확인해 주세요.',
+    INBOX_ITEM_NOT_FOUND:'현재 학원에서 이 업무를 찾을 수 없어요.',
+    ACADEMY_MISMATCH:'이 업무는 다른 학원의 검토함에 있어요. 올리에서 학원을 전환한 뒤 다시 열어 주세요.',
+    ACADEMY_CHANGED:'학원이 바뀌었어요. 검토함을 새로고침해 주세요.',
+    INVALID_REQUEST:'날짜·시간·반 또는 문의 ID를 확인해 주세요.',
   };
   function session() {
     try {
@@ -32,6 +58,9 @@
   function clearIfSwitched() {
     if (key(session())===viewKey) return;
     items.replaceChildren();
+    form.reset();
+    updateReferenceField();
+    $('academy-scope').textContent='';
     pendingIntake.clear();
     pageCursors=[null];
     $('pagination').replaceChildren();
@@ -49,8 +78,8 @@
       method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',
       body:JSON.stringify({mode:'automation_review',...context,...body}),
     });
-    if (key(session())!==key(context)) throw new Error('ACADEMY_CHANGED');
     const parsed=await result.json();
+    if (key(session())!==key(context)) throw new Error('ACADEMY_CHANGED');
     if (!result.ok || parsed.ok!==true) throw new Error(parsed.code || 'UNAVAILABLE');
     return parsed;
   }
@@ -146,8 +175,15 @@
     day.addEventListener('input',clear);
     return check;
   }
-  function render(rows,canCheckConsultation) {
+  function workAddress(academyId,eventKey) {
+    const url=new URL(location.pathname,location.origin);
+    url.searchParams.set('academy',academyId);
+    url.searchParams.set('work',eventKey);
+    return url;
+  }
+  function render(rows,canCheckConsultation,context,isDetail) {
     items.replaceChildren();
+    if(!rows.length) items.append(element('p','이 학원에 접수된 업무가 없어요.','empty'));
     for(const row of rows) {
       const article=element('article');
       const draft=row.draft || {};
@@ -156,6 +192,13 @@
         draft.status==='candidate'?'label':'label alert'));
       article.append(title,element('p',draft.message || '별도 확인이 필요합니다.'),
         element('p',states[row.review_state] || '검토 대기','stamp'));
+      if(draft.intake){
+        const summary=[channels[draft.intake.channel],intents[draft.intake.intent],
+          divisions[draft.request?.division],draft.request?.date,draft.request?.timeLabel,
+          draft.request?.classGroup ? draft.request.classGroup+'반' : '',
+        ].filter(Boolean).join(' · ');
+        article.append(element('p',summary,'stamp'));
+      }
       if(draft.kind==='naver_booking_notice' && draft.noticeReceivedAt) {
         const received=new Date(draft.noticeReceivedAt);
         if(!Number.isNaN(received.getTime())) article.append(element('p','메일 수신 '+received.toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}),'stamp'));
@@ -178,16 +221,34 @@
         actions.append(button('검토 완료',()=>decide('reviewed'),'primary'),button('검토 제외',()=>decide('dismissed')));
         article.append(actions);
       }
+      if(!isDetail){
+        const link=element('a','업무 열기','card-link');
+        link.href=workAddress(context.academyId,row.event_key);
+        article.append(link);
+      }
       items.append(article);
     }
   }
   async function load(context, note='', cursors=[null]) {
-    const result=await call({operation:'list',cursor:cursors.at(-1)},context);
+    const query=new URLSearchParams(location.search);
+    const eventKey=query.get('work');
+    $('back-to-list').hidden=!eventKey;
+    if(eventKey && query.get('academy')!==context.academyId){
+      throw new Error('ACADEMY_MISMATCH');
+    }
+    const result=await call(eventKey
+      ? {operation:'get',eventKey}
+      : {operation:'list',cursor:cursors.at(-1)},context);
+    if(result.academyId!==context.academyId) throw new Error('ACADEMY_CHANGED');
+    $('academy-scope').textContent=result.academyName
+      ? result.academyName+' 업무'
+      : '현재 선택한 학원의 업무';
     viewKey=key(context);
     pageCursors=cursors;
     isEnabled=true;
     $('intake').hidden=false;
-    render(Array.isArray(result.items)?result.items:[],result.canCheckConsultation===true);
+    const rows=eventKey ? [result.item] : (Array.isArray(result.items)?result.items:[]);
+    render(rows,result.canCheckConsultation===true,context,Boolean(eventKey));
     const pagination=$('pagination');
     pagination.replaceChildren();
     const turnPage=next=>run(current=>{
@@ -196,8 +257,8 @@
     });
     if(pageCursors.length>1) pagination.append(button('이전',()=>turnPage(pageCursors.slice(0,-1))));
     if(result.nextCursor) pagination.append(button('다음',()=>turnPage([...pageCursors,result.nextCursor])));
-    const pending='검토 대기 '+(result.pendingCount ?? 0)+'건';
-    status(note ? note+' '+pending : pending);
+    const summary=eventKey ? '업무 상세' : '검토 대기 '+(result.pendingCount ?? 0)+'건';
+    status(note ? note+' '+summary : summary);
   }
   async function run(action) {
     if(busy) return;
@@ -207,9 +268,12 @@
     document.querySelectorAll('button').forEach(b=>{b.disabled=true;});
     try { await action(context); }
     catch (error) {
-      if (['ACADEMY_CHANGED','OLLI_AGENT_CONTEXT_REQUIRED','AUTOMATION_REVIEW_DISABLED','FORBIDDEN','OLLI_AGENT_AI_DISABLED'].includes(error.message)) {
+      if (['ACADEMY_CHANGED','ACADEMY_MISMATCH','INBOX_ITEM_NOT_FOUND','OLLI_AGENT_CONTEXT_REQUIRED','AUTOMATION_REVIEW_DISABLED','FORBIDDEN','OLLI_AGENT_AI_DISABLED'].includes(error.message)) {
         items.replaceChildren();
         $('intake').hidden=true;
+        $('academy-scope').textContent='';
+        form.reset();
+        updateReferenceField();
         pendingIntake.clear();
         pageCursors=[null];
         $('pagination').replaceChildren();
@@ -224,15 +288,19 @@
   form.addEventListener('submit',event=>{
     event.preventDefault();
     const data=new FormData(form);
-    const request={division:data.get('division'),date:data.get('date')};
+    const request={division:data.get('division'),date:data.get('date'),
+      requestedTimeLabel:data.get('requestedTimeLabel'),classGroup:data.get('classGroup')};
+    const intake={channel:data.get('channel'),intent:data.get('intent'),
+      reference:String(data.get('reference') || '').trim()};
     const operation=data.get('kind')==='trial'?'prepare_trial':data.get('kind')==='move'?'prepare_move':'prepare';
     run(async context=>{
       if(!isEnabled || key(context)!==viewKey) throw new Error('ACADEMY_CHANGED');
-      const fingerprint=JSON.stringify({operation,request});
+      const fingerprint=JSON.stringify({operation,request,intake});
       if(!pendingIntake.has(fingerprint)) pendingIntake.set(fingerprint,crypto.randomUUID());
-      await call({operation,eventId:pendingIntake.get(fingerprint),revision:1,request},context);
+      const result=await call({operation,eventId:pendingIntake.get(fingerprint),revision:1,request,intake},context);
       pendingIntake.delete(fingerprint);
-      await load(context,'최신 시간표를 조회해 초안을 만들었어요.');
+      history.replaceState(null,'',workAddress(context.academyId,result.item.event_key));
+      await load(context,intake.reference ? '문의 접수 내용을 확인했어요.' : '최신 시간표를 조회해 초안을 만들었어요.');
     });
   });
   refresh.addEventListener('click',()=>run(load));

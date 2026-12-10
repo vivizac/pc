@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'apps/mobile/api/olli-agent.js'
+      - 'apps/pc/api/olli-agent.js'
       - 'apps/mobile/api/_lib/olli-agent/automation-preview-rpc.cjs'
       - 'apps/mobile/api/_lib/olli-agent/request-context.cjs'
       - 'apps/mobile/api/_lib/olli-agent/tools/*automation*.cjs'

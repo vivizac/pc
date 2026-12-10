@@ -10,6 +10,7 @@ const OWNER='00000000-0000-4000-8000-000000000010';
 const OTHER='00000000-0000-4000-8000-000000000011';
 const TEACHER='00000000-0000-4000-8000-000000000012';
 const MANAGER='00000000-0000-4000-8000-000000000013';
+const OWNER_AT_B='00000000-0000-4000-8000-000000000014';
 const USER={academyId:A,sessionToken:'synthetic-owner-token'};
 const TEST_DB_URL='https://isolatedollifake.supabase.co';
 const catalog={
@@ -20,13 +21,14 @@ const catalog={
 };
 const seed=`
 create role anon; create role authenticated; create role service_role; create schema private;
-create table public.academies(id uuid primary key,status text,deleted_at timestamptz);
+create table public.academies(id uuid primary key,status text,deleted_at timestamptz,name text);
 create table public.academy_members(id uuid primary key,academy_id uuid,account_id uuid,
   status text,role text,created_at timestamptz default now());
-insert into public.academies values ('${A}','active',null),('${B}','active',null);
+insert into public.academies values ('${A}','active',null,'가상 본점'),('${B}','active',null,'가상 2호점');
 insert into public.academy_members(id,academy_id,account_id,status,role) values
 ('${OWNER}','${A}','${OWNER}','active','owner'),('${OTHER}','${B}','${OTHER}','active','owner'),
-('${TEACHER}','${A}','${TEACHER}','active','teacher'),('${MANAGER}','${A}','${MANAGER}','active','manager');
+('${TEACHER}','${A}','${TEACHER}','active','teacher'),('${MANAGER}','${A}','${MANAGER}','active','manager'),
+('${OWNER_AT_B}','${B}','${OWNER}','active','owner');
 create function public.olli_account_id_from_session(token text) returns uuid language sql as $$
 select (case token when 'synthetic-owner-token' then '${OWNER}' when 'synthetic-other-token' then '${OTHER}'
 when 'synthetic-teacher-token' then '${TEACHER}' when 'synthetic-manager-token' then '${MANAGER}' else null end)::uuid $$;
@@ -108,7 +110,8 @@ async function startFixture({port=0,host='127.0.0.1',dbDir='',initialize=true}={
     const rpc=String(url).split('/').at(-1);
     const args=JSON.parse(opts.body);
     reads.set(rpc,(reads.get(rpc)||0)+1);
-    const actor=catalog[args.p_session_token];
+    const multiAcademy=args.p_session_token===USER.sessionToken && args.p_academy_id===B;
+    const actor=multiAcademy ? {role:'owner',academyId:B,id:OWNER_AT_B} : catalog[args.p_session_token];
     let data;
     if(rpc==='olli_team_talk_settings_get') data={ok:true,ai_enabled:true};
     else if(rpc==='olli_team_chat_members') data=actor?.academyId===args.p_academy_id
@@ -119,9 +122,11 @@ async function startFixture({port=0,host='127.0.0.1',dbDir='',initialize=true}={
       const weekday=new Date(date).getUTCDay() || 7;
       const closed=weekday===7;
       const remaining=date.endsWith('-06')?0:1;
-      data={ok:true,slots:closed?[]:[{date,weekday,time_slot:5,class_group:'A',grouped:true,
-        capacity:5,remaining,available:remaining>0,class_full:remaining===0,student_name:'test-fixture-person'}],
-        closed_dates:closed?[{date,reason:'휴원'}]:[]};
+      const base={date,weekday,time_slot:5,class_group:'A',grouped:true,
+        capacity:5,remaining,available:remaining>0,class_full:remaining===0,student_name:'test-fixture-person'};
+      const separateSlots=date==='2027-05-20';
+      data={ok:true,slots:closed?[]:separateSlots?[base,{...base,time_slot:8},{...base,time_slot:8,class_group:'B'}]:[base],
+        timetable_mode:separateSlots?'half_hour':'hourly',closed_dates:closed?[{date,reason:'휴원'}]:[]};
     } else if(rpc==='olli_schedule_availability_horizon'||rpc==='olli_schedule_calendar_range'){
       const start=args.p_start_date;
       const dates={ok:true,start_date:start,end_date:args.p_end_date};
@@ -161,7 +166,7 @@ async function startFixture({port=0,host='127.0.0.1',dbDir='',initialize=true}={
     const filename={
       '/':'olli-automation-review.html','/olli-automation-review.html':'olli-automation-review.html',
       '/olli-automation-review.js':'olli-automation-review.js',
-    }[req.url];
+    }[new URL(req.url,'http://localhost').pathname];
     if(filename){
       res.setHeader('Content-Type',filename.endsWith('.js')?'text/javascript':'text/html; charset=utf-8');
       return res.end(await fs.readFile(path.join(ROOT,'packages/common',filename)));

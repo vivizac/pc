@@ -52,7 +52,7 @@ export default async function handler(req, res) {
         return res.status(200).json(await automationReviewInbox({requestContext,body,callRpc}));
       } catch(error) {
         const known=['INVALID_REQUEST','INVALID_EVENT','INVALID_REVIEW','INVALID_OPERATION','FORBIDDEN',
-          'EVENT_CONFLICT','STALE_REVIEW','INBOX_UNAVAILABLE','OLLI_AGENT_CONTEXT_REQUIRED',
+          'EVENT_CONFLICT','STALE_REVIEW','INBOX_ITEM_NOT_FOUND','INBOX_UNAVAILABLE','OLLI_AGENT_CONTEXT_REQUIRED',
           'OLLI_AGENT_AI_DISABLED','OLLI_AGENT_MEMBER_NOT_FOUND'];
         const safe=known.includes(error?.code);
         return res.status(safe ? error.statusCode : 502).json({

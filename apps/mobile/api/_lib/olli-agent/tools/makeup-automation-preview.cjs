@@ -60,7 +60,7 @@ async function previewClassRequest(purpose,{
     return response('needs_review','access_required','학원 조회 권한을 확인해 주세요.');
   }
   const {
-    division, date, recurring = false, weekday = 0, timeSlot = 0, classGroup = '',
+    division, date, recurring = false, weekday = 0, timeSlot = 0, classGroup = '', requestedTimeLabel = '',
   } = request || {};
   if (
     !['kinder','elementary'].includes(division) ||
@@ -85,7 +85,7 @@ async function previewClassRequest(purpose,{
 
   const rangeRead = (startDate, endDate) => readScheduleAvailability({
     requestContext, division, purpose, startDate, endDate,
-    timeSlot, classGroup:classGroup || 'ALL',
+    timeSlot, classGroup:classGroup || 'ALL', requestedTimeLabel,
     sanitizePayload(value) { return value; },
     async callRpc(name, params) {
       const result = await callRpc(name, params);

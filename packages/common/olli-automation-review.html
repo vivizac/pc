@@ -9,27 +9,38 @@
 *{box-sizing:border-box}main{max-width:960px;margin:auto;padding:34px 22px 70px}h1{margin:5px 0 6px;font-size:clamp(1.65rem,5vw,2.65rem);letter-spacing:-.055em}h2,h3{margin:0 0 8px;letter-spacing:-.035em}p{margin:0 0 12px}.kicker{font-size:.78rem;letter-spacing:.14em;font-weight:750;color:#3e6552}.sub{color:#51625b}.notice{margin:22px 0;padding:12px 16px;background:#e6efe3;border-radius:12px;color:#214e37}
 .grid{display:grid;grid-template-columns:minmax(240px,.85fr) minmax(0,1.35fr);gap:18px;align-items:start}.box,article{background:#fff;border:1px solid #dbe4dd;border-radius:15px;padding:19px}.box{min-width:0}article{padding:14px;margin-top:12px}
 label{display:block;font-size:.9rem;font-weight:670;margin:0 0 12px}input,select,button{font:inherit}input,select{display:block;width:100%;min-width:0;margin-top:6px;border:1px solid #a7b9ad;border-radius:10px;color:#13241d;background:#fff;padding:9px}button{border:1px solid #286345;border-radius:9px;padding:8px 12px;color:#214e37;background:#fff;cursor:pointer}button.primary{background:#286345;color:#fff}button:disabled{opacity:.52;cursor:wait}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #719e37;outline-offset:3px}.row{display:flex;justify-content:space-between;align-items:start;gap:10px}.actions{display:flex;gap:8px;flex-wrap:wrap}.label{background:#e6efe3;color:#214e37;border-radius:30px;font-size:.75rem;font-weight:750;padding:3px 9px;white-space:nowrap}.label.alert{background:#fff0d7;color:#704115}.stamp{color:#51625b;font-size:.81rem}.status{min-height:1.5em;margin-top:12px;color:#3c5148;font-size:.9rem}.status.error{color:#8a261a}.consultation-check{margin:12px 0;padding:12px 0;border-top:1px solid #dbe4dd}.consultation-check .status:empty{display:none}ul{padding-left:20px;margin:6px 0 13px}.box[hidden]{display:none}
+.preferences{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}a{color:#214e37}.card-link{display:inline-block;margin-top:8px}.empty{color:#51625b;margin:12px 0}#reference-help{display:block;margin-top:5px;font-weight:400;color:#51625b}
 @media(max-width:680px){main{padding:22px 14px 50px}.grid{grid-template-columns:1fr}.row{align-items:center}}
 </style>
 <script src="./olli-automation-review.js" defer></script>
 </head>
 <body>
 <main>
-  <header><span class="kicker">OLLI WORK</span><h1>업무 검토함</h1><p class="sub">보강·체험·정규수업 이동 후보와 확인이 필요한 예약 알림을 살펴봅니다.</p></header>
+  <header><h1>업무 검토함</h1><p class="sub" id="academy-scope" aria-live="polite"></p></header>
   <p class="notice">검토만 기록합니다. 시간표에 등록하거나 학부모에게 답장하지 않습니다.</p>
   <div class="grid">
     <section class="box" id="intake" hidden>
       <h2>수업 문의 확인</h2>
-      <p class="sub">희망일을 선택하면 그날의 빈자리를 확인할 수 있어요.</p>
       <form id="request-form">
+        <label>문의 출처<select name="channel" required><option value="manual">직접 확인</option><option value="kakao">카카오채널</option><option value="gmail">Gmail</option></select></label>
+        <label id="reference-field" hidden>원본 문의 ID
+          <input name="reference" type="text" maxlength="100" pattern="[A-Za-z0-9_\-]{1,100}" autocomplete="off" aria-describedby="reference-help" disabled>
+          <small id="reference-help">알고 있다면 입력해 주세요. 같은 문의를 다시 접수해도 한 건으로 유지됩니다.</small>
+        </label>
+        <label>학부모 요청<select name="intent" required><option value="availability">자리 문의</option><option value="registration">등록·이동 요청</option><option value="unconfirmed">요청 내용 확인 필요</option></select></label>
         <label>업무 종류<select name="kind" required><option value="makeup">보강</option><option value="trial">체험수업</option><option value="move">정규수업 이동</option></select></label>
         <label>수업 구분<select name="division" required><option value="kinder">유치부</option><option value="elementary">초등부</option></select></label>
         <label>희망 날짜<input type="date" name="date" required></label>
+        <div class="preferences">
+          <label>희망 시간<select name="requestedTimeLabel" id="requested-time"><option value="">시간 전체</option></select></label>
+          <label>희망 반<select name="classGroup"><option value="">반 전체</option><option value="A">A반</option><option value="B">B반</option></select></label>
+        </div>
         <button class="primary" type="submit">자리 확인하기</button>
       </form>
     </section>
     <section class="box" aria-labelledby="inbox-title">
       <div class="row"><h2 id="inbox-title">검토 목록</h2><button type="button" id="refresh">새로고침</button></div>
+      <a id="back-to-list" href="./olli-automation-review.html" hidden>전체 검토 목록</a>
       <p id="status" class="status" role="status" aria-live="polite"></p>
       <div id="items"></div>
       <nav id="pagination" class="actions" aria-label="검토 목록 페이지"></nav>
