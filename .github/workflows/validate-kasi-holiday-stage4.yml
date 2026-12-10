@@ -1,0 +1,39 @@
+name: Validate KASI holiday error handling stage 4
+on:
+  pull_request:
+    paths:
+      - 'supabase/functions/olli-kasi-holiday-preview/**'
+      - 'supabase/functions/olli-kasi-holiday-sync/**'
+      - 'supabase/migrations/20261211020000_olli_kasi_holiday_retry_owner_alerts.sql'
+      - 'tests/sql/olli-kasi-holiday-stage4.test.sql'
+      - '.github/workflows/validate-kasi-holiday-stage4.yml'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: test-only
+          POSTGRES_DB: holiday_test
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: test-only
+      PGDATABASE: holiday_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Type check both Edge Functions
+        run: deno check supabase/functions/olli-kasi-holiday-preview/index.ts supabase/functions/olli-kasi-holiday-sync/index.ts
+      - name: Offline mock error classification and sync tests
+        run: deno test supabase/functions/olli-kasi-holiday-preview/kasi.test.ts supabase/functions/olli-kasi-holiday-sync/handler.test.ts
+      - name: Disposable database retry, retention, deduplication and owner visibility tests
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/sql/olli-kasi-holiday-stage4.test.sql

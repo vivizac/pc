@@ -48,17 +48,34 @@ function integer(node: XmlNode, name: string): number {
   if (!/^\d+$/.test(s) || !Number.isSafeInteger(Number(s))) fail("INVALID_RESPONSE");
   return Number(s);
 }
+// data.go.kr standard gateway codes; never forward resultMsg or the raw body.
+function gatewayCode(code:string): string {
+  if (code==="03") return "NO_DATA";
+  if (code==="22") return "RATE_LIMIT";
+  if (["20","21","30","31","32","33"].includes(code)) return "INVALID_SERVICE_KEY";
+  if (["01","02","04","05"].includes(code)) return "UPSTREAM_UNAVAILABLE";
+  return "INVALID_RESPONSE";
+}
+function gatewayError(root:XmlNode): string | null {
+  if(root.name==="OpenAPI_ServiceResponse") return gatewayCode(value(child(root,"cmmMsgHeader"),"returnReasonCode"));
+  if(root.name==="response"){
+    const code=value(child(root,"header"),"resultCode");
+    return code==="00"?null:gatewayCode(code);
+  }
+  return "INVALID_RESPONSE";
+}
 export function parsePage(xml: string, period: Period, page: number) {
   const root = xmlTree(xml);
-  if (root.name !== "response") fail("UPSTREAM_ERROR");
-  const header = child(root,"header");
-  if (value(header,"resultCode") !== "00") fail("UPSTREAM_ERROR");
+  const error=gatewayError(root);
+  if(error==="NO_DATA") return {total:0,rows:100,holidays:[] as Holiday[]};
+  if(error) fail(error);
   const body = child(root,"body");
   const total = integer(body,"totalCount");
   const rows = integer(body,"numOfRows");
   if (integer(body,"pageNo") !== page || rows < 1 || rows > 100 || total > 1000) fail("INVALID_RESPONSE");
   const containers = body.children.filter(n=>n.name==="items");
-  if (containers.length > 1 || (total > 0 && containers.length !== 1)) fail("INVALID_RESPONSE");
+  if (containers.length > 1) fail("INVALID_RESPONSE");
+  if (total > 0 && containers.length !== 1) fail("INCOMPLETE_RESPONSE");
   const items = containers[0]?.children ?? [];
   const expected = Math.max(0,Math.min(rows,total-(page-1)*rows));
   if (items.length !== expected || items.some(n=>n.name!=="item")) fail("INCOMPLETE_RESPONSE");
@@ -91,7 +108,7 @@ export function createKasiTransport(readSecret: (name: string)=>string|undefined
     url.searchParams.set("numOfRows","100");
     try {
       const response=await fetcher(url,{method:"GET",redirect:"error",signal:AbortSignal.timeout(10000),headers:{accept:"application/xml,text/xml"}});
-      if (!response.ok) fail("UPSTREAM_HTTP_ERROR");
+      if(response.status===429) fail("RATE_LIMIT");
       const reader=response.body?.getReader();
       if (!reader) fail("INVALID_RESPONSE");
       const decoder=new TextDecoder("utf-8",{fatal:true}); let result="", bytes=0;
@@ -99,13 +116,24 @@ export function createKasiTransport(readSecret: (name: string)=>string|undefined
         while (true) {
           const {done,value}=await reader.read(); if(done) break;
           bytes+=value.byteLength; if(bytes>262144) { await reader.cancel(); fail("INVALID_RESPONSE"); }
-          result+=decoder.decode(value,{stream:true});
+          try {result+=decoder.decode(value,{stream:true});} catch (_) {fail("INVALID_RESPONSE");}
         }
-        return result+decoder.decode();
+        try {result+=decoder.decode();} catch (_) {fail("INVALID_RESPONSE");}
+        if(!response.ok){
+          let code:string|null=null;
+          try {code=gatewayError(xmlTree(result));} catch (_) {}
+          if(code==="RATE_LIMIT"||code==="INVALID_SERVICE_KEY") fail(code);
+          if(response.status===401||response.status===403) fail("INVALID_SERVICE_KEY");
+          if(response.status>=500) fail("UPSTREAM_UNAVAILABLE");
+          if(code==="NO_DATA") return result;
+          fail("INVALID_RESPONSE");
+        }
+        return result;
       } finally { reader.releaseLock(); }
     } catch (e) {
       // Never return or log request URLs, raw response bodies, or network errors.
       if(e instanceof KasiError) throw e;
+      if(e instanceof Error && (e.name==="TimeoutError"||e.name==="AbortError")) fail("TIMEOUT");
       fail("UPSTREAM_UNAVAILABLE");
     }
   };
