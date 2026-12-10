@@ -6,6 +6,7 @@ on:
       - 'apps/mobile/api/_lib/olli-agent/privacy.cjs'
       - 'apps/mobile/api/_lib/olli-agent/tools/absence-prepare-tools.cjs'
       - 'apps/mobile/api/_lib/olli-agent/runtime.cjs'
+      - 'packages/common/olli-command-router-common.js'
       - 'apps/mobile/api/olli-agent.js'
       - 'apps/mobile/tests/olli-agent-absence-prepare-tool.test.cjs'
       - 'apps/mobile/tests/olli-agent-absence-production-contract.test.cjs'
@@ -31,6 +32,7 @@ jobs:
           node --check apps/mobile/api/_lib/olli-agent/privacy.cjs
           node --check apps/mobile/api/_lib/olli-agent/tools/absence-prepare-tools.cjs
           node --check apps/mobile/api/_lib/olli-agent/runtime.cjs
+          node --check packages/common/olli-command-router-common.js
           node --check apps/mobile/api/olli-agent.js
           node --check apps/pc/pc-team-talk.js
           node --check apps/mobile/olli-talk-beta.js

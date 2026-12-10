@@ -3,6 +3,8 @@
   "purpose": "PC runtime files staged from packages/common during the monorepo transition.",
   "pc_production_baseline_commit": "0b56edcf5493d1a5224874eb30f0c2d1c68eadc6",
   "files": [
+    "olli-automation-review.html",
+    "olli-automation-review.js",
     "elementary-analysis.js",
     "observation-memo-common.js",
     "observation-memo-edit-state-core.js",

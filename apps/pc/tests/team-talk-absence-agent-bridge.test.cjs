@@ -56,3 +56,31 @@ test('PC Bot path remains independent from absence Agent routing',()=>{
   const block=talk.slice(start,end);
   assert.doesNotMatch(block,/resolveAbsenceAgentTurn|parseAbsenceAgentCandidate|absence_prepare/);
 });
+
+test('absence separates class context from student names and resolves a mistyped next week',()=>{
+  const router=require('../../../packages/common/olli-command-router-common.js');
+  const base=new Date(2026,11,7,12);
+  const commands=[
+    ['김하늘 다음 주 수요일 수업 결석 등록해줘',0,''],
+    ['김하늘 다은주 수요일 수업 결석 등록해줘',0,''],
+    ['김하늘 다음 주 수요일에 수업을 결석 처리해줘',0,''],
+    ['김하늘 다음 주 수요일 오후 5시 A반 정규수업 결석 등록해줘',5,'A'],
+  ];
+  for(const [text,timeSlot,classGroup] of commands){
+    const parsed=router.parseWriteIntent(text);
+    assert.equal(parsed.intent,'mark_absent');
+    assert.equal(parsed.studentName,'김하늘');
+    assert.equal(parsed.dateSpec.mode,'next_weekday');
+    assert.equal(parsed.dateLabel,'다음 주 수요일');
+    assert.equal(parsed.timeSlot,timeSlot);
+    assert.equal(parsed.classGroup,classGroup);
+    assert.equal(parsed.originalText,text);
+    assert.deepEqual(router.resolveDateExpression(parsed.dateSpec,base),new Date(2026,11,16,12));
+  }
+
+  assert.equal(router.parseAbsenceMutationIntent('이수업 오늘 결석 등록해줘').studentName,'이수업');
+  assert.equal(router.parseAbsenceMutationIntent('오늘 수업 결석 등록해줘').studentName,'');
+  assert.equal(router.parseAbsenceMutationIntent('김하늘 수요일 결석 등록해줘').dateSpec.mode,'upcoming_weekday');
+  assert.equal(router.normalizeAbsenceCommandText('학생A 다은 주 수요일 수업 결석'),'학생A 다음 주 수요일 수업 결석');
+  assert.equal(router.normalizeAbsenceCommandText('다은주 학생 오늘 결석'),'다은주 학생 오늘 결석');
+});

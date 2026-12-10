@@ -686,6 +686,7 @@ async function runAbsencePrepareAgent({
   requirePersistedMessage=false,
 }) {
   const scope=resolveAbsencePrepareScope(preparedPrivacy);
+  const {normalizeAbsenceCommandText}=require('../../../../../packages/common/olli-command-router-common.js');
   const {normalizeAbsenceReason}=require('./tools/absence-prepare-tools.cjs');
   const fixedReason=normalizeAbsenceReason(reason);
   assertOpenAiKey();
@@ -738,7 +739,7 @@ async function runAbsencePrepareAgent({
 
   let result=null,runError=null;
   try{
-    result=await run(agent,preparedPrivacy.safeText,{context:agentContext});
+    result=await run(agent,normalizeAbsenceCommandText(preparedPrivacy.safeText),{context:agentContext});
   }catch(error){
     runError=error;
     if(!requirePersistedMessage||!persistedMessage) throw error;

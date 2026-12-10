@@ -1,5 +1,18 @@
 const SHARED_AGENT_SERVER_URL = 'https://vivizac-feedback.vercel.app/api/olli-agent';
 
+function reviewPreviewEndpoint() {
+  if (process.env.VERCEL_ENV !== 'preview') return null;
+  try {
+    const url = new URL(process.env.OLLI_AUTOMATION_REVIEW_AGENT_URL);
+    if (url.protocol !== 'https:' || !/^[a-z0-9-]+\.vercel\.app$/.test(url.hostname) ||
+        url.origin === new URL(SHARED_AGENT_SERVER_URL).origin || url.username ||
+        url.password || url.port || url.pathname !== '/api/olli-agent' || url.search || url.hash) return null;
+    return url.href;
+  } catch (_) {
+    return null;
+  }
+}
+
 async function pipeResponse(upstream, res) {
   res.statusCode = upstream.status;
 
@@ -48,17 +61,29 @@ export default async function handler(req, res) {
     return res.status(405).json({ error:'Method not allowed' });
   }
 
+  const body = req.body || {};
+  const isReview = String(body.mode || '').trim().slice(0,40) === 'automation_review';
+  const endpoint = isReview ? reviewPreviewEndpoint() : SHARED_AGENT_SERVER_URL;
+  const headers = { 'Content-Type':'application/json' };
+  if (isReview) {
+    res.setHeader('Cache-Control','no-store, private');
+    if (!endpoint) return res.status(404).json({ok:false,code:'AUTOMATION_REVIEW_DISABLED'});
+    const bypass = process.env.OLLI_AUTOMATION_REVIEW_AGENT_PREVIEW_SECRET;
+    if (bypass) headers['x-vercel-protection-bypass'] = bypass;
+  }
   try {
     upstreamStartedAt = process.hrtime.bigint();
-    const upstream = await fetch(SHARED_AGENT_SERVER_URL, {
+    const upstream = await fetch(endpoint, {
       method:'POST',
-      headers:{ 'Content-Type':'application/json' },
-      body:JSON.stringify(req.body || {}),
+      headers,
+      body:JSON.stringify(body),
+      ...(isReview ? {redirect:'error'} : {}),
     });
     upstreamHeaderDurationMs = Math.round((Number(process.hrtime.bigint() - upstreamStartedAt) / 1e6) * 10) / 10;
     return pipeResponse(upstream, res);
   } catch (error) {
     if (res.writableEnded) return;
+    if (isReview) return res.status(502).json({ok:false,code:'AUTOMATION_REVIEW_UNAVAILABLE'});
     return res.status(502).json({
       error:error?.message || '공용 Agent 서버 연결에 실패했습니다.',
     });
