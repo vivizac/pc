@@ -2,6 +2,7 @@ name: Validate guardian makeup weekly timetable
 on:
   pull_request:
     paths:
+      - 'tests/olli-holiday-integration.test.cjs'
       - 'apps/pc/olli-makeup-guardian.js'
       - 'apps/pc/olli-makeup-guardian.css'
       - 'apps/pc/makeup-booking.html'

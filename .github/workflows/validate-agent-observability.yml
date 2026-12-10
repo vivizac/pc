@@ -3,6 +3,7 @@ name: Validate Olli Agent observability
 on:
   pull_request:
     paths:
+      - 'tests/olli-holiday-integration.test.cjs'
       - 'apps/mobile/api/_lib/olli-agent/observability.cjs'
       - 'apps/mobile/api/_lib/olli-agent/runtime.cjs'
       - 'apps/mobile/api/olli-agent.js'
