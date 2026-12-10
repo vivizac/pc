@@ -9,7 +9,7 @@ on:
       - 'tests/olli-agent-route-classifier.test.cjs'
       - 'tests/olli-agent-route-classifier-production-contract.test.cjs'
       - 'tests/olli-agent-legacy-fallback-audit.test.cjs'
-      - 'tests/olli-agent-context-read-followup.test.cjs'
+      - 'tests/olli-agent-context-read-followup.test.cjs tests/olli-team-chat-enrollment.test.cjs'
       - 'apps/mobile/api/_lib/olli-agent/context-route.cjs'
       - 'apps/mobile/api/olli-agent.js'
       - 'apps/mobile/olli-talk-beta.js'

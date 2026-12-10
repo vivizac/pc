@@ -4825,7 +4825,7 @@
             }else{
               syncAssistantTypingIndicator();
             }
-          if (!enrollment) recordAiConversationTurn(messageText, turn.replyText);
+          if (!enrollment) recordAiConversationTurn(commandText, turn.replyText);
         } catch (error) {
           console.warn('PC 올리톡 응답 실패:', error?.message || error);
           alert('올리 응답을 받지 못했습니다.\n' + (error?.message || error));

@@ -8801,7 +8801,7 @@
             }else{
               syncOlliTalkAssistantTypingIndicator();
             }
-          if (!enrollment) recordOlliTalkAiConversationTurn(messageText, turn.replyText);
+          if (!enrollment) recordOlliTalkAiConversationTurn(commandText, turn.replyText);
         } catch(error) {
           console.warn('올리톡 응답 실패:', error);
           followupErrors.push('올리 응답');
