@@ -182,8 +182,8 @@ begin
  -- Do not emit a recovery solely because the period is no longer queried.
  update private.olli_kasi_notice_state n set active=false
  where n.active and n.code<>'RECOVERED'
- and not exists(select 1 from private.olli_kasi_sync_jobs j where j.error_code=n.code and j.status<>'done')
- and exists(select 1 from private.olli_kasi_sync_jobs j where j.error_code=n.code and j.year<greatest(2027,v_year));
+ and not exists(select 1 from private.olli_kasi_sync_jobs active_job where active_job.error_code=n.code and active_job.status<>'done')
+ and exists(select 1 from private.olli_kasi_sync_jobs retired_job where retired_job.error_code=n.code and retired_job.year<greatest(2027,v_year));
  select * into j from private.olli_kasi_sync_jobs
  where cycle_day=c.cycle_day and status in ('queued','retry') and next_attempt_at<=now()
  order by case status when 'retry' then 0 else 1 end,next_attempt_at,year,month limit 1;
