@@ -3758,6 +3758,17 @@
     const router = global.OlliCommandRouter;
     const schedule = global.OlliCommandSchedule;
     const rawCommandText=clean(commandText);
+    const enrollment=options.enrollment || router?.parseNewEnrollment?.(rawCommandText);
+    if(enrollment){
+      let message;
+      try{
+        message=await router.runNewEnrollment(enrollment,current,replyToMessageId,rpc);
+      }catch(_){
+        message='서버에서 신규등록 완료 여부를 확인하지 못했어요. 같은 메시지에서 올리에게 다시 요청해 주세요.';
+      }
+      return { assistantMessage:await saveAssistantReply(current,message,replyToMessageId), replyText:message, recordAi:false };
+    }
+
 
     const pendingStructuredMakeupCancel=state.pendingActionReason?.__structuredMakeupCancel || null;
     if(
@@ -4719,7 +4730,9 @@
         ? stripOlliAiMention(rawBody)
         : rawBody)
       : '';
-    const body = olliRequested ? ('@올리 ' + commandText).trim() : rawBody;
+    const enrollment = olliRequested ? global.OlliCommandRouter?.parseNewEnrollment?.(commandText) : null;
+    const messageText = enrollment ? global.OlliCommandRouter.maskNewEnrollmentPhone(commandText) : commandText;
+    const body = olliRequested ? ('@올리 ' + messageText).trim() : rawBody;
     if (!input || !rawBody || (olliRequested && !commandText)) {
       updateComposerState();
       return;
@@ -4797,7 +4810,7 @@
 
       if (olliRequested) {
         try {
-          const turn = await resolveAiTurn(commandText, current, Number(payload.message.id));
+          const turn = await resolveAiTurn(messageText, current, Number(payload.message.id), { enrollment });
             if(firstReplyStartedAt){
               const remaining=1000-(Date.now()-firstReplyStartedAt);
               if(remaining>0) await new Promise(resolve=>setTimeout(resolve,remaining));
@@ -4812,7 +4825,7 @@
             }else{
               syncAssistantTypingIndicator();
             }
-          recordAiConversationTurn(commandText, turn.replyText);
+          if (!enrollment) recordAiConversationTurn(commandText, turn.replyText);
         } catch (error) {
           console.warn('PC 올리톡 응답 실패:', error?.message || error);
           alert('올리 응답을 받지 못했습니다.\n' + (error?.message || error));

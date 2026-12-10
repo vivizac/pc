@@ -4651,7 +4651,105 @@
     return runQuery(normalizedText, routeContext);
   }
 
+  const NEW_ENROLLMENT = /(?:신규\s*(?:학생\s*)?등록|신입(?:생)?\s*등록|새\s*학생\s*등록)/;
+  const NEW_ENROLLMENT_REQUEST = /(?:해\s*(?:줘|주세요|주십시오)|부탁(?:해요|합니다|드립니다|해\s*줘)?|등록(?:해\s*)?요청)\s*[.!]?\s*$/;
+  const ENROLLMENT_PHONE = /(?:보호자\s*)?(?:휴대\s*)?(?:전화|연락처)(?:\s*번호)?\s*[:：]?\s*([\d+][\d()-]*(?: +\d{3,4}(?!\d)){0,2})|\b(01[016789][ -]?\d{3,4}[ -]?\d{4})\b/;
+  const REDACTED_ENROLLMENT_PHONE = '[보호자 연락처 비공개]';
+  const ENROLLMENT_DAYS = '일월화수목금토';
+
+  function parseNewEnrollment(text, today = new Intl.DateTimeFormat('sv-SE', { timeZone:'Asia/Seoul' }).format(new Date())) {
+    const input = String(text || '').trim();
+    if (!NEW_ENROLLMENT.test(input) || !NEW_ENROLLMENT_REQUEST.test(input)
+      || /[?？]|가능|자리|조회|알려|확인|체험|보강|대기|취소|말고|하지\s*마/.test(input)) return null;
+    let details = input.replace(NEW_ENROLLMENT_REQUEST, '').replace(/^@올리\s*/, '');
+    const phoneMatch = details.match(ENROLLMENT_PHONE);
+    const phone = (phoneMatch?.[1] || phoneMatch?.[2] || '').replace(/\D/g, '');
+    if (phoneMatch) details = details.replace(phoneMatch[0], ' ');
+    const datePattern = /(?:(\d{4})\s*년\s*)?(\d{1,2})\s*월\s*(\d{1,2})\s*일|(\d{4})[-./]\s*(\d{1,2})[-./]\s*(\d{1,2})(?!\d)/g;
+    const dates = [...details.matchAll(datePattern)];
+    const dateMatch = dates[0];
+    let startDate = '';
+    if (dateMatch) {
+      const year = Number(dateMatch[1] || dateMatch[4] || today.slice(0,4));
+      const month = Number(dateMatch[2] || dateMatch[5]);
+      const day = Number(dateMatch[3] || dateMatch[6]);
+      const key = (y) => `${y}-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
+      startDate = key(year);
+      if (!dateMatch[1] && !dateMatch[4] && startDate < today) startDate = key(year + 1);
+      const parsed = new Date(startDate + 'T00:00:00Z');
+      if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0,10) !== startDate) {
+        return { message:'신규등록 날짜를 확인해 주세요.' };
+      }
+    }
+    if (dates.length > 1) return { message:'신규등록 날짜를 하나만 알려 주세요.' };
+
+    const pairs = [];
+    for (const match of details.matchAll(/([일월화수목금토])(?:요일)?\s*(오전|오후)?\s*(\d{1,2})\s*(?:시(?:\s*(반|\d{1,2}\s*분))?|:\s*(\d{2})\b)\s*(?:\(?\s*([ab])\s*반\s*\)?)?/gi)) {
+      let hour = Number(match[3]);
+      const minute = match[4] === '반' ? 30 : Number(match[5] || (match[4] || '').replace(/\D/g, ''));
+      if (hour < 1 || hour > 23 || minute > 59 || (match[2] && hour > 12)) {
+        return { message:'수업 시간을 확인해 주세요.' };
+      }
+      if (match[2]) hour = hour % 12 + (match[2] === '오후' ? 12 : 0);
+      const period = match[2] || (hour > 12 ? '오후' : '');
+      pairs.push({ weekday:ENROLLMENT_DAYS.indexOf(match[1]), hour, minute, period, group:(match[6] || '').toUpperCase() });
+    }
+    if (pairs.length > 2) return { message:'정규수업은 최대 두 회차까지 알려 주세요.' };
+
+    const ages = [...details.matchAll(/(?<!\d)(\d{1,2})\s*(?:살|세)(?!션)/g)];
+    const grades = [...details.matchAll(/(?<!\d)([1-6])\s*학년/g)];
+    const age = Number(ages[0]?.[1] || 0);
+    const grade = Number(grades[0]?.[1] || 0);
+    const kindergarten = details.match(/([가-힣A-Za-z0-9]+\s*(?:유치원|어린이집))/)?.[1] || '';
+    const school = details.match(/([가-힣A-Za-z0-9]+\s*초등학교)/)?.[1] || '';
+    const kinder = /유치부/.test(details) || !!kindergarten;
+    const elementary = /초등부/.test(details) || !!school || !!grade;
+    if (ages.length > 1 || grades.length > 1 || (kinder && elementary)) return { message:'학생 한 명의 유치부 나이 또는 초등부 학년을 알려 주세요.' };
+    const division = kinder || (!elementary && age && age <= 7) ? 'kinder' : 'elementary';
+    const prefix = details.replace(NEW_ENROLLMENT, ' ').trim();
+    const labeledName = details.match(/(?:학생\s*)?이름\s*[:：]?\s*(?:"([^"\r\n]{2,80})"|([\p{L}][\p{L}·'-]{1,79})(?=[\s,＋+]|$))/u);
+    let name = labeledName?.[1]?.trim() || labeledName?.[2]
+      || prefix.match(/^(?:(?:유치부|초등부)\s+)?([\p{L}][\p{L}·'-]{1,79})(?=[\s,＋+]|$)/u)?.[1] || '';
+    name = name.replace(/학생(?:을|이)?$/, '');
+    if (name.length > 3 && !labeledName) name = name.replace(/[을를]$/, '');
+    if (name === '학생' || name === '이름' || name === '등록' || /(?:유치원|어린이집|초등학교|요일)$/.test(name)) name = '';
+    const missing = [];
+    if (!name || name.length < 2) missing.push('이름');
+    if (division === 'kinder' ? !age : !grade && !age) missing.push(division === 'kinder' ? '유치부 나이' : '나이 또는 초등부 학년');
+    if (!startDate) missing.push('신규등록 날짜');
+    if (!pairs.length) missing.push('수업 요일과 시간');
+    if (missing.length) return { message:`${missing.join(', ')}을(를) 알려 주세요.` };
+    if (startDate < today) return { message:'신규등록 날짜를 오늘 이후로 지정해 주세요.' };
+    if (phoneMatch && !/^01[016789]\d{7,8}$/.test(phone)) return { message:'보호자 휴대전화 번호를 확인해 주세요.' };
+    const phoneRedacted = input.includes(REDACTED_ENROLLMENT_PHONE);
+    return { student:{ name, division, enrolled_at:startDate, age:age || null, grade:grade || null, kindergarten, school, phone_redacted:phoneRedacted }, pairs, phone };
+  }
+
+  function maskNewEnrollmentPhone(text) {
+    return String(text || '').replace(new RegExp(ENROLLMENT_PHONE.source, 'g'), REDACTED_ENROLLMENT_PHONE);
+  }
+
+  async function runNewEnrollment(parsed, context, sourceMessageId, rpc) {
+    if (parsed.message) return parsed.message;
+    if (!sourceMessageId) return '신규등록을 요청한 팀챗 메시지를 찾지 못했어요.';
+    const response = await rpc('olli_team_chat_register_student', {
+      p_session_token:context.sessionToken,
+      p_academy_id:context.academyId,
+      p_source_message_id:sourceMessageId,
+      p_student:parsed.student,
+      p_pairs:parsed.pairs,
+      p_phone:parsed.phone || null
+    });
+    const result = Array.isArray(response) ? response[0] : response;
+    if (result?.ok !== true) return result?.message || '신규등록을 완료하지 못했어요.';
+    const firstClass = result.first_class_date ? ` 첫 수업은 ${result.first_class_date}입니다.` : '';
+    return `${parsed.student.name} 학생의 정규수업 등록을 완료했어요.${firstClass}`;
+  }
+
   global.OlliCommandRouter = Object.freeze({
+    parseNewEnrollment,
+    runNewEnrollment,
+    maskNewEnrollmentPhone,
     VERSION,
     route,
     classifyRequest,

@@ -2875,6 +2875,17 @@
     const router=window.OlliCommandRouter;
     const schedule=window.OlliCommandSchedule;
     const rawCommandText=String(commandText || '').trim();
+    const enrollment=options.enrollment || router?.parseNewEnrollment?.(rawCommandText);
+    if(enrollment){
+      let message;
+      try{
+        message=await router.runNewEnrollment(enrollment,context,replyToMessageId,callOlliTalkRpc);
+      }catch(_){
+        message='서버에서 신규등록 완료 여부를 확인하지 못했어요. 같은 메시지에서 올리에게 다시 요청해 주세요.';
+      }
+      return { assistantMessage:await saveOlliTalkOlliReply(context,message,replyToMessageId), replyText:message, recordAi:false };
+    }
+
 
     const pendingStructuredMakeupCancel=olliTalkPendingActionReason?.__structuredMakeupCancel || null;
     if(
@@ -8659,8 +8670,10 @@
     const commandText = olliRequested
       ? (olliAiMentionRequested ? rawBody : stripOlliTalkOlliPrefix(rawBody))
       : '';
+    const enrollment = olliRequested ? window.OlliCommandRouter?.parseNewEnrollment?.(commandText) : null;
+    const messageText = enrollment ? window.OlliCommandRouter.maskNewEnrollmentPhone(commandText) : commandText;
     const body = olliRequested
-      ? ('@올리 ' + commandText).trim()
+      ? ('@올리 ' + messageText).trim()
       : (persistentMentionPrefix + rawBody).trim();
 
     if (
@@ -8773,7 +8786,7 @@
 
       if (olliRequested) {
         try {
-          const turn=await resolveOlliTalkAiTurn(commandText,context,Number(payload.message.id));
+          const turn=await resolveOlliTalkAiTurn(messageText,context,Number(payload.message.id), { enrollment });
             if(olliTalkFirstReplyStartedAt){
               const remaining=1000-(Date.now()-olliTalkFirstReplyStartedAt);
               if(remaining>0) await new Promise(resolve=>setTimeout(resolve,remaining));
@@ -8788,7 +8801,7 @@
             }else{
               syncOlliTalkAssistantTypingIndicator();
             }
-          recordOlliTalkAiConversationTurn(commandText, turn.replyText);
+          if (!enrollment) recordOlliTalkAiConversationTurn(commandText, turn.replyText);
         } catch(error) {
           console.warn('올리톡 응답 실패:', error);
           followupErrors.push('올리 응답');

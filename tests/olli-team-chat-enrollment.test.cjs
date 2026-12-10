@@ -1,0 +1,65 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const router = require('../packages/common/olli-command-router-common.js');
+const today = '2026-12-10';
+
+test('kindergarten enrollment parses the date, weekly class and optional fields', () => {
+  const text = '김올리 별빛유치원 6살 2027년 1월 7일 목요일 오후 5시 (B반) 전화번호 010-0000-0000 신규등록해줘';
+  const result = router.parseNewEnrollment(text, today);
+  assert.equal(result.student.name, '김올리');
+  assert.equal(result.student.division, 'kinder');
+  assert.equal(result.student.kindergarten, '별빛유치원');
+  assert.equal(result.student.age, 6);
+  assert.equal(result.student.enrolled_at, '2027-01-07');
+  assert.deepEqual(result.pairs, [{ weekday:4, hour:17, minute:0, period:'오후', group:'B' }]);
+  assert.equal(result.phone, '01000000000');
+  const masked = router.maskNewEnrollmentPhone(text);
+  assert.doesNotMatch(masked, /010/);
+  assert.equal(router.parseNewEnrollment(masked, today).student.phone_redacted, true);
+});
+
+test('elementary enrollment supports a grade or age and optional school/phone', () => {
+  const result = router.parseNewEnrollment('이름: 이나무 2학년 1월 9일 토요일 오전 10시 신규등록해 주세요', today);
+  assert.equal(result.student.division, 'elementary');
+  assert.equal(result.student.grade, 2);
+  assert.equal(result.student.enrolled_at, '2027-01-09');
+  assert.equal(result.student.school, '');
+  assert.equal(result.phone, '');
+  assert.deepEqual(result.pairs, [{ weekday:6, hour:10, minute:0, period:'오전', group:'' }]);
+  const byAge = router.parseNewEnrollment('이나무 초등부 9세 2027-01-08 금요일 16:30 신규 등록 부탁해요', today);
+  assert.equal(byAge.student.age, 9);
+  assert.equal(byAge.pairs[0].minute, 30);
+});
+
+test('new enrollment questions and other Team Chat commands never execute as enrollment', () => {
+  for (const text of [
+    '1월 7일 유치부 5시 신규 등록 가능해?',
+    '유치부 목요일 5시 신규 등록할 자리 있어?',
+    '김올리 6세 목요일 5시 신규등록 날짜 확인해줘',
+    '신규등록 말고 상담 등록해줘',
+    '김올리 6살 목요일 5시 체험수업 등록해줘',
+    '김올리 보강 1월 7일 5시에 등록해줘',
+    '김올리 수업 이동해줘'
+  ]) assert.equal(router.parseNewEnrollment(text, today), null, text);
+});
+
+test('missing fields and dates invalid for the calendar return a prompt', () => {
+  assert.match(router.parseNewEnrollment('김올리 6살 신규등록해줘', today).message, /날짜.*요일과 시간/);
+  assert.match(router.parseNewEnrollment('김올리 6살 2027-02-30 목요일 5시 신규등록해줘', today).message, /날짜/);
+  assert.match(router.parseNewEnrollment('김올리 6살 2026-12-09 목요일 5시 신규등록해줘', today).message, /오늘 이후/);
+});
+
+test('registration RPC receives the original message and academy context, and the reply omits phone details', async () => {
+  const parsed = router.parseNewEnrollment('김올리 6살 1월 7일 목요일 오후 5시 A반 01000000000 신규등록해줘', today);
+  const context = { sessionToken:'test-token', academyId:'test-academy' };
+  const answer = await router.runNewEnrollment(parsed, context, 42, async (name, payload) => {
+    assert.equal(name, 'olli_team_chat_register_student');
+    assert.equal(payload.p_source_message_id, 42);
+    assert.equal(payload.p_academy_id, 'test-academy');
+    assert.equal(payload.p_phone, '01000000000');
+    return { ok:true, first_class_date:'2027-01-07' };
+  });
+  assert.match(answer, /정규수업 등록을 완료.*2027-01-07/);
+  assert.doesNotMatch(answer, /010/);
+  assert.equal(await router.runNewEnrollment(parsed, context, 42, async () => ({ ok:false, message:'정원 마감' })), '정원 마감');
+});
