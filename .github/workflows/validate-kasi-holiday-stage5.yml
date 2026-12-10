@@ -1,0 +1,25 @@
+name: Validate Olli 2027 holiday integration stage 5
+on:
+  pull_request:
+    paths:
+      - 'tests/olli-holiday-integration.test.cjs'
+      - 'tests/teacher-work-day.integration.test.cjs'
+      - 'supabase/migrations/*_olli_kasi_holiday_*.sql'
+      - 'supabase/migrations/*_olli_seed_2027_public_holidays.sql'
+      - 'packages/common/olli-command-schedule-common.js'
+      - '.github/workflows/validate-kasi-holiday-stage5.yml'
+permissions:
+  contents: read
+jobs:
+  isolated-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --prefix tests/tuition --ignore-scripts
+      - name: Test official dates, actual scheduling RPCs and shared UI modules in disposable DB
+        run: node --test tests/olli-holiday-integration.test.cjs
+      - name: Test existing payroll calculation and finalized history in disposable DB
+        run: node --test tests/teacher-work-day.integration.test.cjs
