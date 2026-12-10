@@ -276,7 +276,7 @@ test('2027 official holidays reduce only unfinalized hourly work and preserve fr
  const card=async(month)=>(await db.query('select public.olli_teacher_payroll_card_get($1,$2,$3,$4) d',['owner',B,X,month])).rows[0].d;
  const feb=await calculate('2027-02-01'),sep=await calculate('2027-09-01');
  assert.ok(feb.total_hours>9);
- const frozen={...feb,teacher_member_id:X,teacher_name:'테스트 선생님',hourly_wage:10000,payday:15,total_amount:feb.total_amount};
+ const frozen={...feb,teacher_member_id:X,teacher_name:'테스트 선생님',hourly_wage:10000,payday:15,total_amount:feb.amount};
  await db.query("insert into private.olli_teacher_payroll_periods(academy_id,teacher_member_id,payroll_month,pay_date,period_start,period_end,snapshot,teacher_name_snapshot,finalized_at) values($1,$2,'2027-02-01','2027-02-15','2027-01-16','2027-02-15',$3::jsonb,'테스트 선생님',now())",[B,X,JSON.stringify(frozen)]);
  const old=(await card('2027-02-01')).teacher;
  assert.equal(old.is_finalized,true);
@@ -285,10 +285,10 @@ test('2027 official holidays reduce only unfinalized hourly work and preserve fr
  const afterFeb=await calculate('2027-02-01'),afterSep=await calculate('2027-09-01');
  // February pay period 1/16–2/15: Sat 2/6, Mon 2/8 and Tue 2/9.
  assert.equal(Number(feb.total_hours)-Number(afterFeb.total_hours),9);
- assert.equal(Number(feb.total_amount)-Number(afterFeb.total_amount),90000);
+ assert.equal(Number(feb.amount)-Number(afterFeb.amount),90000);
  // September pay period 8/16–9/15: Mon 8/16 and Tue 9/14 (Wednesday not assigned).
  assert.equal(Number(sep.total_hours)-Number(afterSep.total_hours),5);
- assert.equal(Number(sep.total_amount)-Number(afterSep.total_amount),50000);
+ assert.equal(Number(sep.amount)-Number(afterSep.amount),50000);
  assert.equal((await card('2027-02-01')).teacher.total_amount,old.total_amount);
  assert.equal((await card('2027-02-01')).teacher.total_hours,old.total_hours);
  await db.query("insert into public.olli_schedule_calendar_days(academy_id,session_date,day_type,name,kind,source) values($1,'2027-02-08','normal','정상수업','override','fixture')",[B]);
