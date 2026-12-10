@@ -69,7 +69,19 @@ async function automationReviewInbox({
       p_source_date:date,p_enrollment_id:body.enrollmentId??null,
     });
   } else if (body.operation === 'list') {
-    result = await callRpc('olli_automation_review_inbox',{ ...args, p_action:'list' });
+    const {cursor} = body;
+    if (cursor != null && (typeof cursor.pending !== 'boolean' ||
+      typeof cursor.eventKey !== 'string' || !/^[a-f0-9]{64}$/.test(cursor.eventKey) ||
+      typeof cursor.updatedAt !== 'string' || cursor.updatedAt.length > 40 ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(cursor.updatedAt) ||
+      !Number.isFinite(Date.parse(cursor.updatedAt)))) throw invalid('INVALID_REQUEST');
+    const page = await callRpc('olli_automation_review_inbox',{
+      ...args, p_action:'list',
+      ...(cursor != null ? {p_draft:{
+        pending:cursor.pending, eventKey:cursor.eventKey, updatedAt:cursor.updatedAt,
+      }} : {}),
+    });
+    result = page?.ok === true ? {...page, canCheckConsultation:requestContext.memberRole==='owner'} : page;
   } else if (['prepare','prepare_trial','prepare_move'].includes(body.operation)) {
     const isTrial=body.operation==='prepare_trial';
     const isMove=body.operation==='prepare_move';

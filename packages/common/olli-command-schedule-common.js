@@ -636,8 +636,7 @@
     return localDateKey(start);
   }
 
-  function recurringBaselineSlot(data, candidate, startDate) {
-    const date = nextWeekdayKey(startDate, candidate.weekday);
+  function recurringBaselineSlot(data, candidate, date) {
     const groups = classGroups(data, candidate.division, candidate.weekday, candidate.timeSlot, date);
     const grouped = groups.length > 1;
     const capacity = capacityFor(data, candidate.division);
@@ -666,12 +665,16 @@
     };
   }
 
-  function regularChangePoints(data, baseline, startDate, endDate) {
+  function regularChangePoints(data, baseline, endDate, skipClosedDates) {
     const changes = [];
-    let date = nextWeekdayKey(startDate, baseline.weekday);
+    let date = baseline.date;
     let previousCount = Number(baseline.regularCount || 0);
 
     while (date && date <= endDate) {
+      if (skipClosedDates && calendarDayFor(data, date)?.is_holiday === true) {
+        date = addDaysKey(date, 7);
+        continue;
+      }
       const count = regularCount(
         data,
         baseline.division,
@@ -699,7 +702,7 @@
     return changes;
   }
 
-  function oneTimeExceptionSlots(data, candidates, startDate, endDate) {
+  function oneTimeExceptionSlots(data, candidates, startDate, endDate, skipClosedDates) {
     const candidateKeys = new Set(candidates.map(item =>
       [item.division,item.weekday,item.timeSlot,item.classGroup].join('|')
     ));
@@ -708,6 +711,7 @@
     arrays(data, 'one_time_sessions').forEach(row => {
       const date = clean(row && row.session_date).slice(0, 10);
       if (!date || date < startDate || date > endDate) return;
+      if (skipClosedDates && calendarDayFor(data, date)?.is_holiday === true) return;
       if (clean(row && row.status).toLowerCase() === 'cancelled') return;
       const division = normalizeDivision(row && row.division);
       const weekday = isoWeekday(date);
@@ -780,10 +784,18 @@
   function calculateRecurringAvailability(data, opts, window) {
     const { startDate:start, endDate:end } = window;
     const candidates = candidateRecurringSlots(data, opts);
-    const baselineSlots = candidates.map(candidate => recurringBaselineSlot(data, candidate, start));
+    const skipClosedDates = opts.skipClosedDates === true;
+    const baselineSlots = candidates.flatMap(candidate => {
+      let date = nextWeekdayKey(start, candidate.weekday);
+      if (!skipClosedDates) return [recurringBaselineSlot(data, candidate, date)];
+      while (date && date <= end && calendarDayFor(data, date)?.is_holiday === true) {
+        date = addDaysKey(date, 7);
+      }
+      return date && date <= end ? [recurringBaselineSlot(data, candidate, date)] : [];
+    });
     const regularChanges = [];
     baselineSlots.forEach(slot => {
-      regularChanges.push.apply(regularChanges, regularChangePoints(data, slot, start, end));
+      regularChanges.push.apply(regularChanges, regularChangePoints(data, slot, end, skipClosedDates));
     });
 
     const allBaselineSlots = baselineSlots.map(slot => {
@@ -808,7 +820,7 @@
       return slot.regularAdmissionAvailable === true;
     });
 
-    const oneTimeExceptions = oneTimeExceptionSlots(data, candidates, start, end);
+    const oneTimeExceptions = oneTimeExceptionSlots(data, candidates, start, end, skipClosedDates);
     const displaySlots = filterDisplaySlots(allBaselineSlots, availabilitySlots, opts);
 
     return {

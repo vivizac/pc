@@ -46,7 +46,7 @@ async function readAutomationAvailability({
     throw error('OLLI_AUTOMATION_AVAILABILITY_UNVERIFIED', '시간표와 학사일정 전체를 확인하지 못했습니다.');
   }
   const result = OlliCommandSchedule.calculateRecurringAvailability(
-    { ...horizon, calendar_days: calendar.days }, { division, purpose, weekday, timeSlot, classGroup }, window,
+    { ...horizon, calendar_days: calendar.days }, { division, purpose, weekday, timeSlot, classGroup, skipClosedDates:purpose === 'schedule_move' }, window,
   );
   // Raw horizon rows can contain student and teacher names. They stay server-side.
   const candidates = result.allSlots.map((slot) => {

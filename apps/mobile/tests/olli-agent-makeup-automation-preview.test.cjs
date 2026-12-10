@@ -77,33 +77,27 @@ test('ambiguous, missing and past dates never call a provider', async () => {
   }
 });
 
-test('recurring suggestion uses one-year forecast and then checks each offered date', async () => {
-  for (const remaining of [0,1]) {
-    const calls = [];
-    const output = await previewMakeupRequest({
-      ...base, request:recurring,
-      async callRpc(name,args) {
-        calls.push(name);
-        const dates = { ok:true, start_date:args.p_start_date, end_date:args.p_end_date };
-        if (name==='olli_schedule_availability_horizon') {
-          assert.equal(args.p_end_date,'2028-01-04');
-          return { ...dates, kinder_capacity:5, enrollments:[], one_time_sessions:[],
-            class_teachers:[{division:'kinder', weekday:1, time_slot:5, class_group:'A'}] };
-        }
-        if (name==='olli_schedule_calendar_range') return { ...dates,days:[{session_date:today,is_holiday:true}] };
-        assert.equal(name,'olli_schedule_availability_slots');
-        assert.equal(args.p_purpose,'makeup');
-        assert.equal(args.p_start_date,'2027-01-11');
-        assert.equal(args.p_end_date,'2027-01-11');
-        return { ok:true, slots:[dayRow('2027-01-11',remaining)], closed_dates:[] };
-      },
-    });
-    assert.deepEqual(calls,[
-      'olli_schedule_availability_horizon','olli_schedule_calendar_range','olli_schedule_availability_slots',
-    ]);
-    assert.equal(output.status,remaining>0?'candidate':'needs_review');
-    assert.equal(output.booked,false);
-  }
+test('recurring makeup continues past a full window and finds later absence vacancies', async () => {
+  const calls = [];
+  const output = await previewMakeupRequest({
+    ...base, request:recurring,
+    async callRpc(name,args) {
+      assert.equal(name,'olli_schedule_availability_slots');
+      assert.equal(args.p_purpose,'makeup');
+      calls.push([args.p_start_date,args.p_end_date]);
+      const secondWindow = args.p_start_date === '2027-01-18';
+      const slots = secondWindow
+        ? [dayRow('2027-01-18',1),dayRow('2027-01-19',1),dayRow('2027-01-25',1)]
+        : args.p_start_date === today ? [dayRow('2027-01-11',0)] : [];
+      return {ok:true,slots,closed_dates:[]};
+    },
+  });
+  assert.deepEqual(calls.slice(0,2),[[today,'2027-01-17'],['2027-01-18','2027-01-31']]);
+  assert.equal(calls.length,27);
+  assert.equal(calls.at(-1)[1],'2028-01-04');
+  assert.deepEqual(output.slots.map(slot=>slot.date),['2027-01-18','2027-01-25']);
+  assert.equal(output.status,'candidate');
+  assert.equal(output.booked,false);
 });
 
 test('backend errors become neutral review without provider details',async()=>{

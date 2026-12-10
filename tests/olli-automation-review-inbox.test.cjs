@@ -75,3 +75,31 @@ test('Olli review pilot checks availability, keeps revisions idempotent and rest
   assert.equal(off.status,404);
   assert.deepEqual(fixture.reads,before);
 });
+
+test('pending work stays visible and cursor returns older items exactly once', async t=>{
+  const fixture=await startFixture();
+  t.after(()=>fixture.close());
+  await fixture.db.query(`insert into private.olli_automation_review_inbox
+    (academy_id,event_key,revision,fingerprint,draft,review_state,updated_at)
+    select $1::uuid,lpad(i::text,64,'0'),1,repeat('a',64),'{}'::jsonb,'reviewed',now()
+      from generate_series(1,50) i
+    union all select $1::uuid,repeat('0',64),1,repeat('a',64),'{}'::jsonb,'pending',now()-interval '1 day'`,
+    [USER.academyId]);
+  const first=await fixture.request({operation:'list'});
+  assert.equal(first.status,200);
+  assert.equal(first.body.pendingCount,1);
+  assert.equal(first.body.items[0].review_state,'pending');
+  assert.equal(first.body.items.length,50);
+  assert.equal(first.body.canCheckConsultation,true);
+  const manager={...USER,sessionToken:'synthetic-manager-token'};
+  const managerList=await fixture.request({operation:'list'},manager);
+  assert.equal(managerList.status,200);
+  assert.equal(managerList.body.canCheckConsultation,false);
+  assert.equal((await fixture.request({operation:'consultation_preview'},manager)).status,403);
+  const next=await fixture.request({operation:'list',cursor:first.body.nextCursor});
+  assert.equal(next.status,200);
+  assert.equal(next.body.items.length,1);
+  assert.equal(next.body.nextCursor,null);
+  assert.equal(new Set([...first.body.items,...next.body.items].map(row=>row.event_key)).size,51);
+  assert.equal((await fixture.request({operation:'list',cursor:{pending:true}})).status,400);
+});

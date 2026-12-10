@@ -9,12 +9,14 @@ const B='00000000-0000-4000-8000-000000000002';
 const OWNER='00000000-0000-4000-8000-000000000010';
 const OTHER='00000000-0000-4000-8000-000000000011';
 const TEACHER='00000000-0000-4000-8000-000000000012';
+const MANAGER='00000000-0000-4000-8000-000000000013';
 const USER={academyId:A,sessionToken:'synthetic-owner-token'};
 const TEST_DB_URL='https://isolatedollifake.supabase.co';
 const catalog={
   [USER.sessionToken]:{role:'owner',academyId:A,id:OWNER},
   'synthetic-other-token':{role:'owner',academyId:B,id:OTHER},
   'synthetic-teacher-token':{role:'teacher',academyId:A,id:TEACHER},
+  'synthetic-manager-token':{role:'manager',academyId:A,id:MANAGER},
 };
 const seed=`
 create role anon; create role authenticated; create role service_role; create schema private;
@@ -24,10 +26,10 @@ create table public.academy_members(id uuid primary key,academy_id uuid,account_
 insert into public.academies values ('${A}','active',null),('${B}','active',null);
 insert into public.academy_members(id,academy_id,account_id,status,role) values
 ('${OWNER}','${A}','${OWNER}','active','owner'),('${OTHER}','${B}','${OTHER}','active','owner'),
-('${TEACHER}','${A}','${TEACHER}','active','teacher');
+('${TEACHER}','${A}','${TEACHER}','active','teacher'),('${MANAGER}','${A}','${MANAGER}','active','manager');
 create function public.olli_account_id_from_session(token text) returns uuid language sql as $$
 select (case token when 'synthetic-owner-token' then '${OWNER}' when 'synthetic-other-token' then '${OTHER}'
-when 'synthetic-teacher-token' then '${TEACHER}' else null end)::uuid $$;
+when 'synthetic-teacher-token' then '${TEACHER}' when 'synthetic-manager-token' then '${MANAGER}' else null end)::uuid $$;
 `;
 
 async function startFixture({port=0,host='127.0.0.1',dbDir='',initialize=true}={}){

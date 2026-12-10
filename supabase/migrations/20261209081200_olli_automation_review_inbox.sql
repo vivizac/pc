@@ -11,6 +11,8 @@ create table private.olli_automation_review_inbox (
   reviewed_at timestamptz,
   primary key (academy_id,event_key)
 );
+create index olli_automation_review_inbox_listing_idx on private.olli_automation_review_inbox
+  (academy_id,(review_state='pending') desc,updated_at desc,event_key desc);
 alter table private.olli_automation_review_inbox enable row level security;
 revoke all on private.olli_automation_review_inbox from public, anon, authenticated;
 
@@ -38,6 +40,11 @@ declare
   v_member uuid;
   v_row private.olli_automation_review_inbox%rowtype;
   v_list jsonb;
+  v_cursor_pending boolean;
+  v_cursor_updated_at timestamptz;
+  v_cursor_key text;
+  v_pending_count bigint;
+  v_next_cursor jsonb;
 begin
   select m.id into v_member
     from public.academy_members m join public.academies a on a.id=m.academy_id
@@ -49,14 +56,33 @@ begin
   if v_member is null then return jsonb_build_object('ok',false,'code','FORBIDDEN'); end if;
 
   if p_action = 'list' then
-    select coalesce(jsonb_agg(to_jsonb(t) order by t.updated_at desc,t.event_key),'[]'::jsonb)
+    -- The same tuple is carried forward even if the cursor row is later reviewed.
+    if p_draft is not null then
+      v_cursor_pending := (p_draft->>'pending')::boolean;
+      v_cursor_updated_at := (p_draft->>'updatedAt')::timestamptz;
+      v_cursor_key := p_draft->>'eventKey';
+    end if;
+    select coalesce(jsonb_agg(to_jsonb(t) order by (t.review_state='pending') desc,
+      t.updated_at desc,t.event_key desc),'[]'::jsonb)
       into v_list from (
         select i.event_key,i.revision,i.draft,i.review_state,i.updated_at
           from private.olli_automation_review_inbox i
           where i.academy_id=p_academy_id
-          order by i.updated_at desc,i.event_key limit 50
+            and (p_draft is null or
+              (i.review_state='pending',i.updated_at,i.event_key) <
+              (v_cursor_pending,v_cursor_updated_at,v_cursor_key))
+          order by (i.review_state='pending') desc,i.updated_at desc,i.event_key desc
+          limit 51
       ) t;
-    return jsonb_build_object('ok',true,'items',v_list);
+    if jsonb_array_length(v_list)>50 then
+      v_next_cursor := jsonb_build_object('pending',v_list->49->>'review_state'='pending',
+        'updatedAt',v_list->49->>'updated_at','eventKey',v_list->49->>'event_key');
+      v_list := v_list-50;
+    end if;
+    select count(*) into v_pending_count from private.olli_automation_review_inbox i
+      where i.academy_id=p_academy_id and i.review_state='pending';
+    return jsonb_build_object('ok',true,'items',v_list,'pendingCount',v_pending_count,
+      'nextCursor',v_next_cursor);
   end if;
 
   if p_event_key is null or p_event_key !~ '^[a-f0-9]{64}$' or

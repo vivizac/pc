@@ -4,7 +4,8 @@
   const form = $('request-form');
   const items = $('items');
   const refresh = $('refresh');
-  const recent = new Map();
+  const pendingIntake = new Map();
+  let pageCursors = [null];
   let busy = false;
   let viewKey = '';
   let isEnabled = false;
@@ -31,7 +32,9 @@
   function clearIfSwitched() {
     if (key(session())===viewKey) return;
     items.replaceChildren();
-    recent.clear();
+    pendingIntake.clear();
+    pageCursors=[null];
+    $('pagination').replaceChildren();
     isEnabled=false;
     $('intake').hidden=true;
     if(viewKey) status('학원이 바뀌었어요. 새로고침해 주세요.');
@@ -78,9 +81,16 @@
       const date=day.value, selectedTime=time.value;
       run(async context=>{
         if(key(context)!==viewKey) throw new Error('ACADEMY_CHANGED');
-        const response=await call({
-          operation:'consultation_preview',eventKey:row.event_key,revision:row.revision,date,time:selectedTime,
-        },context);
+        let response;
+        try {
+          response=await call({
+            operation:'consultation_preview',eventKey:row.event_key,revision:row.revision,date,time:selectedTime,
+          },context);
+        } catch (error) {
+          if(error.message!=='FORBIDDEN') throw error;
+          output.textContent='이 상담 시간을 확인할 권한이 없어요.';
+          return;
+        }
         if(day.value!==date || time.value!==selectedTime) return;
         output.textContent=response.result?.message || '상담 시간을 확인하지 못했어요.';
       });
@@ -136,7 +146,7 @@
     day.addEventListener('input',clear);
     return check;
   }
-  function render(rows) {
+  function render(rows,canCheckConsultation) {
     items.replaceChildren();
     for(const row of rows) {
       const article=element('article');
@@ -157,7 +167,7 @@
         article.append(list);
       }
       if(row.review_state==='pending'){
-        if(draft.kind==='naver_booking_notice') article.append(consultationCheck(row,draft));
+        if(draft.kind==='naver_booking_notice' && canCheckConsultation) article.append(consultationCheck(row,draft));
         if(['makeup_preview','regular_move_preview'].includes(draft.kind)) article.append(sourceCheck(row,draft));
         const actions=element('div',null,'actions');
         const decide=decision=>run(async context => {
@@ -171,13 +181,23 @@
       items.append(article);
     }
   }
-  async function load(context, note='') {
-    const result=await call({operation:'list'},context);
+  async function load(context, note='', cursors=[null]) {
+    const result=await call({operation:'list',cursor:cursors.at(-1)},context);
     viewKey=key(context);
+    pageCursors=cursors;
     isEnabled=true;
     $('intake').hidden=false;
-    render(Array.isArray(result.items)?result.items:[]);
-    status(note || (result.items?.length ? result.items.length+'건' : '아직 검토할 업무가 없어요.'));
+    render(Array.isArray(result.items)?result.items:[],result.canCheckConsultation===true);
+    const pagination=$('pagination');
+    pagination.replaceChildren();
+    const turnPage=next=>run(current=>{
+      if(key(current)!==viewKey) throw new Error('ACADEMY_CHANGED');
+      return load(current,'',next);
+    });
+    if(pageCursors.length>1) pagination.append(button('이전',()=>turnPage(pageCursors.slice(0,-1))));
+    if(result.nextCursor) pagination.append(button('다음',()=>turnPage([...pageCursors,result.nextCursor])));
+    const pending='검토 대기 '+(result.pendingCount ?? 0)+'건';
+    status(note ? note+' '+pending : pending);
   }
   async function run(action) {
     if(busy) return;
@@ -190,7 +210,9 @@
       if (['ACADEMY_CHANGED','OLLI_AGENT_CONTEXT_REQUIRED','AUTOMATION_REVIEW_DISABLED','FORBIDDEN','OLLI_AGENT_AI_DISABLED'].includes(error.message)) {
         items.replaceChildren();
         $('intake').hidden=true;
-        recent.clear();
+        pendingIntake.clear();
+        pageCursors=[null];
+        $('pagination').replaceChildren();
         isEnabled=false;
       }
       status(errors[error.message] || '업무를 불러오지 못했어요. 다시 시도해 주세요.',true);
@@ -207,9 +229,10 @@
     run(async context=>{
       if(!isEnabled || key(context)!==viewKey) throw new Error('ACADEMY_CHANGED');
       const fingerprint=JSON.stringify({operation,request});
-      if(!recent.has(fingerprint)) recent.set(fingerprint,crypto.randomUUID());
-      await call({operation,eventId:recent.get(fingerprint),revision:1,request},context);
-      await load(context,'확인용 초안을 만들었어요.');
+      if(!pendingIntake.has(fingerprint)) pendingIntake.set(fingerprint,crypto.randomUUID());
+      await call({operation,eventId:pendingIntake.get(fingerprint),revision:1,request},context);
+      pendingIntake.delete(fingerprint);
+      await load(context,'최신 시간표를 조회해 초안을 만들었어요.');
     });
   });
   refresh.addEventListener('click',()=>run(load));

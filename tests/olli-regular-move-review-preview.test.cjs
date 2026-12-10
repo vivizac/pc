@@ -18,11 +18,12 @@ function fakeRpc(scenario,calls){
     }
     const dates={ok:true,start_date:args.p_start_date,end_date:args.p_end_date};
     assert.equal(args.p_end_date,'2028-01-04');
-    if(rpc==='olli_schedule_calendar_range') return {...dates,days:[]};
+    if(rpc==='olli_schedule_calendar_range') return {...dates,days:scenario==='holiday'
+      ? [{session_date:'2027-02-01',is_holiday:true}] : []};
     assert.equal(rpc,'olli_schedule_availability_horizon');
     const enrollments=[{...slot,student_name:'must not echo student'}];
     if(scenario==='regular')enrollments.push({...slot,effective_from:'2027-10-04'});
-    const one_time_sessions=scenario==='one_time'?[{division:'kinder',session_date:'2027-02-01',
+    const one_time_sessions=['one_time','holiday'].includes(scenario)?[{division:'kinder',session_date:'2027-02-01',
       time_slot:5,class_group:'A',session_type:'makeup'}]:[];
     return {...dates,kinder_capacity:2,enrollments,one_time_sessions,class_teachers:[{...slot}]};
   };
@@ -55,4 +56,10 @@ test('a fully checked available slot remains a draft and future read failure can
     ? Promise.reject(Error('private')):rc(rpc,args)});
   assert.equal(unknown.reason,'availability_unverified');
   assert.doesNotMatch(JSON.stringify(unknown),/private/);
+});
+
+test('a one-time booking on a closed day does not block a regular move',async()=>{
+  const response=await previewRegularMove({...base,callRpc:fakeRpc('holiday',[])});
+  assert.equal(response.status,'candidate');
+  assert.equal(response.slots.length,1);
 });
