@@ -24,8 +24,8 @@ Deno.test("empty month is valid, not a deletion instruction",async()=>{
  equal(parsePage(page("",0).replace("<items></items>","<items/>"),period,1).holidays,[]);
 });
 Deno.test("gateway errors, invalid dates, truncated pages and unsafe XML are rejected",async()=>{
- await rejects(()=>parsePage(page("",0,100,1,"30"),period,1),"UPSTREAM_ERROR");
- await rejects(()=>parsePage("<OpenAPI_ServiceResponse/>",period,1),"UPSTREAM_ERROR");
+ await rejects(()=>parsePage(page("",0,100,1,"30"),period,1),"INVALID_SERVICE_KEY");
+ await rejects(()=>parsePage("<OpenAPI_ServiceResponse/>",period,1),"INVALID_RESPONSE");
  await rejects(()=>parsePage(page(item("20270230","오류"),1),period,1),"INVALID_RESPONSE");
  await rejects(()=>parsePage(page(item("20270301","3·1절"),1),period,1),"INVALID_RESPONSE");
  await rejects(()=>parsePage(page(item("20270207","설날"),2),period,1),"INCOMPLETE_RESPONSE");
@@ -60,4 +60,15 @@ Deno.test("upstream failure does not read the DB or disclose raw exceptions",asy
  const handler=createHandler({authorize:()=>true,transport:async()=>{throw Error("private diagnostic");},readExisting:async()=>{reads++;return [];}});
  const response=await handler(new Request("https://example.invalid",{method:"POST",body:JSON.stringify(period)}));
  equal(response.status,502);equal(await response.json(),{ok:false,code:"PREVIEW_FAILED"});equal(reads,0);
+});
+
+Deno.test("official gateway codes and empty data are distinguished",async()=>{
+ const gateway=(code:string)=>`<OpenAPI_ServiceResponse><cmmMsgHeader><returnReasonCode>${code}</returnReasonCode></cmmMsgHeader></OpenAPI_ServiceResponse>`;
+ for(const code of ["20","21","30","31","32","33"]) await rejects(()=>parsePage(gateway(code),period,1),"INVALID_SERVICE_KEY");
+ await rejects(()=>parsePage(gateway("22"),period,1),"RATE_LIMIT");
+ await rejects(()=>parsePage(page("",0,100,1,"02"),period,1),"UPSTREAM_UNAVAILABLE");
+ equal(parsePage(gateway("03"),period,1).holidays,[]);
+});
+Deno.test("partial second page never yields a successful month",async()=>{
+ await rejects(()=>fetchHolidays(2027,2,async(_,p)=>p===1?page(item("20270207","설날"),2,1,1):page("",2,1,2)),"INCOMPLETE_RESPONSE");
 });
