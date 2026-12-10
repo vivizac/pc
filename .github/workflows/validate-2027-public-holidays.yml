@@ -1,0 +1,30 @@
+name: Validate 2027 public holiday seed
+on:
+  pull_request:
+    paths:
+      - 'supabase/migrations/20261211000000_olli_seed_2027_public_holidays.sql'
+      - 'tests/sql/olli-2027-public-holidays.test.sql'
+      - '.github/workflows/validate-2027-public-holidays.yml'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: test-only
+          POSTGRES_DB: holiday_test
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: test-only
+      PGDATABASE: holiday_test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify migration on disposable database
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/sql/olli-2027-public-holidays.test.sql
