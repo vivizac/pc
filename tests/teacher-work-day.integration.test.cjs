@@ -262,3 +262,36 @@ test('payroll card DOM: historical month navigation, next-month edit and save st
     assert.deepEqual(errors,[]);
   }finally{win.close();}
 });
+
+test('2027 official holidays reduce only unfinalized hourly work and preserve frozen payroll',async()=>{
+ const ownerMember='00000000-0000-0000-0000-000000000099',student='00000000-0000-0000-0000-000000000098';
+ await db.query("insert into public.academy_members(id,academy_id,account_id,status,role,display_name) values($1,$2,$3,'active','owner','테스트 원장')",[ownerMember,B,O]);
+ await db.query("insert into public.students values($1,$2,'elementary','active',false)",[student,B]);
+ await db.query("insert into private.olli_teacher_payroll_settings(academy_id,teacher_member_id,hourly_wage,monthly_salary,payday,weekday_hours) values($1,$2,10000,0,15,$3::jsonb)",[B,X,JSON.stringify({1:3,2:2,6:4})]);
+ for(const wd of [1,2,6]){
+   await db.query("insert into public.olli_schedule_enrollments values($1,$2,$3,'active','2026-01-01',null,4,'A')",[B,student,wd]);
+   await db.query("insert into public.olli_schedule_class_teachers values($1,'elementary',$2,4,'A',$3,'테스트 선생님')",[B,wd,X]);
+ }
+ const calculate=async(month)=>(await db.query('select private.olli_teacher_payroll_calculate($1,$2,$3) d',[B,X,month])).rows[0].d;
+ const card=async(month)=>(await db.query('select public.olli_teacher_payroll_card_get($1,$2,$3,$4) d',['owner',B,X,month])).rows[0].d;
+ const feb=await calculate('2027-02-01'),sep=await calculate('2027-09-01');
+ assert.ok(feb.total_hours>9);
+ const frozen={...feb,teacher_member_id:X,teacher_name:'테스트 선생님',hourly_wage:10000,payday:15,total_amount:feb.total_amount};
+ await db.query("insert into private.olli_teacher_payroll_periods(academy_id,teacher_member_id,payroll_month,pay_date,period_start,period_end,snapshot,teacher_name_snapshot,finalized_at) values($1,$2,'2027-02-01','2027-02-15','2027-01-16','2027-02-15',$3::jsonb,'테스트 선생님',now())",[B,X,JSON.stringify(frozen)]);
+ const old=(await card('2027-02-01')).teacher;
+ assert.equal(old.is_finalized,true);
+ await db.exec("alter table public.olli_schedule_calendar_days add column name text not null default '',add column kind text not null default 'holiday',add column source text not null default 'system';create unique index holiday_global_fixture on public.olli_schedule_calendar_days(session_date) where academy_id is null;");
+ await db.exec(read('supabase/migrations/20261211000000_olli_seed_2027_public_holidays.sql'));
+ const afterFeb=await calculate('2027-02-01'),afterSep=await calculate('2027-09-01');
+ // February pay period 1/16–2/15: Sat 2/6, Mon 2/8 and Tue 2/9.
+ assert.equal(Number(feb.total_hours)-Number(afterFeb.total_hours),9);
+ assert.equal(Number(feb.total_amount)-Number(afterFeb.total_amount),90000);
+ // September pay period 8/16–9/15: Mon 8/16 and Tue 9/14 (Wednesday not assigned).
+ assert.equal(Number(sep.total_hours)-Number(afterSep.total_hours),5);
+ assert.equal(Number(sep.total_amount)-Number(afterSep.total_amount),50000);
+ assert.equal((await card('2027-02-01')).teacher.total_amount,old.total_amount);
+ assert.equal((await card('2027-02-01')).teacher.total_hours,old.total_hours);
+ await db.query("insert into public.olli_schedule_calendar_days(academy_id,session_date,day_type,name,kind,source) values($1,'2027-02-08','normal','정상수업','override','fixture')",[B]);
+ assert.equal(Number((await calculate('2027-02-01')).total_hours)-Number(afterFeb.total_hours),3);
+ assert.equal((await card('2027-02-01')).teacher.total_amount,old.total_amount);
+});
