@@ -405,6 +405,17 @@ begin
  if (select next_attempt_at from private.olli_kasi_sync_jobs where year=(j3->>'year')::int and month=(j3->>'month')::int)<>now()+interval '10 minutes' then raise exception 'Network delay';end if;
  j3:=public.test_claim();perform public.test_finish(j3,'INVALID_RESPONSE',null);
  if (select next_attempt_at from private.olli_kasi_sync_jobs where year=(j3->>'year')::int and month=(j3->>'month')::int)<>(((now() at time zone 'Asia/Seoul')::date+1)::timestamp at time zone 'Asia/Seoul') then raise exception 'Format delay';end if;
+ -- Simulate a new daily cycle without changing the database clock. Retry jobs
+ -- survive while previously completed months re-enter only the normal daily scan.
+ update private.olli_kasi_sync_control set cycle_day=cycle_day-1;
+ update private.olli_kasi_sync_jobs set cycle_day=cycle_day-1;
+ update private.olli_kasi_sync_jobs set next_attempt_at=now() where error_code='NETWORK_ERROR';
+ j3:=public.test_claim();
+ if not exists(select 1 from private.olli_kasi_sync_jobs where year=(j3->>'year')::int and month=(j3->>'month')::int and error_code='NETWORK_ERROR') then raise exception 'Daily scan lost retry priority';end if;
+ if not exists(select 1 from private.olli_kasi_sync_jobs where year=v_year and month=v_month and status='queued') then raise exception 'Permanent failure blocked daily refresh';end if;
+ n:=(select count(*) from public.olli_team_chat_messages);
+ perform public.test_finish(j3,null,'[]');
+ if (select count(*) from public.olli_team_chat_messages)<>n then raise exception 'False recovery while another month remains failed';end if;
 end $$;
 reset role;
 do $$
