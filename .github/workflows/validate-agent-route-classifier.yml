@@ -11,6 +11,7 @@ on:
       - 'tests/olli-agent-legacy-fallback-audit.test.cjs'
       - 'tests/olli-agent-context-read-followup.test.cjs'
       - 'tests/olli-team-chat-enrollment.test.cjs'
+      - 'tests/olli-new-enrollment-availability.test.cjs'
       - 'packages/common/olli-command-router-common.js'
       - 'packages/common/olli-command-schedule-common.js'
       - 'apps/mobile/api/_lib/olli-agent/context-route.cjs'
@@ -39,4 +40,4 @@ jobs:
           node --check apps/mobile/olli-talk-beta.js
           node --check apps/pc/pc-team-talk.js
       - name: Validate shared route classifier and fallback audit
-        run: node --test tests/olli-agent-route-classifier.test.cjs tests/olli-agent-route-classifier-production-contract.test.cjs tests/olli-agent-legacy-fallback-audit.test.cjs tests/olli-agent-context-read-followup.test.cjs tests/olli-team-chat-enrollment.test.cjs
+        run: node --test tests/olli-agent-route-classifier.test.cjs tests/olli-agent-route-classifier-production-contract.test.cjs tests/olli-agent-legacy-fallback-audit.test.cjs tests/olli-agent-context-read-followup.test.cjs tests/olli-team-chat-enrollment.test.cjs tests/olli-new-enrollment-availability.test.cjs
