@@ -1694,7 +1694,10 @@
         : '';
       const confirmedName = defaultHoliday ? holidayName(date) : '';
       const substitute = confirmedName.match(/^대체공휴일\s*\((.+)\)$/);
-      const displayName = substitute ? `${substitute[1]}(대체공휴일)` : confirmedName;
+      let holidayTitle = substitute ? substitute[1].trim() : confirmedName;
+      if (/^1\s*월\s*1\s*일$/.test(holidayTitle)) holidayTitle = '신정';
+      if (holidayTitle === '기독탄신일' || holidayTitle === '성탄절') holidayTitle = '크리스마스';
+      const displayName = substitute ? `${holidayTitle}(대체공휴일)` : holidayTitle;
       const dayText = `${DAYS[index]}요일`;
       const dateText = `${date.getMonth() + 1}월 ${date.getDate()}일${isToday(date) ? ' · 오늘' : ''}`;
       const dateHeading = `<span class="olliTtDayDate">${esc(displayName ? `${dateText} ${displayName}` : dateText)}</span>`;
