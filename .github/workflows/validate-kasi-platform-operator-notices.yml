@@ -1,0 +1,30 @@
+name: Validate KASI platform operator notices
+on:
+  pull_request:
+    paths:
+      - 'supabase/migrations/20261211040000_olli_kasi_platform_operator_notices.sql'
+      - 'tests/sql/olli-kasi-platform-operator-notices.test.sql'
+      - '.github/workflows/validate-kasi-platform-operator-notices.yml'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: test-only
+          POSTGRES_DB: holiday_test
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: test-only
+      PGDATABASE: holiday_test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Isolated operator targeting and existing holiday tests
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/sql/olli-kasi-platform-operator-notices.test.sql
