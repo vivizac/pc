@@ -7,7 +7,7 @@ const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '../../..');
 const common = fs.readFileSync(path.join(root, 'packages/common/olli-data-students.js'), 'utf8');
-const start = common.indexOf('function getAllStudents(options = {})');
+const start = common.indexOf('function getStudentsStorageKey()');
 const end = common.indexOf('\nfunction saveStudent(', start);
 assert.ok(start >= 0 && end > start, '공통 학생 목록 원본 함수를 찾을 수 있어야 합니다.');
 
@@ -15,6 +15,7 @@ test('통계 전용 학생은 일반 목록에서 숨기되 전체 통계 원본
   const values = new Map();
   const ctx = {
     STUDENTS_KEY: 'students',
+    window: {},
     localStorage: {
       getItem: (key) => values.get(key) || null,
       setItem: (key, value) => values.set(key, value)
@@ -42,7 +43,7 @@ test('PC와 모바일 모두 통계 포함·상담 제외·서버 플래그 로�
   for (const platform of ['pc', 'mobile']) {
     const data = fs.readFileSync(path.join(root, 'apps', platform, 'olli-data-student-operations.js'), 'utf8');
     assert.match(data, /is_stat_only: row\.is_stat_only === true/);
-    assert.match(data, /setAllStudents\(nextStudents, \{ replaceStatOnly: true \}\)/);
+    assert.match(data, /setAllStudents\(nextStudents, \{ replaceStatOnly: true(?:, keepVerifiedRosterInMemory: true)? \}\)/);
     const consultationFile = platform === 'pc' ? 'olli-consultation-runtime.js' : 'olli-consultation-mobile-runtime.js';
     const source = fs.readFileSync(path.join(root, 'apps', platform, consultationFile), 'utf8');
     assert.match(source, /return getAllStudents\(\{ includeStatOnly: true \}\)/);
