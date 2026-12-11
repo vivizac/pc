@@ -1880,6 +1880,8 @@
     // Mouse only: retain the existing native touch/pen and pickup drag behavior.
     cancelTimetableCardPress();
     state.suppressCardPressClickUntil = 0;
+    // Card settings and tags are controls, even if the pointer stays down.
+    if (event.target?.closest('.olliTtStudentMore[data-tt-entry],.olliTtStudentTag[data-tt-entry]')) return;
     const card = event.target?.closest('.olliTtStudent[data-tt-drag-kind]');
     if (!card || event.pointerType !== 'mouse' || event.button !== 0
       || state.saving || state.dialog || !state.active || state.pane !== 'schedule'
