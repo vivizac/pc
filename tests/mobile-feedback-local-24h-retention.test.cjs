@@ -149,9 +149,29 @@ test('PC feedback archive never persists new server feedback and only removes ma
  api.drop(student.id);
  api.remember(student,data);
  assert.equal(disk.has(key),true,'unmatched content must not be deleted');
+ const localOnly={...row,rowId:'20',content:'unverified local text'};
+ disk.set(key,JSON.stringify({data:{feedbacks:[row,localOnly],summaries:[]}}));
+ api.remember(student,data);
+ assert.deepEqual(JSON.parse(disk.get(key)).data.feedbacks,[localOnly],'matched rows are pruned and unverified notes remain');
+ writes=0;
  academy='academy-two';
  assert.equal(api.read(student),null,'memory cache must be scoped to the academy');
  api.remember(student,data);
  assert.equal(disk.has(key),true,'other academy is not touched');
  assert.equal(writes,0);
+});
+
+test('legacy archive verification reads more history than the normal PC feedback view',async()=>{
+ const source=read('apps/pc/olli-data-attendance-feedback.js');
+ const start=source.indexOf('async function loadAttendanceStudentFeedbackSheetItems(');
+ const end=source.indexOf('\nconst attendanceStudentFeedbackSheetState',start);
+ const limits=[];
+ const fn=new Function('isSupabaseConfigured','loadAttendanceFeedbackRowsSecure','normalizeAttendanceFeedbackRows',
+  source.slice(start,end)+';return loadAttendanceStudentFeedbackSheetItems;'
+ )(()=>true,async(_table,_student,limit)=>{limits.push(limit);return [];},rows=>rows);
+ await fn({id:'student'});
+ assert.deepEqual(limits,[80,80,50]);
+ limits.length=0;
+ await fn({id:'student'},{archiveVerification:true});
+ assert.deepEqual(limits,[500,500,500]);
 });
