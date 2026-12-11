@@ -186,7 +186,7 @@
 #recordRoomScreen .olliTtSection.saturdayCollapsed .olliTtGrid > :nth-child(7n):not(.olliTtDay) > * { opacity:0; visibility:hidden; pointer-events:none; }
 #recordRoomScreen .olliTtDay.holiday { background: #e5484d; }
 #recordRoomScreen .olliTtDay.holiday strong, #recordRoomScreen .olliTtDay.holiday span { color: #fff; }
-#recordRoomScreen .olliTtNormalClassBtn { position:absolute; right:4px; top:50%; transform:translateY(-50%); height:24px; padding:0 7px; border:1px solid rgba(255,255,255,.7); border-radius:8px; color:#fff; background:rgba(120,0,0,.18); font:700 calc(8px * var(--olli-text-scale)) 'Pretendard',sans-serif; cursor:pointer; }
+#recordRoomScreen .olliTtNormalClassBtn { position:absolute; right:4px; top:3px; height:24px; padding:0 7px; border:1px solid rgba(255,255,255,.7); border-radius:8px; color:#fff; background:rgba(120,0,0,.18); font:700 calc(8px * var(--olli-text-scale)) 'Pretendard',sans-serif; cursor:pointer; }
 #recordRoomScreen .olliTtNormalClassBtn.active { color:#c53d45; border-color:#efc4c7; background:#fff; }
 #recordRoomScreen .olliTtNormalClassBtn:disabled { opacity:.5; cursor:default; }
 #recordRoomScreen .olliTtTime {
