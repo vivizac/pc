@@ -931,9 +931,8 @@
       const token = AcademyContext.captureToken();
       const clientMutationId = data.clientMutationId || createId('mutation');
       const payload = cloneValue(data.data);
-      // Only verified PC student registration opts into quota-independent server saving.
-      // Other features (especially observation drafts and sync) retain their original path.
-      const allowLocalQuotaFailure = spec.feature === 'student_profile' &&
+      // Only explicit PC student registration and deletion can proceed without a local cache.
+      const allowLocalQuotaFailure = (spec.feature === 'student_profile' || spec.feature === 'student_soft_delete') &&
         spec.persistence === 'server_source' && data.allowServerWithoutLocal === true;
       const isLocalQuotaError = error => error?.name === 'QuotaExceededError' ||
         error?.name === 'NS_ERROR_DOM_QUOTA_REACHED' || error?.code === 22 ||
@@ -970,7 +969,7 @@
           throw error;
         }
         if (allowLocalQuotaFailure && (!verified?.verified || !verified?.row)) {
-          const error = new Error('학생정보 서버 저장 결과를 확인하지 못했습니다.');
+          const error = new Error('학생정보 서버 변경 결과를 확인하지 못했습니다.');
           error.code = 'SERVER_VERIFY_FAILED';
           throw error;
         }

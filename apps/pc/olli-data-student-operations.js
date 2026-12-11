@@ -170,28 +170,47 @@ async function reactivateStudentById(studentId) {
 
 if (typeof window !== 'undefined') window.reactivateStudentById = reactivateStudentById;
 
+function capturePcStudentDeletionContext() {
+  const academyId = getOlliCurrentAcademyId();
+  const context = window.OlliStorageCore?.AcademyContext;
+  const token = context?.captureToken();
+  return () => getOlliCurrentAcademyId() === academyId && (!token || context.isTokenCurrent(token));
+}
+
+function applyConfirmedPcStudentDeletion(studentIds) {
+  const removed = new Set(studentIds.map(String));
+  const students = getAllStudents();
+  try {
+    setAllStudents(students.filter(student => !removed.has(String(student.id))), { keepVerifiedRosterInMemory: true });
+  } catch (error) {
+    console.warn('confirmed student deletion local roster save skipped:', error?.name);
+  }
+  for (const id of removed) {
+    backupAndRemoveStudentLocalData(id, students.find(student => String(student.id) === id) || null);
+    try { unmarkDeletedStudentId(id); }
+    catch (error) { console.warn('confirmed student deletion local marker cleanup skipped:', error?.name); }
+  }
+}
+
 async function deleteSelectedStudents() {
   const ids = Array.from(selectedStudentIds);
   if (!ids.length) return;
   const ok = confirm('삭제 시 통계에서 제외됩니다.\n실제 수업한 학생은 퇴원으로 처리해 주세요.');
   if (!ok) return;
-  const studentSnapshotMap = new Map(getAllStudents().map(student => [String(student.id || ''), student]));
+  const isCurrent = capturePcStudentDeletionContext();
   const successIds = [];
   const failed = [];
   for (const id of ids) {
     try {
       await deactivateStudentInSupabase(id);
+      if (!isCurrent()) return;
       successIds.push(String(id));
     } catch (err) {
+      if (!isCurrent()) return;
       failed.push({ id: String(id), message: String(err && (err.message || err) || '알 수 없는 오류') });
     }
   }
-  if (successIds.length) {
-    const successSet = new Set(successIds);
-    successIds.forEach(id => backupAndRemoveStudentLocalData(id, studentSnapshotMap.get(String(id)) || null));
-    setAllStudents(getAllStudents().filter(item => !successSet.has(String(item.id))));
-    successIds.forEach(id => unmarkDeletedStudentId(id));
-  }
+  if (successIds.length) applyConfirmedPcStudentDeletion(successIds);
   if (failed.length) {
     alert(`학생 삭제 서버 저장에 실패했습니다. (${failed.length}명)\n저장 진단의 student_soft_delete 오류를 확인해 주세요.\n${failed[0].message}`);
   }
@@ -219,22 +238,29 @@ async function deactivateStudentInSupabase(studentId) {
           deleted_by: deletedBy || null,
           delete_reason: 'student_deleted'
         },
-        forceCommon: true
+        forceCommon: true,
+        allowServerWithoutLocal: true,
+        recoverLocalQuota: () => window.OlliPcAttendance?.pruneVerifiedLegacyRecordCaches?.()
       });
       if (result && result.serverSaved && result.verified) return result;
       if (result && result.pending) throw new Error('학생 삭제가 서버에 반영되지 않아 재전송 대기열에 남았습니다.');
+      if (result?.error) throw result.error;
     }
     throw new Error('student_soft_delete 공통 저장 응답을 확인하지 못했습니다. 직접 Supabase PATCH fallback은 사용하지 않습니다.');
   } catch (err) {
     if (typeof recordOlliStorageIssue === 'function') {
-      recordOlliStorageIssue({
-        feature: 'student_soft_delete',
-        resource: 'students',
-        operation: 'soft_delete',
-        academy_id: academyId || null,
-        student_id: id,
-        message: err.message || err
-      });
+      try {
+        recordOlliStorageIssue({
+          feature: 'student_soft_delete',
+          resource: 'students',
+          operation: 'soft_delete',
+          academy_id: academyId || null,
+          student_id: id,
+          message: err.message || err
+        });
+      } catch (diagnosticsError) {
+        console.warn('student soft delete diagnostics save skipped:', diagnosticsError?.name);
+      }
     }
     console.warn('student soft delete failed:', err.message || err);
     throw err;
@@ -244,16 +270,17 @@ async function deactivateStudentInSupabase(studentId) {
 async function deleteStudentById(studentId) {
   const student = findStudentById(studentId);
   if (!student) return;
+  const isCurrent = capturePcStudentDeletionContext();
   try {
     await deactivateStudentInSupabase(studentId);
   } catch (err) {
+    if (!isCurrent()) return;
     alert(`학생 삭제 서버 저장에 실패했습니다.\n명단에서 숨기지 않고 그대로 유지합니다.\n저장 진단의 student_soft_delete 오류를 확인해 주세요.\n${String(err && (err.message || err) || '')}`);
     closeStudentActionMenu();
     return;
   }
-  setAllStudents(getAllStudents().filter(item => String(item.id) !== String(studentId)));
-  unmarkDeletedStudentId(studentId);
-  backupAndRemoveStudentLocalData(studentId, student);
+  if (!isCurrent()) return;
+  applyConfirmedPcStudentDeletion([studentId]);
   if (currentMemoStudent && currentMemoStudent.id === studentId) {
     currentMemoStudent = null;
     document.getElementById('studentMemoScreen').style.display = 'none';

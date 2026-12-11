@@ -145,3 +145,52 @@ test('refresh returns the server roster to the UI when only the disk write fails
  assert.deepEqual(out,{changed:true,localSaved:false});
  assert.equal(memory[0].id,payload.id);
 });
+
+test('student soft delete opts into the same verified server path when local storage is full',async()=>{
+ const x=build({feature:'student_soft_delete',preFails:true,postFails:true});
+ const r=await x.run();
+ assert.equal(r.serverSaved,true);
+ assert.equal(r.verified,true);
+ assert.equal(r.localSaved,false);
+ assert.equal(x.count.remote,1);
+ assert.equal(x.count.queue,0);
+ const defaultPath=build({feature:'student_soft_delete',preFails:true,optIn:false});
+ await assert.rejects(defaultPath.run(), {name:'QuotaExceededError'});
+ assert.equal(defaultPath.count.remote,0);
+});
+
+test('an unverified server deletion keeps the open roster and does not write a local backup',async()=>{
+ const begin=operations.indexOf('async function deleteStudentById(');
+ const end=operations.indexOf('\nasync function confirmDeleteSelectedStudent(',begin);
+ const events=[];
+ let verified=false;
+ const student={id:'test-student'};
+ const ctx={
+  findStudentById:()=>student,capturePcStudentDeletionContext:()=>()=>true,
+  async deactivateStudentInSupabase(){events.push('server');if(!verified)throw Error('rejected');},
+  applyConfirmedPcStudentDeletion:ids=>events.push(['roster',ids]),
+  alert:()=>events.push('failed'),closeStudentActionMenu(){},
+  currentMemoStudent:null,selectedStudentIds:new Set(),updateRecordHeaderUI(){},
+  async loadRecords(){events.push('refresh');},document:{getElementById:()=>null}
+ };
+ const run=new Function(...Object.keys(ctx),operations.slice(begin,end)+';return deleteStudentById;')(...Object.values(ctx));
+ await run(student.id);
+ assert.deepEqual(events,['server','failed']);
+ events.length=0;
+ verified=true;
+ await run(student.id);
+ assert.deepEqual(events,['server',['roster',[student.id]],'refresh']);
+});
+
+test('a failed local backup preserves original student notes',()=>{
+ const foundation=read('apps/pc/olli-data-foundation.js');
+ const begin=foundation.indexOf('function backupAndRemoveStudentLocalData(');
+ const end=foundation.indexOf('\nconst RISK_NOTIFICATIONS_KEY',begin);
+ const removed=[];
+ const run=new Function('ELEMENTARY_MEMO_PREFIX','ELEMENTARY_ANALYSIS_PREFIX','KINDER_MEMO_PREFIX','getOlliCurrentAcademyId',
+  'readRawLocalValue','getDeletedStudentBackupKey','localStorage','console',foundation.slice(begin,end)+';return backupAndRemoveStudentLocalData;'
+ )('memo:','analysis:','kinder:',()=> 'academy',()=> 'unsynced-note',()=> 'backup',
+   {setItem(){throw quota();},removeItem:k=>removed.push(k)},{warn(){}});
+ assert.equal(run('student'),null);
+ assert.deepEqual(removed,[]);
+});

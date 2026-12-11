@@ -490,6 +490,7 @@ function backupAndRemoveStudentLocalData(studentId, studentSnapshot = null) {
     localStorage.setItem(getDeletedStudentBackupKey(id), JSON.stringify(backup));
   } catch (err) {
     console.warn('deleted student local backup save skipped:', err);
+    return null;
   }
   Object.values(keys).forEach(key => {
     try { localStorage.removeItem(key); } catch (_) {}

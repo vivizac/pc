@@ -169,11 +169,17 @@
         return JSON.stringify([table,id,String(item?.content || '')]);
       };
       const serverRows = new Set([...data.feedbacks,...data.summaries].map(rowKey).filter(Boolean));
-      const oldRows = [...previous.data.feedbacks,...previous.data.summaries];
-      if (!oldRows.every(item => rowKey(item) && serverRows.has(rowKey(item)))) return false;
+      const keepUnverified = (item) => !serverRows.has(rowKey(item));
+      const feedbacks = previous.data.feedbacks.filter(keepUnverified);
+      const summaries = previous.data.summaries.filter(keepUnverified);
+      if (feedbacks.length === previous.data.feedbacks.length && summaries.length === previous.data.summaries.length) return false;
       if (getRecordCacheScope() !== expectedScope || localStorage.getItem(key) !== raw) return false;
-      localStorage.removeItem(key);
-      return localStorage.getItem(key) === null;
+      if (!feedbacks.length && !summaries.length) {
+        localStorage.removeItem(key);
+      } else {
+        localStorage.setItem(key, JSON.stringify({ ...previous, data: { ...previous.data, feedbacks, summaries } }));
+      }
+      return true;
     } catch (_) { return false; }
   }
 
@@ -224,7 +230,7 @@
         legacyArchiveCheckAt.set(key, now);
         checked++;
         try {
-          const fresh = await loadAttendanceStudentFeedbackSheetItems(student);
+          const fresh = await loadAttendanceStudentFeedbackSheetItems(student, { archiveVerification: true });
           if (scope !== getRecordCacheScope()) break;
           if (removeVerifiedLegacyRecordCache(id, fresh, scope)) removed++;
         } catch (_) { /* Incomplete or unauthorized reads must not delete anything. */ }

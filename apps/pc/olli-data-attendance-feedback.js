@@ -126,13 +126,13 @@ async function loadAttendanceFeedbackRowsSecure(table, student, limit = 80) {
   return core.ServerAdapter.read(spec, { academyId, studentId, student_name: studentName }, { limit });
 }
 
-async function loadAttendanceStudentFeedbackSheetItems(student) {
+async function loadAttendanceStudentFeedbackSheetItems(student, { archiveVerification = false } = {}) {
   if (!student) return { feedbacks: [], summaries: [] };
   if (!isSupabaseConfigured()) throw new Error('Supabase 연결을 확인해 주세요.');
   const requests = [
-    { table: 'feedbacks', type: 'feedbacks', promise: loadAttendanceFeedbackRowsSecure('feedbacks', student, 80) },
-    { table: 'fail_feedbacks', type: 'feedbacks', promise: loadAttendanceFeedbackRowsSecure('fail_feedbacks', student, 80) },
-    { table: 'summary_feedbacks', type: 'summaries', promise: loadAttendanceFeedbackRowsSecure('summary_feedbacks', student, 50) }
+    { table: 'feedbacks', type: 'feedbacks', promise: loadAttendanceFeedbackRowsSecure('feedbacks', student, archiveVerification ? 500 : 80) },
+    { table: 'fail_feedbacks', type: 'feedbacks', promise: loadAttendanceFeedbackRowsSecure('fail_feedbacks', student, archiveVerification ? 500 : 80) },
+    { table: 'summary_feedbacks', type: 'summaries', promise: loadAttendanceFeedbackRowsSecure('summary_feedbacks', student, archiveVerification ? 500 : 50) }
   ];
   const settled = await Promise.allSettled(requests.map(item => item.promise));
   const feedbacks = [];
