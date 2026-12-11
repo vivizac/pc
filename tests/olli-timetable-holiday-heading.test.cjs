@@ -8,9 +8,9 @@ const start = source.indexOf('    dates.forEach((date, index) => {', source.inde
 const end = source.indexOf('    rows.forEach(', start);
 assert.ok(start >= 0 && end > start, 'weekly date heading renderer');
 
-function renderHeader(info, { owner = false, saturday = false } = {}) {
+function renderHeader(info, { owner = false, saturday = false, date = new Date(2027, 1, 9) } = {}) {
   const dates = [];
-  dates[saturday ? 5 : 0] = new Date(2027, 1, 9);
+  dates[saturday ? 5 : 0] = date;
   const context = {
     dates,
     DAYS: ['월', '화', '수', '목', '금', '토'],
@@ -55,5 +55,16 @@ test('confirmed names share the date span in all header variants', () => {
       assert.match(substitute, /<span class="olliTtDayDate">2월 9일 설날\(대체공휴일\)<\/span>/);
       assert.match(substitute, /data-tt-make-normal="0"/);
     }
+  }
+});
+
+test('New Year and Christmas display familiar names on the date line', () => {
+  for (const [name, date, label] of [
+    ['1월 1일', new Date(2027, 0, 1), '1월 1일 신정'],
+    ['기독탄신일', new Date(2027, 11, 25), '12월 25일 크리스마스'],
+    ['대체공휴일(기독탄신일)', new Date(2027, 11, 27), '12월 27일 크리스마스(대체공휴일)']
+  ]) {
+    const html = renderHeader({ default_holiday: true, is_holiday: true, name }, { date });
+    assert.ok(html.includes(`<span class="olliTtDayDate">${label}</span>`));
   }
 });
