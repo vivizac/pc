@@ -1692,23 +1692,18 @@
       const toggle = defaultHoliday
         ? `<button type="button" class="olliTtNormalClassBtn${holiday ? '' : ' active'}" data-tt-normal-class-date="${dateKey(date)}" data-tt-make-normal="${holiday ? '1' : '0'}">${holiday ? '정상수업' : '공휴일'}</button>`
         : '';
-      // Display only: confirmed closure and academy override semantics stay unchanged.
-      const certainty = info?.holiday_certainty || (defaultHoliday ? 'confirmed' : 'unknown');
-      const holidayLabel = certainty === 'confirmed'
-        ? `<small class="olliTtHolidayCertainty" title="공식 공휴일 확정">확정 · ${esc(info?.name || '공휴일')}</small>`
-        : certainty === 'estimated'
-          ? `<small class="olliTtHolidayCertainty" title="예상 공휴일 · 정상수업 유지">예상 · ${esc(info?.estimated_holiday_name || '공휴일')}</small>`
-          : date.getFullYear() > new Date().getFullYear()
-            ? '<small class="olliTtHolidayCertainty" title="공휴일 확인 자료 없음 · 휴원 확정 아님">공휴일 미확인</small>'
-            : '';
+      const confirmedName = defaultHoliday ? holidayName(date) : '';
+      const substitute = confirmedName.match(/^대체공휴일\s*\((.+)\)$/);
+      const displayName = substitute ? `${substitute[1]}(대체공휴일)` : confirmedName;
       const dayText = `${DAYS[index]}요일`;
       const dateText = `${date.getMonth() + 1}월 ${date.getDate()}일${isToday(date) ? ' · 오늘' : ''}`;
+      const dateHeading = `<span class="olliTtDayDate">${esc(displayName ? `${dateText} ${displayName}` : dateText)}</span>`;
       const dayHeading = index === 5
         ? `<button type="button" class="olliTtSaturdayToggle" data-tt-saturday-toggle aria-expanded="${state.saturdayCollapsed ? 'false' : 'true'}" aria-label="${state.saturdayCollapsed ? '토요일 펼치기' : '토요일 접기'}">${state.saturdayCollapsed
           ? '<svg class="olliTtPickupToggleIcon" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 12.5 10 7.5l5 5" /></svg>'
           : '<svg class="olliTtPickupToggleIcon" viewBox="0 0 20 20" aria-hidden="true"><path d="m5 7.5 5 5 5-5" /></svg>'}<strong>${dayText}</strong></button>`
         : `<strong>${dayText}</strong>`;
-      grid += `<div class="olliTtDay ${index === 5 ? 'olliTtSaturdayDay ' : ''}${isToday(date) ? 'today ' : ''}${holiday ? 'holiday' : ''}"${holidayName(date) ? ` title="${esc(holidayName(date))}"` : ''}>${canSetTeacherWorkDay() && index !== 5 ? `<button type="button" class="olliTtWorkDayHeader" data-tt-work-day="${dateKey(date)}" aria-label="${dateText} 선생님 출근 설정">${dayHeading}<span>${dateText}</span></button>` : dayHeading + (canSetTeacherWorkDay() ? `<button type="button" class="olliTtWorkDayHeader" data-tt-work-day="${dateKey(date)}" aria-label="${dateText} 선생님 출근 설정"><span>${dateText}</span></button>` : `<span>${dateText}</span>`)}${holidayLabel}${toggle}</div>`;
+      grid += `<div class="olliTtDay ${index === 5 ? 'olliTtSaturdayDay ' : ''}${isToday(date) ? 'today ' : ''}${holiday ? 'holiday' : ''}"${displayName ? ` title="${esc(displayName)}"` : ''}>${canSetTeacherWorkDay() && index !== 5 ? `<button type="button" class="olliTtWorkDayHeader" data-tt-work-day="${dateKey(date)}" aria-label="${dateText} 선생님 출근 설정">${dayHeading}${dateHeading}</button>` : dayHeading + (canSetTeacherWorkDay() ? `<button type="button" class="olliTtWorkDayHeader" data-tt-work-day="${dateKey(date)}" aria-label="${dateText} 선생님 출근 설정">${dateHeading}</button>` : dateHeading)}${toggle}</div>`;
     });
     rows.forEach((row) => {
       if (halfHour) {

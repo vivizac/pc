@@ -173,6 +173,7 @@
 }
 #recordRoomScreen .olliTtDay strong { color: #424a56; font-size: calc(13px * var(--olli-text-scale)); font-weight: 820; }
 #recordRoomScreen .olliTtDay span { margin-top: 4px; color: #9aa1aa; font-size: calc(10px * var(--olli-text-scale)); font-weight: 650; }
+#recordRoomScreen .olliTtDay .olliTtDayDate { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #recordRoomScreen .olliTtDay.today { background: #edf6ff; }
 #recordRoomScreen .olliTtDay.today strong,
 #recordRoomScreen .olliTtDay.today span { color: #0A73DC; }
