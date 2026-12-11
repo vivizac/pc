@@ -656,7 +656,7 @@ async function postStudentWithColumnFallback(student, options = {}) {
     studentId,
     forceCommon: true,
     data: payload,
-    ...(options.registrationSaveStatus ? { allowServerWithoutLocal: true } : {}),
+    ...(options.registrationSaveStatus ? { allowServerWithoutLocal: true, recoverLocalQuota: options.recoverLocalQuota } : {}),
     serverOptions: { operation: 'upsert' }
   });
   if (options.registrationSaveStatus) {
@@ -878,7 +878,23 @@ async function ensureStudentSavedToSupabase(student, options = {}) {
   }, student.type || 'elementary');
 
   safeStudent.__olli_feedback_teacher_changed = student.__olli_feedback_teacher_changed === true;
-  const rows = await postStudentWithColumnFallback(safeStudent, options);
+  let quotaRecovery;
+  const recoverLocalQuota = () => {
+    if (!quotaRecovery) {
+      quotaRecovery = Promise.resolve().then(() => window.OlliPcAttendance?.pruneVerifiedLegacyRecordCaches?.()).catch(() => 0);
+    }
+    return quotaRecovery;
+  };
+  const registrationStatus = options.registrationSaveStatus;
+  const academyContext = registrationStatus ? window.OlliStorageCore?.AcademyContext : null;
+  const token = academyContext?.captureToken();
+  const registrationContextCurrent = () => token
+    ? academyContext.isTokenCurrent(token) && token.academyId === academyId
+    : getOlliCurrentAcademyId() === academyId;
+  const rows = await postStudentWithColumnFallback(safeStudent, registrationStatus ? { ...options, recoverLocalQuota } : options);
+  if (registrationStatus && !registrationContextCurrent()) {
+    throw new Error('학원 전환으로 이전 학원 학생을 현재 화면에 반영하지 않습니다.');
+  }
   const savedRow = Array.isArray(rows) && rows.length ? rows[0] : null;
   if (safeStudent.__olli_feedback_teacher_changed && String(savedRow?.feedback_teacher || '').trim() !== String(safeStudent.feedback_teacher || '').trim()) {
     throw new Error('피드백 담임 서버 저장 결과가 일치하지 않습니다.');
@@ -890,13 +906,24 @@ async function ensureStudentSavedToSupabase(student, options = {}) {
   if (!options.registrationSaveStatus) {
     await saveStudent(savedStudent, { skipRemote: true });
   } else {
+    const writeVerifiedRoster = () => saveStudent(savedStudent, { skipRemote: true, keepVerifiedRosterInMemory: true });
     try {
-      await saveStudent(savedStudent, { skipRemote: true });
+      await writeVerifiedRoster();
     } catch (error) {
-      // The verified server row must not be reported as a failed registration
-      // because the device's student-list cache could not be updated.
-      options.registrationSaveStatus.localSaved = false;
-      options.registrationSaveStatus.localError = error;
+      let localError = error;
+      if (isStudentRosterQuotaError(error) && await recoverLocalQuota()
+          && registrationContextCurrent()) {
+        try {
+          await writeVerifiedRoster();
+          localError = null;
+        } catch (retryError) {
+          localError = retryError;
+        }
+      }
+      if (localError) {
+        registrationStatus.localSaved = false;
+        registrationStatus.localError = localError;
+      }
     }
   }
   return savedStudent;
@@ -974,11 +1001,19 @@ async function loadStudentsFromSupabase(options = {}) {
 
     if (!requestIsCurrent()) return { changed: false, stale: true };
     const nextStudents = Array.from(byId.values()).filter(s => s.academy_id === academyId).sort((a,b) => a.name.localeCompare(b.name, 'ko'));
-    if (JSON.stringify(nextStudents) !== JSON.stringify(getAllStudents({ includeStatOnly: true }))) setAllStudents(nextStudents, { replaceStatOnly: true });
+    let localSaved = true;
+    if (getVerifiedStudentRosterInMemory() || JSON.stringify(nextStudents) !== JSON.stringify(getAllStudents({ includeStatOnly: true }))) {
+      try {
+        setAllStudents(nextStudents, { replaceStatOnly: true, keepVerifiedRosterInMemory: true });
+      } catch (error) {
+        if (!isStudentRosterQuotaError(error) || !getVerifiedStudentRosterInMemory()) throw error;
+        localSaved = false;
+      }
+    }
     if (!options.skipLifecycleSync) {
       await syncOlliStudentLifecycleAfterLoad();
     }
-    return { changed: beforeSnapshot !== JSON.stringify(getAllStudents({ includeStatOnly: true })) };
+    return { changed: beforeSnapshot !== JSON.stringify(getAllStudents({ includeStatOnly: true })), localSaved };
   } catch (err) {
     if (!requestIsCurrent()) return { changed: false, stale: true };
     console.warn('students table load skipped:', err.message || err);

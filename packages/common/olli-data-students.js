@@ -147,13 +147,31 @@ function getStudentsStorageKey() {
   return academyId ? `${STUDENTS_KEY}_${academyId}` : STUDENTS_KEY;
 }
 
+let verifiedStudentRosterInMemory = null;
+
+function getVerifiedStudentRosterInMemory(storageKey = getStudentsStorageKey()) {
+  const snapshot = verifiedStudentRosterInMemory;
+  if (!snapshot) return null;
+  if (snapshot.storageKey !== storageKey || !window.OlliStorageCore?.AcademyContext?.isTokenCurrent(snapshot.token)) {
+    verifiedStudentRosterInMemory = null;
+    return null;
+  }
+  return snapshot.students;
+}
+
+function isStudentRosterQuotaError(error) {
+  return error?.name === 'QuotaExceededError' || error?.name === 'NS_ERROR_DOM_QUOTA_REACHED'
+    || error?.code === 22 || error?.code === 1014;
+}
+
 function getAllStudents(options = {}) {
   try {
     const storageKey = getStudentsStorageKey();
-    let raw = localStorage.getItem(storageKey);
+    const memoryRoster = getVerifiedStudentRosterInMemory(storageKey);
+    let raw = memoryRoster ? null : localStorage.getItem(storageKey);
 
     // 기존 단일 학원용 로컬 학생 데이터가 남아 있는 경우, 현재 학원 저장소로 1회 이동합니다.
-    if (!raw && storageKey !== STUDENTS_KEY) {
+    if (!memoryRoster && !raw && storageKey !== STUDENTS_KEY) {
       const legacyRaw = localStorage.getItem(STUDENTS_KEY);
       if (legacyRaw) {
         localStorage.setItem(storageKey, legacyRaw);
@@ -161,7 +179,7 @@ function getAllStudents(options = {}) {
       }
     }
 
-    const list = raw ? JSON.parse(raw) : [];
+    const list = memoryRoster || (raw ? JSON.parse(raw) : []);
     if (!Array.isArray(list)) return [];
 
     const academyId = getOlliCurrentAcademyId ? getOlliCurrentAcademyId() : '';
@@ -189,7 +207,19 @@ function setAllStudents(list, options = {}) {
     : getAllStudents({ includeStatOnly: true }).filter(student => student.is_stat_only === true);
   const existingIds = new Set(normalized.map(student => String(student.id || '')));
   const safeList = normalized.concat(preservedStatOnly.filter(student => !existingIds.has(String(student.id || ''))));
-  localStorage.setItem(getStudentsStorageKey(), JSON.stringify(safeList));
+  const storageKey = getStudentsStorageKey();
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(safeList));
+    verifiedStudentRosterInMemory = null;
+  } catch (error) {
+    if (options.keepVerifiedRosterInMemory && academyId && isStudentRosterQuotaError(error)) {
+      const token = window.OlliStorageCore?.AcademyContext?.captureToken();
+      if (token?.academyId === academyId) {
+        verifiedStudentRosterInMemory = { storageKey, token, students: safeList };
+      }
+    }
+    throw error;
+  }
 }
 
 function getStudentsByType(type) {
@@ -204,7 +234,7 @@ function saveStudent(student, options = {}) {
   const idx = list.findIndex(item => item.id === safeStudent.id);
   if (idx === -1) list.push(safeStudent);
   else list[idx] = safeStudent;
-  setAllStudents(list);
+  setAllStudents(list, { keepVerifiedRosterInMemory: options.keepVerifiedRosterInMemory === true });
   if (options.skipRemote) return Promise.resolve(safeStudent);
   return saveStudentToSupabase(safeStudent);
 }
