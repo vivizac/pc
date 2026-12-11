@@ -1880,6 +1880,8 @@
     // Mouse only: retain the existing native touch/pen and pickup drag behavior.
     cancelTimetableCardPress();
     state.suppressCardPressClickUntil = 0;
+    // Card settings and tags are controls, even if the pointer stays down.
+    if (event.target?.closest('.olliTtStudentMore[data-tt-entry],.olliTtStudentTag[data-tt-entry]')) return;
     const card = event.target?.closest('.olliTtStudent[data-tt-drag-kind]');
     if (!card || event.pointerType !== 'mouse' || event.button !== 0
       || state.saving || state.dialog || !state.active || state.pane !== 'schedule'
@@ -2797,9 +2799,8 @@
     dialog.originalAbsenceSelected = status === 'absent';
   }
 
-  function openRegularCardSettings(studentId, enrollmentId, clickedDate) {
-    const student = studentByAnyId(studentId) || studentById(studentId);
-    if (!student) return;
+  async function openRegularCardSettings(studentId, enrollmentId, clickedDate) {
+    const needsStudent = !(studentByAnyId(studentId) || studentById(studentId));
     const rows = currentStudentEnrollments(studentId);
     const source = enrollmentId
       ? studentEnrollments(studentId).find(item => clean(item.id) === clean(enrollmentId))
@@ -2807,13 +2808,32 @@
     const requestedDate = clean(clickedDate);
     const effectiveDate = validLifecycleDate(requestedDate)
       ? requestedDate : (source ? upcomingDateForWeekday(source.weekday) : todayKey());
-    state.dialog = {
+    const draft = {
       kind: 'regularSettings', studentId: clean(studentId),
       sourceEnrollmentId: source ? clean(source.id) : '', effectiveDate, fromTimetable:validLifecycleDate(requestedDate),
-      note: '', absenceSelected: false, originalAbsenceSelected: false
+      note: '', absenceSelected: false, originalAbsenceSelected: false, loadingStudent: needsStudent
     };
-    syncRegularCardAbsenceState(state.dialog);
-    openOverlay();
+    state.dialog = draft;
+    if (needsStudent) {
+      const academyId = currentSyncAcademyId();
+      const sessionToken = localStorage.getItem('olli_account_session_token_v1');
+      openOverlay();
+      await refreshStudentsFromServer({ skipLifecycleSync: true });
+      if (state.dialog !== draft) return;
+      if (academyId !== currentSyncAcademyId() || sessionToken !== localStorage.getItem('olli_account_session_token_v1')) {
+        closeDialog();
+        return;
+      }
+      draft.loadingStudent = false;
+      if (!(studentByAnyId(studentId) || studentById(studentId))) {
+        renderDialog();
+        return;
+      }
+    }
+
+    syncRegularCardAbsenceState(draft);
+    if (needsStudent) renderDialog();
+    else openOverlay();
     scheduledMoveRows(studentId).forEach(change => fetchCapacityWeek(change.effective_date));
   }
 
@@ -3052,7 +3072,11 @@
 
   function regularCardSettingsHtml(dialog) {
     const student = studentByAnyId(dialog.studentId) || studentById(dialog.studentId);
-    if (!student) return dialogHead('!', '학생 정보를 찾지 못했습니다.', '');
+    if (dialog.loadingStudent || !student) {
+      const title = dialog.loadingStudent ? '학생 정보를 불러오는 중입니다.' : '학생 정보를 불러오지 못했습니다.';
+      return dialogHead(dialog.loadingStudent ? '…' : '!', title, '')
+        + '<div class="olliTtDialogActions"><button type="button" class="olliTtDialogCancel" data-tt-dialog-close>닫기</button></div>';
+    }
     const division = divisionOf(student);
     const status = studentStatus(student);
     const weekReferenceDate = sessionOrderReferenceDate(dialog);
