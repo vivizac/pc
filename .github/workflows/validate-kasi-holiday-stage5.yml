@@ -3,6 +3,9 @@ on:
   pull_request:
     paths:
       - 'tests/olli-holiday-integration.test.cjs'
+      - 'tests/olli-timetable-holiday-heading.test.cjs'
+      - 'apps/pc/pc-timetable.js'
+      - 'apps/pc/pc-timetable.css'
       - 'tests/teacher-work-day.integration.test.cjs'
       - 'supabase/migrations/*_olli_kasi_holiday_*.sql'
       - 'supabase/migrations/*_olli_seed_2027_public_holidays.sql'
@@ -20,6 +23,6 @@ jobs:
           node-version: '24'
       - run: npm ci --prefix tests/tuition --ignore-scripts
       - name: Test official dates, actual scheduling RPCs and shared UI modules in disposable DB
-        run: node --test tests/olli-holiday-integration.test.cjs
+        run: node --test tests/olli-holiday-integration.test.cjs tests/olli-timetable-holiday-heading.test.cjs
       - name: Test existing payroll calculation and finalized history in disposable DB
         run: node --test tests/teacher-work-day.integration.test.cjs

@@ -1,0 +1,59 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const vm = require('node:vm');
+
+const source = readFileSync('apps/pc/pc-timetable.js', 'utf8');
+const start = source.indexOf('    dates.forEach((date, index) => {', source.indexOf('  function sectionHtml('));
+const end = source.indexOf('    rows.forEach(', start);
+assert.ok(start >= 0 && end > start, 'weekly date heading renderer');
+
+function renderHeader(info, { owner = false, saturday = false } = {}) {
+  const dates = [];
+  dates[saturday ? 5 : 0] = new Date(2027, 1, 9);
+  const context = {
+    dates,
+    DAYS: ['월', '화', '수', '목', '금', '토'],
+    state: { saturdayCollapsed: false },
+    grid: '',
+    calendarInfo: () => info,
+    holidayName: () => info?.name || '',
+    dateKey: () => '2027-02-09',
+    isToday: () => false,
+    canSetTeacherWorkDay: () => owner,
+    esc: value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;')
+  };
+  vm.runInNewContext(source.slice(start, end), context);
+  return context.grid;
+}
+
+test('ordinary and estimated dates display only the date', () => {
+  for (const info of [undefined, { holiday_certainty: 'unknown' }, {
+    holiday_certainty: 'estimated',
+    estimated_holiday_name: '설날',
+    default_holiday: false,
+    is_holiday: false
+  }]) {
+    const html = renderHeader(info);
+    assert.match(html, /<span class="olliTtDayDate">2월 9일<\/span>/);
+    assert.doesNotMatch(html, /공휴일 미확인|예상|설날/);
+  }
+});
+
+test('confirmed names share the date span in all header variants', () => {
+  for (const owner of [false, true]) {
+    for (const saturday of [false, true]) {
+      const holiday = { default_holiday: true, is_holiday: true, name: '설날' };
+      const normal = renderHeader(holiday, { owner, saturday });
+      assert.match(normal, /<span class="olliTtDayDate">2월 9일 설날<\/span>/);
+      assert.doesNotMatch(normal, /확정/);
+      const substitute = renderHeader({
+        ...holiday,
+        is_holiday: false,
+        name: '대체공휴일(설날)'
+      }, { owner, saturday });
+      assert.match(substitute, /<span class="olliTtDayDate">2월 9일 설날\(대체공휴일\)<\/span>/);
+      assert.match(substitute, /data-tt-make-normal="0"/);
+    }
+  }
+});
