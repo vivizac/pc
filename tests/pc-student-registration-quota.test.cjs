@@ -10,7 +10,7 @@ const modal=read('apps/pc/olli-record-memo-storage.js');
 const quota=()=>Object.assign(new Error('Failed to execute setItem: exceeded the quota'),{name:'QuotaExceededError'});
 const identity={academyId:'academy-a',studentId:'student-a'};
 const payload={id:'student-a',academy_id:'academy-a',name:'test',lesson_day:'',lesson_time:''};
-function build({preFails=false,postFails=false,remoteFails=false,queueFails=false,cleanupFails=false,verificationFails=false,stale=false,feature='student_profile',optIn=true}={}) {
+function build({preFails=false,postFails=false,remoteFails=false,queueFails=false,cleanupFails=false,recoverLocalQuota,verificationFails=false,stale=false,feature='student_profile',optIn=true}={}) {
   const begin=core.indexOf('    async function save(feature, input) {');
   const end=core.indexOf('\n    function load(feature, input)',begin);
   assert.ok(begin>=0 && end>begin);
@@ -24,7 +24,7 @@ function build({preFails=false,postFails=false,remoteFails=false,queueFails=fals
     {write:async()=>{count.remote++;if(remoteFails)throw new Error('offline');return [payload];},verifyReturnedRow:()=>{if(verificationFails)throw new Error('mismatched row');return {verified:true,row:payload};}},
     ()=>{if(cleanupFails)throw quota();},{enqueue(){count.queue++;if(queueFails)throw quota();}},
     {record(){if(queueFails)throw quota();}},()=> 'NETWORK_OFFLINE',()=> 'now');
-  return {count,run:()=>save(feature,{forceCommon:true,allowServerWithoutLocal:optIn,data:payload})};
+  return {count,run:()=>save(feature,{forceCommon:true,allowServerWithoutLocal:optIn,recoverLocalQuota,data:payload})};
 }
 test('student saves remotely even when both local writes exceed quota, with no retry queue',async()=>{
  const x=build({preFails:true,postFails:true});const r=await x.run();
@@ -58,9 +58,9 @@ test('server-confirmed registration survives student-list quota failure',async()
  const begin=operations.indexOf('async function ensureStudentSavedToSupabase(');
  const end=operations.indexOf('\nasync function loadStudentRowsFromSecureServer(',begin);
  assert.ok(begin>=0 && end>begin);
- const ensure=new Function('requireOlliAcademyId','normalizeStudentObject','uid','postStudentWithColumnFallback','supabaseRowToStudent','mergeStudentInfoPreservingLocal','saveStudent',
+ const ensure=new Function('requireOlliAcademyId','normalizeStudentObject','uid','postStudentWithColumnFallback','supabaseRowToStudent','mergeStudentInfoPreservingLocal','saveStudent','window','getOlliCurrentAcademyId','isStudentRosterQuotaError',
  operations.slice(begin,end)+'\nreturn ensureStudentSavedToSupabase;')(
- ()=>identity.academyId,x=>x,()=>identity.studentId,async(s,o)=>{o.registrationSaveStatus.serverSaved=true;o.registrationSaveStatus.localSaved=true;return [s];},x=>x,(x,y)=>({...x,...y}),async()=>{throw quota();});
+ ()=>identity.academyId,x=>x,()=>identity.studentId,async(s,o)=>{o.registrationSaveStatus.serverSaved=true;o.registrationSaveStatus.localSaved=true;return [s];},x=>x,(x,y)=>({...x,...y}),async()=>{throw quota();},{},()=>identity.academyId,e=>e.name==='QuotaExceededError');
  const status={};const r=await ensure(payload,{registrationSaveStatus:status});
  assert.equal(r.id,payload.id);assert.equal(status.serverSaved,true);assert.equal(status.localSaved,false);
 });
@@ -81,4 +81,67 @@ test('registration alerts separate server and device status and reuse student id
  assert.match(modal,/previouslyRegistered\?\.id \|\| previousAttempt\?\.id \|\| uid\(\)/);
  assert.match(modal,/if \(pcStudentRegistrationInFlight\) return;/);
  assert.match(modal,/ensureStudentSavedToSupabase\(newStudent, \{ registrationSaveStatus \}\)/);
+});
+
+test('verified profile cache retries after verified cleanup without redoing the server write',async()=>{
+ let attempts=0;
+ const x=build({preFails:true,postFails:true,recoverLocalQuota:async()=>{attempts++;return 1;}});
+ const r=await x.run();
+ assert.equal(attempts,1);
+ assert.equal(r.localSaved,true);
+ assert.equal(r.localSaveError,null);
+ assert.equal(x.count.local,3);
+ assert.equal(x.count.remote,1);
+ assert.equal(x.count.queue,0);
+});
+
+test('verified roster survives quota in the current academy and is repaired by a later write',()=>{
+ const source=read('packages/common/olli-data-students.js');
+ const begin=source.indexOf('function getStudentsStorageKey(');
+ const end=source.indexOf('function getStudentStatus(',begin);
+ assert.ok(begin>=0&&end>begin);
+ let academyId='academy-a',version=1,full=true;
+ const disk=new Map([['students_academy-a',JSON.stringify([{id:'previous',academy_id:'academy-a',type:'kinder'}])]]);
+ const localStorage={getItem:key=>disk.get(key)??null,setItem(key,value){if(full)throw quota();disk.set(key,value);}};
+ const context={captureToken:()=>({academyId,contextVersion:version}),
+  isTokenCurrent:t=>t.academyId===academyId&&t.contextVersion===version};
+ const roster=new Function('STUDENTS_KEY','window','localStorage','getOlliCurrentAcademyId','normalizeStudentObject','isOlliSoftDeletedRow','unmarkDeletedStudentId',
+  source.slice(begin,end)+';return {getAllStudents,setAllStudents,saveStudent,findStudentById,getVerifiedStudentRosterInMemory};'
+ )('students',{OlliStorageCore:{AcademyContext:context}},localStorage,()=>academyId,x=>x,()=>false,()=>{});
+ const registered={...payload,type:'kinder'};
+ assert.throws(()=>roster.saveStudent(registered,{skipRemote:true,keepVerifiedRosterInMemory:true}),{name:'QuotaExceededError'});
+ assert.equal(roster.findStudentById(payload.id).id,payload.id);
+ assert.equal(JSON.parse(disk.get('students_academy-a')).length,1);
+ assert.throws(()=>roster.setAllStudents([{...registered,id:'unverified'}]),{name:'QuotaExceededError'});
+ assert.equal(roster.findStudentById('unverified'),null);
+ full=false;
+ roster.setAllStudents(roster.getAllStudents(),{keepVerifiedRosterInMemory:true});
+ assert.equal(roster.getVerifiedStudentRosterInMemory(),null);
+ assert.equal(JSON.parse(disk.get('students_academy-a')).length,2);
+ full=true;
+ assert.throws(()=>roster.setAllStudents([{...registered,id:'later'}],{keepVerifiedRosterInMemory:true}),{name:'QuotaExceededError'});
+ academyId='academy-b';version++;
+ assert.deepEqual(roster.getAllStudents(),[]);
+ academyId='academy-a';version++;
+ assert.equal(roster.findStudentById('later'),null);
+});
+
+test('refresh returns the server roster to the UI when only the disk write fails',async()=>{
+ const begin=operations.indexOf('async function loadStudentsFromSupabase(');
+ const end=operations.indexOf('let olliStudentSyncInFlight',begin);
+ const ctx={
+  isSupabaseConfigured:()=>true,getOlliCurrentAcademyId:()=>identity.academyId,
+  getAllStudents:()=>memory||[],window:{},flushPendingStudentStatuses:async()=>{},
+  loadStudentRowsFromSecureServer:async()=>[{...payload,type:'kinder'}],
+  getPendingStudentStatusMap:()=>({}),isOlliSoftDeletedRow:()=>false,supabaseRowToStudent:x=>x,
+  getStudentStatus:()=> 'active',unmarkDeletedStudentId:()=>{},mergeStudentInfoPreservingLocal:(_l,r)=>r,
+  getVerifiedStudentRosterInMemory:()=>memory,
+  setAllStudents:(list,opts)=>{assert.equal(opts.keepVerifiedRosterInMemory,true);memory=list;throw quota();},
+  isStudentRosterQuotaError:e=>e.name==='QuotaExceededError'
+ };
+ let memory=null;
+ const run=new Function(...Object.keys(ctx),operations.slice(begin,end)+';return loadStudentsFromSupabase;')(...Object.values(ctx));
+ const out=await run({skipLifecycleSync:true});
+ assert.deepEqual(out,{changed:true,localSaved:false});
+ assert.equal(memory[0].id,payload.id);
 });

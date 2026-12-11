@@ -985,19 +985,31 @@
           const syncedPayload = (spec.verification && spec.verification.mode === 'custom_returned_row' && verified && verified.row && payload && typeof payload === 'object' && !Array.isArray(payload))
             ? Object.assign({}, payload, verified.row)
             : payload;
+          const writeSyncedCache = () => LocalStore.write(feature, identity, syncedPayload, {
+            clientMutationId,
+            syncStatus: 'synced',
+            lastSyncedAt: nowIso(),
+            retryCount: 0,
+            localUpdatedAt: localEnvelope && localEnvelope.local_updated_at
+          });
           try {
-            LocalStore.write(feature, identity, syncedPayload, {
-              clientMutationId,
-              syncStatus: 'synced',
-              lastSyncedAt: nowIso(),
-              retryCount: 0,
-              localUpdatedAt: localEnvelope && localEnvelope.local_updated_at
-            });
+            writeSyncedCache();
             localSaved = true;
             localSaveError = null;
           } catch (error) {
             if (!allowLocalQuotaFailure) throw error;
             localSaveError = error;
+            if (isLocalQuotaError(error) && typeof data.recoverLocalQuota === 'function') {
+              try {
+                if (await data.recoverLocalQuota() && AcademyContext.isTokenCurrent(token)) {
+                  writeSyncedCache();
+                  localSaved = true;
+                  localSaveError = null;
+                }
+              } catch (retryError) {
+                localSaveError = retryError;
+              }
+            }
           }
         }
         return {
