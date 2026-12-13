@@ -139,17 +139,31 @@ grant select on table public.olli_student_growth_observations to service_role;
 -- Mon-Sun containing the adjusted anniversary. Elementary uses its target month.
 -- Subtract each unique applied pause month from start through return's prior month.
 -- Same-month pause/return subtracts zero; only recorded lifecycle data counts.
+-- Private singleton policy: only this setting determines the initial week.
+-- Set activation date to actual feature launch if migration precedes rollout.
+-- No client grants; policy edits require a reviewed database migration.
+create table private.olli_growth_observation_policy (
+  singleton boolean primary key default true check (singleton),
+  first_kinder_week_offset integer not null default 3 check (first_kinder_week_offset between 2 and 4),
+  activated_on date not null default ((now() at time zone 'Asia/Seoul')::date) check (isfinite(activated_on))
+);
+alter table private.olli_growth_observation_policy enable row level security;
+revoke all on table private.olli_growth_observation_policy from public,anon,authenticated,service_role;
+insert into private.olli_growth_observation_policy(singleton) values (true);
+comment on table private.olli_growth_observation_policy is
+  'Single server configuration: first_kinder_week_offset 3 means days 22-28 inclusive; 2 or 4 moves it by one week. activated_on excludes pre-feature overdue windows.';
+
 create function private.olli_growth_observation_schedule_v1(
   p_enrolled_at date,p_division text,p_pause_months date[]
 ) returns table(milestone_months integer,due_date date,window_start date,window_end date,pause_month_count integer)
-language sql immutable set search_path = ''
+language sql stable set search_path = ''
 as $$
 with milestones(m) as (values (1),(6),(12),(24),(36)),
 candidates as (
   select m,g.n,case when p_division='kinder' and m=1
-    then (p_enrolled_at+21+make_interval(months=>g.n))::date
+    then (p_enrolled_at+(7 * cfg.first_kinder_week_offset)+make_interval(months=>g.n))::date
     else (p_enrolled_at+make_interval(months=>m+g.n))::date end as d
-  from milestones cross join lateral generate_series(0,cardinality(coalesce(p_pause_months,array[]::date[]))) g(n)
+  from milestones cross join private.olli_growth_observation_policy cfg cross join lateral generate_series(0,cardinality(coalesce(p_pause_months,array[]::date[]))) g(n)
 ),
 resolved as (
   select distinct on (c.m) c.m,c.d,c.n from candidates c
@@ -201,9 +215,70 @@ months as (
 )
 select jsonb_build_object('months',coalesce((select jsonb_agg(d order by d) from months),'[]'::jsonb),
   'unclosed',exists(select 1 from intervals where ends is null),
+  'missing_start',exists(select 1 from events e where e.expected_status='paused' and e.target_status<>'paused' and e.expected_paused_at is null and not exists(select 1 from events p where p.target_status='paused' and (p.effective_date,p.applied_at,p.id)<(e.effective_date,e.applied_at,e.id) and not exists(select 1 from events n where n.target_status<>'paused' and (n.effective_date,n.applied_at,n.id)>(p.effective_date,p.applied_at,p.id) and (n.effective_date,n.applied_at,n.id)<(e.effective_date,e.applied_at,e.id)))),
   'history_basis','recorded_lifecycle_only')
 $$;
 revoke all on function private.olli_growth_observation_pause_months(uuid,uuid,date,date)
+  from public,anon,authenticated,service_role;
+
+-- Derived queue, not a fabricated observation or a write on read.
+-- Only elapsed windows on/after rollout, missing completion; existing drafts
+-- remain untouched. No overdue item is ever selected as an automatic popup.
+create function private.olli_growth_observation_pending_v1(
+  p_student public.students,p_ref date,p_pause_months date[]
+) returns jsonb
+language sql stable set search_path = ''
+as $$
+select coalesce(jsonb_agg(jsonb_build_object(
+  'milestone_months',q.milestone_months,'due_date',q.due_date,
+  'window_end',q.window_end,'status','carryover_pending',
+  'has_draft',coalesce(o.status='draft',false))
+  order by q.milestone_months),'[]'::jsonb)
+from private.olli_growth_observation_schedule_v1(p_student.enrolled_at,p_student.division,p_pause_months) q
+cross join private.olli_growth_observation_policy cfg
+left join lateral (
+  select r.status from public.olli_student_growth_observations r
+  where r.academy_id=p_student.academy_id and r.student_id=p_student.id
+    and r.milestone_months=q.milestone_months
+  order by r.revision desc limit 1
+) o on true
+where q.window_end>=cfg.activated_on and q.window_end<p_ref
+  and o.status is distinct from 'completed'
+$$;
+revoke all on function private.olli_growth_observation_pending_v1(public.students,date,date[])
+  from public,anon,authenticated,service_role;
+
+-- Read-only per-student queue/status for list and eligibility. No inference
+-- that an empty lifecycle history proves no pause occurred.
+create function private.olli_growth_observation_queue_v1(
+  p_student public.students,p_today date,p_ref date
+) returns jsonb
+language plpgsql stable set search_path = ''
+as $$
+declare
+  v_history jsonb;
+  v_pauses date[];
+begin
+  if p_student.status is distinct from 'active' or p_student.enrolled_at is null
+     or not isfinite(p_student.enrolled_at) or p_student.enrolled_at>p_today
+     or p_student.division not in ('kinder','elementary') then
+    return jsonb_build_object('pending', '[]'::jsonb,'review_required',false);
+  end if;
+  v_history:=private.olli_growth_observation_pause_months(
+    p_student.academy_id,p_student.id,p_student.enrolled_at,p_today);
+  if coalesce((v_history->>'unclosed')::boolean,false)
+     or coalesce((v_history->>'missing_start')::boolean,false)
+     or p_student.paused_at is not null then
+    return jsonb_build_object('pending','[]'::jsonb,'review_required',true,
+      'review_code','PAUSE_HISTORY_INCOMPLETE','history_basis','recorded_lifecycle_only');
+  end if;
+  select coalesce(array_agg(x.value::date),array[]::date[]) into v_pauses
+    from jsonb_array_elements_text(v_history->'months') x(value);
+  return jsonb_build_object('pending',private.olli_growth_observation_pending_v1(p_student,p_ref,v_pauses),
+    'review_required',false,'history_basis','recorded_lifecycle_only');
+end;
+$$;
+revoke all on function private.olli_growth_observation_queue_v1(public.students,date,date)
   from public,anon,authenticated,service_role;
 
 -- Invoked after the existing gateway's session and academy/student checks.
@@ -219,6 +294,8 @@ declare
   v_pauses date[];
   v_ref date;
   v_match record;
+  v_pending jsonb;
+  v_activation date;
 begin
   if p_flow is distinct from 'create' or p_session_kind is distinct from 'regular'
      or p_feedback_type is null or p_feedback_type not in ('class','growth') then
@@ -252,23 +329,36 @@ begin
   end if;
   v_history:=private.olli_growth_observation_pause_months(
     p_student.academy_id,p_student.id,p_student.enrolled_at,p_today);
-  if (v_history->>'unclosed')::boolean then
-    return jsonb_build_object('ok',false,'code','PAUSE_HISTORY_INCOMPLETE');
+  if coalesce((v_history->>'unclosed')::boolean,false)
+     or coalesce((v_history->>'missing_start')::boolean,false)
+     or p_student.paused_at is not null then
+    return jsonb_build_object('ok',true,'eligible',false,'code','PAUSE_HISTORY_INCOMPLETE',
+      'review_required',true,'allow_feedback',true,'pending','[]'::jsonb,
+      'history_basis','recorded_lifecycle_only');
   end if;
   select coalesce(array_agg(x.value::date),array[]::date[]) into v_pauses
     from jsonb_array_elements_text(v_history->'months') x(value);
+  select activated_on into v_activation from private.olli_growth_observation_policy where singleton;
+  if v_activation is null then
+    return jsonb_build_object('ok',false,'code','OBSERVATION_POLICY_MISSING');
+  end if;
+  v_pending:=private.olli_growth_observation_pending_v1(p_student,v_ref,v_pauses);
   if date_trunc('month',v_ref::timestamp)::date=any(v_pauses) then
-    return jsonb_build_object('ok',true,'eligible',false,'code','PAUSED_MONTH');
+    return jsonb_build_object('ok',true,'eligible',false,'code','PAUSED_MONTH',
+      'pending',v_pending,'history_basis','recorded_lifecycle_only');
   end if;
   select q.* into v_match from private.olli_growth_observation_schedule_v1(
     p_student.enrolled_at,p_student.division,v_pauses) q
-  where v_ref between q.window_start and q.window_end order by q.milestone_months limit 1;
-  if not found then return jsonb_build_object('ok',true,'eligible',false,'code','NOT_DUE',
-    'history_basis','recorded_lifecycle_only'); end if;
+  where v_ref between q.window_start and q.window_end and q.window_end>=v_activation
+    and (p_student.division='elementary' or v_ref>=v_activation)
+  order by q.milestone_months limit 1;
+  if not found then return jsonb_build_object('ok',true,'eligible',false,
+    'code',case when jsonb_array_length(v_pending)>0 then 'CARRYOVER_PENDING' else 'NOT_DUE' end,
+    'pending',v_pending,'allow_feedback',true,'history_basis','recorded_lifecycle_only'); end if;
   return jsonb_build_object('ok',true,'eligible',true,'code','DUE',
     'milestone_months',v_match.milestone_months,'due_date',v_match.due_date,
     'window_start',v_match.window_start,'window_end',v_match.window_end,
-    'pause_month_count',v_match.pause_month_count,'history_basis','recorded_lifecycle_only');
+    'pause_month_count',v_match.pause_month_count,'pending',v_pending,'history_basis','recorded_lifecycle_only');
 end;
 $$;
 revoke all on function private.olli_growth_observation_eligibility_v1(public.students,date,date,text,text,text,text)
@@ -386,7 +476,8 @@ begin
         and (p_milestone_months is null or o.milestone_months=p_milestone_months)
       order by o.milestone_months,o.revision desc
     ) q;
-    return jsonb_build_object('ok',true,'rows',v_rows);
+    return jsonb_build_object('ok',true,'rows',v_rows,'observation_queue',
+      private.olli_growth_observation_queue_v1(v_student,v_today,v_today));
   end if;
 
   if v_action = 'history' then
@@ -611,3 +702,8 @@ comment on function public.olli_student_growth_observation_access(
 -- 12. Reject unknown option IDs, empty arrays, JSON nulls, wrong-question IDs.
 -- 13. Reject two different milestones linking the same feedback; test index race.
 -- 14. Replay after later revision must require refresh, never overwrite latest UI.
+
+-- 15. STEP 4 review: activation date/offset, derived carryover queue, and incomplete
+-- pause history allow ordinary feedback only; observation writes remain blocked.
+-- Verify list/eligibility queue excludes completed/pre-launch windows, retains drafts,
+-- never opens overdue automatically, and has no academy-wide failure side effects.

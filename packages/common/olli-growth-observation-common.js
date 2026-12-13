@@ -550,17 +550,40 @@
     return {shouldCheck:true,params:{p_feedback_date:feedbackDate??null,p_feedback_target_month:targetMonth??null,
       p_feedback_type:feedbackType,p_session_kind:sessionKind,p_flow:flow}};
   }
+  // Pending is metadata only: never turn it into a popup/save payload.
+  function readPending(response) {
+    if(response.pending===undefined) return [];
+    if(!Array.isArray(response.pending)) fail('ELIGIBILITY_RESPONSE_INVALID');
+    const seen=new Set();
+    return response.pending.map(row=>{
+      if(!isRecord(row)||row.status!=='carryover_pending'||!MILESTONES.includes(row.milestone_months)||
+        seen.has(row.milestone_months)||!validDate(row.due_date)||!validDate(row.window_end)||
+        row.due_date>row.window_end||typeof row.has_draft!=='boolean') fail('ELIGIBILITY_RESPONSE_INVALID');
+      seen.add(row.milestone_months);
+      return {milestoneMonths:row.milestone_months,dueDate:row.due_date,windowEnd:row.window_end,
+        status:'carryover_pending',hasDraft:row.has_draft};
+    });
+  }
   function resolveEligibility(context,response) {
     const prepared=prepareEligibility(context);
     if(!prepared.shouldCheck) return {shouldOpen:false,code:prepared.code};
     if(!isRecord(response)||response.ok!==true) fail(response?.code||'ELIGIBILITY_FAILED');
+    const pending=readPending(response);
     if(response.eligible===false) {
+      if(response.code==='PAUSE_HISTORY_INCOMPLETE') {
+        if(response.review_required!==true||response.allow_feedback!==true||pending.length!==0) fail('ELIGIBILITY_RESPONSE_INVALID');
+        return {shouldOpen:false,allowFeedback:true,reviewRequired:true,code:response.code,pending,historyBasis:response.history_basis};
+      }
+      if(response.code==='CARRYOVER_PENDING') {
+        if(response.allow_feedback!==true||pending.length===0) fail('ELIGIBILITY_RESPONSE_INVALID');
+        return {shouldOpen:false,allowFeedback:true,code:response.code,pending,historyBasis:response.history_basis};
+      }
       if(!['FLOW_EXCLUDED','STUDENT_NOT_ACTIVE','PAUSED_MONTH','NOT_DUE','ALREADY_COMPLETED'].includes(response.code)) fail('ELIGIBILITY_RESPONSE_INVALID');
       if(response.code==='ALREADY_COMPLETED') {
         if(!MILESTONES.includes(response.milestone_months)||!Number.isInteger(response.current_revision)||response.current_revision<1||typeof response.observation_id!=='string') fail('ELIGIBILITY_RESPONSE_INVALID');
-        return {shouldOpen:false,code:response.code,milestoneMonths:response.milestone_months,currentRevision:response.current_revision,observationId:response.observation_id,feedbackId:response.feedback_id??null};
+        return {shouldOpen:false,code:response.code,milestoneMonths:response.milestone_months,currentRevision:response.current_revision,observationId:response.observation_id,feedbackId:response.feedback_id??null,pending};
       }
-      return {shouldOpen:false,code:response.code,historyBasis:response.history_basis};
+      return {shouldOpen:false,code:response.code,historyBasis:response.history_basis,pending};
     }
     if(response.eligible!==true||!['DUE','RESUME_DRAFT'].includes(response.code)||
       !MILESTONES.includes(response.milestone_months)||!validDate(response.due_date)||
@@ -571,7 +594,7 @@
       (context.division==='elementary'&&(response.feedback_reference_date!==null||response.due_date.slice(0,7)!==context.targetMonth))) fail('ELIGIBILITY_RESPONSE_INVALID');
     return {shouldOpen:true,code:response.code,params:{...prepared.params,p_feedback_date:response.feedback_reference_date,
       p_milestone_months:response.milestone_months,p_due_date:response.due_date,p_expected_revision:response.current_revision},
-      historyBasis:response.history_basis};
+      historyBasis:response.history_basis,pending};
   }
   // No DOM, network, cache, account/academy context, dates or side effects.
   // STEP 5 supplies request identity, revision and server I/O; STEP 4 owns eligibility.
