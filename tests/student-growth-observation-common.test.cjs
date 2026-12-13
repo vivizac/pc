@@ -215,3 +215,14 @@ test('STEP 4 SQL permissions and eligibility contract',()=>{
   assert.ok(sql.includes("where revision_reason='complete'"));
   assert.ok(!/(insert into|update|delete from)\s+public\.(students|feedbacks|summary_feedbacks)\b/i.test(sql));
 });
+
+test('STEP 7 prelaunch policy stays inactive without changing the existing client NOT_DUE contract',()=>{
+  assert.ok(sql.includes('activated_on date default null check (activated_on is null or isfinite(activated_on))'));
+  assert.ok(sql.includes('insert into private.olli_growth_observation_policy(singleton) values (true)'));
+  assert.ok(sql.includes('if v_activation is null or v_activation>p_today then'));
+  assert.ok(sql.includes("'inactive',true,'pending','[]'::jsonb,'allow_feedback',true"));
+  assert.ok(sql.includes("'pending','[]'::jsonb,'review_required',false,'inactive',true"));
+  assert.ok(sql.indexOf('if v_activation is null or v_activation>p_today then')<sql.indexOf("if p_flow is distinct from 'create'"));
+  assert.ok(sql.includes('and cfg.activated_on<=(now() at time zone'));
+  assert.ok(!sql.includes('activated_on date not null'));
+});

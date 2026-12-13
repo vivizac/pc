@@ -140,18 +140,19 @@ grant select on table public.olli_student_growth_observations to service_role;
 -- Subtract each unique applied pause month from start through return's prior month.
 -- Same-month pause/return subtracts zero; only recorded lifecycle data counts.
 -- Private singleton policy: only this setting determines the initial week.
--- Set activation date to actual feature launch if migration precedes rollout.
+-- Inactive until STEP 9 explicitly sets the Korean feature launch date.
+-- NULL (or a future date) suppresses all eligibility and carryover.
 -- No client grants; policy edits require a reviewed database migration.
 create table private.olli_growth_observation_policy (
   singleton boolean primary key default true check (singleton),
   first_kinder_week_offset integer not null default 3 check (first_kinder_week_offset between 2 and 4),
-  activated_on date not null default ((now() at time zone 'Asia/Seoul')::date) check (isfinite(activated_on))
+  activated_on date default null check (activated_on is null or isfinite(activated_on))
 );
 alter table private.olli_growth_observation_policy enable row level security;
 revoke all on table private.olli_growth_observation_policy from public,anon,authenticated,service_role;
 insert into private.olli_growth_observation_policy(singleton) values (true);
 comment on table private.olli_growth_observation_policy is
-  'Single server configuration: first_kinder_week_offset 3 means days 22-28 inclusive; 2 or 4 moves it by one week. activated_on excludes pre-feature overdue windows.';
+  'Single server configuration: first_kinder_week_offset 3 means days 22-28 inclusive; 2 or 4 moves it by one week. activated_on NULL/future means inactive; set the actual launch day only after explicit STEP 9 approval.';
 
 create function private.olli_growth_observation_schedule_v1(
   p_enrolled_at date,p_division text,p_pause_months date[]
@@ -242,7 +243,9 @@ left join lateral (
     and r.milestone_months=q.milestone_months
   order by r.revision desc limit 1
 ) o on true
-where q.window_end>=cfg.activated_on and q.window_end<p_ref
+where cfg.activated_on is not null
+  and cfg.activated_on<=(now() at time zone 'Asia/Seoul')::date
+  and q.window_end>=cfg.activated_on and q.window_end<p_ref
   and o.status is distinct from 'completed'
 $$;
 revoke all on function private.olli_growth_observation_pending_v1(public.students,date,date[])
@@ -259,6 +262,10 @@ declare
   v_history jsonb;
   v_pauses date[];
 begin
+  if not exists (select 1 from private.olli_growth_observation_policy cfg
+    where cfg.singleton and cfg.activated_on is not null and cfg.activated_on<=p_today) then
+    return jsonb_build_object('pending','[]'::jsonb,'review_required',false,'inactive',true);
+  end if;
   if p_student.status is distinct from 'active' or p_student.enrolled_at is null
      or not isfinite(p_student.enrolled_at) or p_student.enrolled_at>p_today
      or p_student.division not in ('kinder','elementary') then
@@ -297,6 +304,14 @@ declare
   v_pending jsonb;
   v_activation date;
 begin
+  select activated_on into v_activation from private.olli_growth_observation_policy where singleton;
+  if not found then
+    return jsonb_build_object('ok',false,'code','OBSERVATION_POLICY_MISSING');
+  end if;
+  if v_activation is null or v_activation>p_today then
+    return jsonb_build_object('ok',true,'eligible',false,'code','NOT_DUE',
+      'inactive',true,'pending','[]'::jsonb,'allow_feedback',true);
+  end if;
   if p_flow is distinct from 'create' or p_session_kind is distinct from 'regular'
      or p_feedback_type is null or p_feedback_type not in ('class','growth') then
     return jsonb_build_object('ok',true,'eligible',false,'code','FLOW_EXCLUDED');
@@ -338,10 +353,6 @@ begin
   end if;
   select coalesce(array_agg(x.value::date),array[]::date[]) into v_pauses
     from jsonb_array_elements_text(v_history->'months') x(value);
-  select activated_on into v_activation from private.olli_growth_observation_policy where singleton;
-  if v_activation is null then
-    return jsonb_build_object('ok',false,'code','OBSERVATION_POLICY_MISSING');
-  end if;
   v_pending:=private.olli_growth_observation_pending_v1(p_student,v_ref,v_pauses);
   if date_trunc('month',v_ref::timestamp)::date=any(v_pauses) then
     return jsonb_build_object('ok',true,'eligible',false,'code','PAUSED_MONTH',
