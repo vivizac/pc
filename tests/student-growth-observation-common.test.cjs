@@ -55,6 +55,59 @@ function runTests(api,contract) {
     check(q.id+" selection mode",()=>{const a=q.options[0].id,b=q.options[1].id;const s=api.toggleOption(api.toggleOption(blank,q.id,a),q.id,b);return eq(s.answers[q.id],q.multiple?[a,b]:[b]);});
     for(const v of [[],null,['not_observed',q.options[0].id],[q.options[0].id,q.options[0].id],['invalid_option'],[1]]) check(q.id+" rejects "+JSON.stringify(v),()=>!api.validateAnswers({[q.id]:v}).ok);
   }
+  // Direct round-trip of every question, including optional omission and
+  // explicitly unobserved, plus malformed input at each public boundary.
+  const roundTrip=s=>api.deserialize(api.serialize(s));
+  for(const q of api.questions) {
+    check(q.id+" unanswered/observed/not_observed round trip",()=>{
+      const omitted=api.clearAnswer(full,q.id);
+      const none=roundTrip(omitted);
+      const observed=roundTrip(api.toggleOption(none,q.id,q.options[0].id));
+      const unobserved=roundTrip(api.toggleOption(observed,q.id,'not_observed'));
+      return api.getAnswerStatus(none,q.id)==='unanswered'
+        && !Object.hasOwn(api.toRpcPayload(none,'save_draft').p_answers,q.id)
+        && eq(api.toRpcPayload(observed,'save_draft').p_answers[q.id],[q.options[0].id])
+        && api.getAnswerStatus(unobserved,q.id)==='not_observed'
+        && eq(api.toRpcPayload(unobserved,'save_draft').p_answers[q.id],['not_observed'])
+        && api.getAnswerStatus(roundTrip(api.clearAnswer(unobserved,q.id)),q.id)==='unanswered'
+        && api.getProgress(none).canComplete===!q.required
+        && api.getProgress(unobserved).canComplete;
+    });
+    for(const v of [[],null,['not_observed',q.options[0].id],['invalid_option']]) {
+      check(q.id+" invalid round trip blocked "+JSON.stringify(v),()=>{
+        const bad={...blank,answers:{[q.id]:v}};
+        return !api.validateState(bad).ok
+          && throws(()=>api.serialize(bad),api.validateState(bad).errors[0].code)
+          && throws(()=>api.deserialize(JSON.stringify(bad)),api.validateState(bad).errors[0].code)
+          && throws(()=>api.toRpcPayload(bad,'save_draft'),api.validateState(bad).errors[0].code);
+      });
+    }
+  }
+  check("hidden/symbol/accessor answer properties rejected",()=>{
+    let reads=0;
+    const hidden=Object.defineProperty({},'art_interest',{value:['invalid_option'],enumerable:false});
+    const symbol={[Symbol('hidden')]:['form']};
+    const accessor=Object.defineProperty({},'art_interest',{enumerable:true,get(){reads++;return ['form'];}});
+    return [hidden,symbol,accessor].every(answers=>{
+      const bad={...blank,answers};
+      return !api.validateState(bad).ok&&throws(()=>api.serialize(bad),'ANSWER_PROPERTY_INVALID');
+    })&&reads===0;
+  });
+  check("sparse/custom/accessor selection arrays rejected",()=>{
+    let reads=0;
+    const sparse=new Array(1);
+    const custom=['form'];custom.extra='hidden';
+    const accessor=['form'];Object.defineProperty(accessor,0,{enumerable:true,get(){reads++;return 'form';}});
+    const symbol=['form'];symbol[Symbol('hidden')]=true;
+    return [sparse,custom,accessor,symbol].every(v=>!api.validateAnswers({art_interest:v}).ok)&&reads===0;
+  });
+  check("hidden/inherited/accessor state fields rejected",()=>{
+    let reads=0;
+    const hidden={...blank};Object.defineProperty(hidden,'answers',{enumerable:false});
+    const accessor={...blank};Object.defineProperty(accessor,'answers',{enumerable:true,get(){reads++;return {};}});
+    const missing={questionnaire_version:1,special_notes:''};
+    return [hidden,accessor,missing].every(s=>!api.validateState(s).ok&&throws(()=>api.serialize(s),'STATE_PROPERTY_INVALID'))&&reads===0;
+  });
   check("unknown question, null, arrays rejected",()=>!api.validateAnswers({unknown:['form']}).ok&&!api.validateAnswers(null).ok&&!api.validateAnswers([]).ok);
   check("invalid state object rejected",()=>!api.validateState(null).ok&&!api.validateState([]).ok);
   return results;
@@ -69,12 +122,15 @@ test('PC/mobile manifests stage the exact same shared source and load in indepen
       const manifest=JSON.parse(fs.readFileSync(path.join(COMMON,platform+'-runtime-manifest.json'),'utf8'));
       assert.equal(manifest.files.filter(x=>x===NAME).length,1);
       const dest=path.join(temp,platform);
-      const manifestPath=path.join(temp,platform+'-manifest.json');
-      fs.writeFileSync(manifestPath,JSON.stringify({files:[NAME]}));
+      // Exercise the existing staging script with the REAL complete manifest,
+      // not a single-file stand-in, in isolated output directories.
+      const manifestPath=path.join(COMMON,platform+'-runtime-manifest.json');
       const stage=require(path.join(ROOT,'apps',platform,'scripts','stage-common.cjs')).stageCommon;
       const opts={commonDir:COMMON,manifestPath};
       opts[platform+'Dir']=dest;
-      assert.deepEqual(stage(opts).files,[NAME]);
+      assert.deepEqual(stage(opts).files,manifest.files);
+      for(const file of manifest.files) assert.ok(fs.readFileSync(path.join(dest,file)).equals(fs.readFileSync(path.join(COMMON,file))),file);
+      assert.deepEqual(stage(opts).files,manifest.files,'same bytes may be staged again');
       const staged=fs.readFileSync(path.join(dest,NAME),'utf8');
       assert.equal(staged,source);
       const context=vm.createContext({});
@@ -85,9 +141,13 @@ test('PC/mobile manifests stage the exact same shared source and load in indepen
       return context.OlliGrowthObservation;
     });
     const pc=paths[0], mobile=paths[1];
-    const draft=pc.toggleOption(pc.createDraft(),'art_interest','form');
+    const draft=pc.toggleOption(pc.toggleOption(pc.createDraft(),'art_interest','form'),'concentration','not_observed');
     const restored=mobile.deserialize(pc.serialize(draft));
     assert.equal(mobile.serialize(restored),pc.serialize(draft));
+    assert.equal(JSON.stringify(mobile.toRpcPayload(restored,'save_draft')),JSON.stringify(pc.toRpcPayload(draft,'save_draft')));
+    assert.equal(mobile.getAnswerStatus(restored,'concentration'),'not_observed');
+    assert.equal(mobile.getAnswerStatus(restored,'teacher_communication'),'unanswered');
+    assert.throws(()=>mobile.deserialize(JSON.stringify({...draft,answers:{art_interest:[]}})),e=>e.code==='SELECTION_COUNT_INVALID');
     assert.equal(JSON.stringify(pc.questions),JSON.stringify(mobile.questions));
   } finally {fs.rmSync(temp,{recursive:true,force:true});}
 });

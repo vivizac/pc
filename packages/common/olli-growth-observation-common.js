@@ -415,27 +415,50 @@
     const missingRequiredIds=[];
     if(typeof complete!=='boolean') return {ok:false,errors:[{code:'MODE_INVALID'}],missingRequiredIds:required.map(q=>q.id)};
     if(!isRecord(answers)) return {ok:false,errors:[{code:'ANSWERS_INVALID'}],missingRequiredIds:required.map(q=>q.id)};
-    for(const id of Object.keys(answers)) {
-      const q=byId.get(id), v=answers[id];
+    // Reject properties JSON cannot faithfully round-trip (hidden/symbol/accessor).
+    // Otherwise an unchecked hidden answer could become an invalid empty array.
+    for(const id of Reflect.ownKeys(answers)) {
+      const descriptor=Object.getOwnPropertyDescriptor(answers,id);
+      if(typeof id!=='string'||!descriptor.enumerable||!own(descriptor,'value')) {
+        errors.push({code:'ANSWER_PROPERTY_INVALID'});continue;
+      }
+      const q=byId.get(id), v=descriptor.value;
       if(!q) {errors.push({code:'QUESTION_UNKNOWN',questionId:id});continue;}
       if(!Array.isArray(v)||v.length<1||v.length>q.options.length-1) {
         errors.push({code:'SELECTION_COUNT_INVALID',questionId:id});continue;
       }
+      // Arrays must contain only their normal indexed data properties and length.
+      // Reject sparse arrays, getters and custom/symbol properties before reading.
+      const keys=Reflect.ownKeys(v);
+      if(keys.length!==v.length+1||!Array.from({length:v.length},(_,i)=>String(i)).every(i=>{
+        const d=Object.getOwnPropertyDescriptor(v,i);
+        return d&&d.enumerable&&own(d,'value');
+      })) {errors.push({code:'SELECTION_PROPERTY_INVALID',questionId:id});continue;}
       const allowed=new Set(q.options.map(o=>o.id));
       if(!Array.from(v).every(x=>typeof x==='string'&&allowed.has(x))) errors.push({code:'OPTION_INVALID',questionId:id});
       if(new Set(v).size!==v.length) errors.push({code:'OPTION_DUPLICATE',questionId:id});
       if(v.includes(NOT_OBSERVED)&&v.length!==1) errors.push({code:'NOT_OBSERVED_EXCLUSIVE',questionId:id});
       if(!q.multiple&&v.length!==1) errors.push({code:'SINGLE_SELECTION_REQUIRED',questionId:id});
     }
-    for(const q of required) if(!own(answers,q.id)) missingRequiredIds.push(q.id);
+    for(const q of required) {
+      const descriptor=Object.getOwnPropertyDescriptor(answers,q.id);
+      if(!descriptor||!descriptor.enumerable||!own(descriptor,'value')) missingRequiredIds.push(q.id);
+    }
     if(complete) for(const id of missingRequiredIds) errors.push({code:'REQUIRED_UNANSWERED',questionId:id});
     return {ok:errors.length===0,errors,missingRequiredIds};
   }
   function validateState(state, complete=false) {
     if(!isRecord(state)) return {ok:false,errors:[{code:'STATE_INVALID'}],missingRequiredIds:required.map(q=>q.id)};
-    const result=validateAnswers(state.answers,complete);
-    if(state.questionnaire_version!==VERSION) result.errors.unshift({code:'QUESTIONNAIRE_VERSION_INVALID'});
-    if(!validNotes(state.special_notes)) result.errors.push({code:'SPECIAL_NOTES_INVALID'});
+    // Server rows may carry additional metadata, but these three fields must
+    // be ordinary own enumerable values, not inherited/hidden/accessor values.
+    const fields=['answers','questionnaire_version','special_notes'];
+    const descriptors=fields.map(k=>Object.getOwnPropertyDescriptor(state,k));
+    if(!descriptors.every(d=>d&&d.enumerable&&own(d,'value'))) {
+      return {ok:false,errors:[{code:'STATE_PROPERTY_INVALID'}],missingRequiredIds:required.map(q=>q.id)};
+    }
+    const result=validateAnswers(descriptors[0].value,complete);
+    if(descriptors[1].value!==VERSION) result.errors.unshift({code:'QUESTIONNAIRE_VERSION_INVALID'});
+    if(!validNotes(descriptors[2].value)) result.errors.push({code:'SPECIAL_NOTES_INVALID'});
     result.ok=result.errors.length===0;
     return result;
   }
