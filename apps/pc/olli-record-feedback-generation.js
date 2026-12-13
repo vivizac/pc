@@ -290,7 +290,8 @@ async function saveElementaryFeedbackDirectly(text, options = {}) {
   const savedRow = await saveFeedbackRowVerified(tableName, payload, tableName === 'fail_feedbacks' ? '실패-성장 피드백 저장' : '성장 피드백 저장');
   if (targetMonth && (!savedRow || savedRow.__pending_sync || String(savedRow.target_month||'')!==targetMonth)) throw new Error('성장 피드백 서버 저장 또는 대상 월 확인이 필요합니다. 기존 기록은 유지됩니다.');
   if(options.growthObservationRef)await window.OlliGrowthObservation?.linkSavedFeedback(options.growthObservationRef,savedRow,savedStudent.id);
-  await refreshRecordsAfterFeedbackSave();
+  try { await refreshRecordsAfterFeedbackSave(); }
+  catch(error) { console.warn('저장된 피드백 목록 새로고침 실패:',error); }
   if (tableName === 'feedbacks' && currentMemoStudent && String(currentMemoStudent.id || '') === String(savedStudent.id || '')) resetElementaryMemoAfterFeedbackSave();
   if (tableName === 'fail_feedbacks' && typeof resetGrowthFeedbackAfterSuccessfulSave === 'function') resetGrowthFeedbackAfterSuccessfulSave('elementary');
   return { student: savedStudent, row: savedRow, tableName };

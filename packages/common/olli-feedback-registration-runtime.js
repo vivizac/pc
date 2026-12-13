@@ -351,6 +351,7 @@
       window.OlliGrowthObservation.ensureFeedbackScope(observationRef,student.id);
     }
 
+    if(originalAcademy&&originalAcademy!==String(window.getOlliCurrentAcademyId?.()||''))throw new Error('학원이 변경되어 전송하지 않았습니다.');
     if (typeof kcfPendingPhoto !== 'undefined' && kcfPendingPhoto) {
       setKinderChatFeedbackWarning('사진을 저장하고 있어요.');
       try {

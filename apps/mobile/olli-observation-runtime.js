@@ -457,6 +457,7 @@ function openMemoFeedbackReviewPopup(text, options = {}) {
   card._feedbackMonth = String(options.feedbackMonth || '').trim();
   card._feedbackMonthNumber = Number(options.feedbackMonthNumber || 0) || 0;
   card._targetMonth=options.targetMonth||null;
+  card._requestAcademyId=options.requestAcademyId||'';
   card._growthObservationRef=options.growthObservationRef||null;
   return true;
 }
@@ -475,6 +476,7 @@ async function saveMemoFeedbackReviewFromPopup(btn) {
     return false;
   }
 
+  if(card._requestAcademyId&&card._requestAcademyId!==String(getOlliCurrentAcademyId()||'')){alert('학원이 변경되었습니다. 원래 학원에서 피드백을 확인해 주세요.');return false;}
   const originalText = btn?.textContent || '저장';
   if (btn) {
     btn.disabled = true;
@@ -552,7 +554,8 @@ async function saveElementaryFeedbackDirectlyToArchive(text, options = {}) {
     feedbackMonthNumber,
     createdAt: row.created_at || row.updated_at || now.toISOString()
   });
-  await refreshRecordsAfterFeedbackSave();
+  try { await refreshRecordsAfterFeedbackSave(); }
+  catch(error) { console.warn('저장된 피드백 목록 새로고침 실패:',error); }
   if (tableName === 'feedbacks' && currentMemoStudent && String(currentMemoStudent.id || '') === String(archiveStudent.id || '')) {
     resetElementaryMemoAfterFeedbackSave(content, options.futureDirection || '', { skipArchive: true });
   }
@@ -653,6 +656,7 @@ ${normalizedAnalysisPromptText}` : ''}`;
       studentDivision,
       feedbackType: options.feedbackType || 'growth',
       targetMonth,
+      requestAcademyId,
       growthObservationRef,
       feedbackMonth,
       feedbackMonthNumber,

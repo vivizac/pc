@@ -638,6 +638,15 @@
     if(ref&&(!validRef(ref)||clean(studentId)!==ref.studentId||clean(globalThis.getOlliCurrentAcademyId?.())!==ref.academyId))
       fail('OBSERVATION_SCOPE_CHANGED');
   }
+  // A read-only eligibility/schedule timeout must never block the existing
+  // feedback. Do not apply this deadline to writes: a late write may commit.
+  const LOOKUP_TIMEOUT_MS=4000;
+  function lookupDeadline(run,ms=LOOKUP_TIMEOUT_MS) {
+    let timer;
+    return Promise.race([Promise.resolve().then(run),new Promise((_,reject)=>{
+      timer=setTimeout(()=>{const e=new Error('OBSERVATION_LOOKUP_TIMEOUT');e.code='OBSERVATION_LOOKUP_TIMEOUT';reject(e);},ms);
+    })]).finally(()=>clearTimeout(timer));
+  }
   async function weeklyContext(student,autoContext) {
     const id=clean(student?.id),date=koreanDate();
     if(!id||student?.__olliTrialSessionId)return {sessionKind:'trial',feedbackDate:date};
@@ -651,7 +660,7 @@
       if(service&&typeof service.loadWeek==='function'){
         const d=new Date(date+'T00:00:00Z'),weekday=d.getUTCDay();
         d.setUTCDate(d.getUTCDate()-(weekday===0?6:weekday-1));
-        const week=await service.loadWeek(d.toISOString().slice(0,10));
+        const week=await lookupDeadline(()=>service.loadWeek(d.toISOString().slice(0,10)));
         const same=r=>clean(r?.student_id)===id;
         const one=(week?.one_time_sessions||[]).some(r=>same(r)&&clean(r.session_date)===date&&!/cancel/i.test(clean(r.status)));
         const regular=(week?.enrollments||[]).some(r=>same(r)&&Number(r.weekday)===weekday&&
@@ -723,10 +732,12 @@
       key=binding.academyId+':'+binding.studentId;
       if(activeChecks.has(key))return {proceed:false};
       activeChecks.add(key);
-      try {raw=await rpc(binding,'eligibility',prepared.params);decision=resolveEligibility(context,raw);}
+      try {raw=await lookupDeadline(()=>rpc(binding,'eligibility',prepared.params),deps.lookupTimeoutMs??LOOKUP_TIMEOUT_MS);decision=resolveEligibility(context,raw);}
       catch(error){activeChecks.delete(key);throw error;}
     }catch(error){
-      if(error?.code==='OBSERVATION_SCOPE_CHANGED'){warn('학원 또는 계정이 변경되었습니다. 현재 학생을 다시 선택해 주세요.');return {proceed:false,error:error.code};}
+      let changed=error?.code==='OBSERVATION_SCOPE_CHANGED';
+      if(binding){try{const now=getScope();changed=changed||now.academyId!==binding.academyId||now.sessionToken!==binding.sessionToken;}catch(_){}}
+      if(changed){warn('학원 또는 계정이 변경되었습니다. 현재 학생을 다시 선택해 주세요.');return {proceed:false,error:'OBSERVATION_SCOPE_CHANGED'};}
       warn('성향 관찰 대상 확인이 어려워 일반 피드백을 진행합니다.');
       return {proceed:true,warning:clean(error?.code||error?.message)};
     }

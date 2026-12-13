@@ -33,6 +33,17 @@ async function runIntegrationTests(src,api) {
     return r.proceed&&!r.ref&&eq(calls,['eligibility']);
   });
   await check('lookup transport failure is fail-open',async()=>{const r=await api.beforeFeedback(k,{...baseDeps,rpc:async()=>{throw Error('offline')}});return r.proceed&&!r.ref;});
+  await check('hanging eligibility read times out without a modal or save',async()=>{
+    let finish,modal=0;
+    const r=await api.beforeFeedback(k,{...baseDeps,lookupTimeoutMs:5,rpc:()=>new Promise(resolve=>{finish=resolve;}),dialog:()=>{modal++;}});
+    finish(due);await Promise.resolve();
+    return r.proceed&&!r.ref&&r.warning==='OBSERVATION_LOOKUP_TIMEOUT'&&modal===0;
+  });
+  await check('late lookup timeout after academy change stops cross-academy request',async()=>{
+    let calls=0;
+    const r=await api.beforeFeedback(k,{...baseDeps,scope:()=>++calls===1?binding:{...binding,academyId:'other'},lookupTimeoutMs:5,rpc:()=>new Promise(()=>{})});
+    return !r.proceed&&r.error==='OBSERVATION_SCOPE_CHANGED';
+  });
   await check('pause history review is fail-open',async()=>{const r=await api.beforeFeedback(k,{...baseDeps,rpc:async()=>({ok:true,eligible:false,code:'PAUSE_HISTORY_INCOMPLETE',allow_feedback:true,review_required:true,pending:[]})});return r.proceed&&!r.ref;});
   await check('excluded makeup and trial make no RPC',async()=>{let count=0;for(const sessionKind of ['makeup','trial','unknown']){const r=await api.beforeFeedback({...k,sessionKind},{...baseDeps,rpc:async()=>{count++;throw Error('unexpected')}});if(!r.proceed)return false;}return count===0;});
   await check('excluded regeneration and failed growth make no RPC',async()=>{let count=0;for(const x of [{...k,flow:'regenerate'},{...k,feedbackType:'fail'}]){const r=await api.beforeFeedback(x,{...baseDeps,rpc:async()=>{count++}});if(!r.proceed)return false;}return count===0;});
