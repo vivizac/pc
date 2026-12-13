@@ -102,6 +102,7 @@
     "api/_lib/olli-booking-month-slots.cjs",
     "api/_lib/olli-booking-public-handler.cjs",
     "olli-material-purchase-common.js",
-    "olli-material-purchase-common.css"
+    "olli-material-purchase-common.css",
+    "olli-growth-observation-common.js"
   ]
 }

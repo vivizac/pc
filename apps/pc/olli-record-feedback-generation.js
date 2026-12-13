@@ -270,22 +270,28 @@ async function saveElementaryFeedbackDirectly(text, options = {}) {
     ? options.studentDivision
     : (currentMemoStudent?.type === 'kinder' ? 'kinder' : 'elementary');
   const selectedStudentId = options.studentId || currentMemoStudent?.id || '';
+  if(options.growthObservationRef)window.OlliGrowthObservation?.ensureFeedbackScope(options.growthObservationRef,selectedStudentId);
   const savedStudent = await getOrCreateStudentForSupabaseSave(studentName, studentDivision, selectedStudentId);
   const rawType = options.feedbackType || 'growth';
   const tableName = getFeedbackTableNameByType(rawType);
   const feedbackType = tableName === 'fail_feedbacks' ? 'fail' : String(rawType || 'class').toLowerCase();
   const now = new Date();
+  const targetMonth=feedbackType==='growth'?getOlliFeedbackTargetMonthForSave(feedbackType,options.targetMonth):null;
   const payload = addOlliAcademyToPayload({
     student_id: savedStudent.id,
     student_name: savedStudent.name || studentName,
     content,
     feedback_type: feedbackType,
-    ...(feedbackType === 'growth' ? {target_month:getOlliFeedbackTargetMonthForSave(feedbackType)} : {}),
+    ...(targetMonth ? {target_month:targetMonth} : {}),
+    ...(options.growthObservationRef ? {client_record_id:options.growthObservationRef.clientRecordId} : {}),
     year: now.getFullYear(),
     date: now.toLocaleDateString('ko-KR')
   }, tableName === 'fail_feedbacks' ? '실패-성장 피드백 저장' : '성장 피드백 저장');
   const savedRow = await saveFeedbackRowVerified(tableName, payload, tableName === 'fail_feedbacks' ? '실패-성장 피드백 저장' : '성장 피드백 저장');
-  await refreshRecordsAfterFeedbackSave();
+  if (targetMonth && (!savedRow || savedRow.__pending_sync || String(savedRow.target_month||'')!==targetMonth)) throw new Error('성장 피드백 서버 저장 또는 대상 월 확인이 필요합니다. 기존 기록은 유지됩니다.');
+  if(options.growthObservationRef)await window.OlliGrowthObservation?.linkSavedFeedback(options.growthObservationRef,savedRow,savedStudent.id);
+  try { await refreshRecordsAfterFeedbackSave(); }
+  catch(error) { console.warn('저장된 피드백 목록 새로고침 실패:',error); }
   if (tableName === 'feedbacks' && currentMemoStudent && String(currentMemoStudent.id || '') === String(savedStudent.id || '')) resetElementaryMemoAfterFeedbackSave();
   if (tableName === 'fail_feedbacks' && typeof resetGrowthFeedbackAfterSuccessfulSave === 'function') resetGrowthFeedbackAfterSuccessfulSave('elementary');
   return { student: savedStudent, row: savedRow, tableName };
@@ -299,9 +305,15 @@ async function requestSceneCardFeedbackFromElementary(studentName, text, analysi
     : (currentMemoStudent?.type === 'kinder' ? 'kinder' : 'elementary');
   const requestStudentId = String(options.studentId || currentMemoStudent?.id || '').trim();
   const requestStudentName = normalizeTodayFeedbackStudentName(studentName);
+  const requestAcademyId=typeof getOlliCurrentAcademyId==='function'?String(getOlliCurrentAcademyId()||''):'';
   const divisionLabel = studentDivision === 'kinder' ? '유치부' : '초등부';
-  const feedbackMonth = String(options.feedbackMonth || getFeedbackMonthLabel()).trim();
-  const feedbackMonthNumber = Number(options.feedbackMonthNumber || getFeedbackMonthNumber());
+  let targetMonth=null;
+  if ((options.feedbackType || 'growth')==='growth') {
+    try {targetMonth=getOlliFeedbackTargetMonthForSave('growth',options.targetMonth);}
+    catch(error){alert(error.message || '성장 피드백 대상 월을 확인해 주세요.');return;}
+  }
+  const feedbackMonth = targetMonth ? Number(targetMonth.slice(5))+'월' : String(options.feedbackMonth || getFeedbackMonthLabel()).trim();
+  const feedbackMonthNumber = targetMonth ? Number(targetMonth.slice(5)) : Number(options.feedbackMonthNumber || getFeedbackMonthNumber());
   const normalizedText = String(text || '').trim();
   const normalizedAnalysisPromptText = studentDivision === 'elementary' ? String(analysisPromptText || '').trim() : '';
   const combined = `${studentName} ${divisionLabel} 성장 피드백 기록
@@ -315,13 +327,24 @@ ${normalizedAnalysisPromptText}` : ''}`;
 
   const btn = document.getElementById('memoFeedbackBtn');
   loading = true;
-  showFeedbackLoading('elementary');
   if (btn) {
     btn.disabled = true;
     btn.textContent = '작성 중...';
   }
 
   try {
+    let growthObservationRef=null;
+    if (options.observationCreate===true && studentDivision==='elementary' && targetMonth && window.OlliGrowthObservation) {
+      const gate=await window.OlliGrowthObservation.beforeFeedback({
+        division:'elementary',feedbackType:'growth',sessionKind:'regular',flow:'create',
+        targetMonth,studentId:requestStudentId,studentName:requestStudentName
+      });
+      if(!gate.proceed)return;
+      growthObservationRef=gate.ref||null;
+      window.OlliGrowthObservation.ensureFeedbackScope(growthObservationRef,requestStudentId);
+    }
+    if(requestAcademyId&&requestAcademyId!==String(getOlliCurrentAcademyId()||''))throw new Error('학원이 변경되어 전송하지 않았습니다.');
+    showFeedbackLoading('elementary');
     const res = await fetch('/api/chat', {
       method:'POST',
       headers:{ 'Content-Type':'application/json' },
@@ -336,6 +359,7 @@ ${normalizedAnalysisPromptText}` : ''}`;
       })
     });
     const rawText = await res.text();
+    if(requestAcademyId&&requestAcademyId!==String(getOlliCurrentAcademyId()||''))throw new Error('학원이 변경되어 피드백을 저장하지 않았습니다.');
     let data;
     try { data = rawText ? JSON.parse(rawText) : {}; } catch { data = { raw: rawText }; }
     if (!res.ok) throw new Error(getApiErrorMessage(res.status, data));
@@ -353,6 +377,8 @@ ${normalizedAnalysisPromptText}` : ''}`;
       studentId: requestStudentId,
       studentDivision,
       feedbackType: options.feedbackType || 'growth',
+      targetMonth,
+      growthObservationRef,
       feedbackMonth,
       feedbackMonthNumber,
       futureDirection

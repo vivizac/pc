@@ -56,13 +56,13 @@ function fixture(platform, activeStudent) {
     getFeedbackTableNameByType: () => 'feedbacks',
     addOlliAcademyToPayload: data => ({ ...data, academy_id: 'synthetic-academy' }),
     async saveFeedbackRowVerified(table, data) {
-      calls.feedback.push({ table, studentId: data.student_id, type: data.feedback_type });
-      return { id: 'synthetic-feedback' };
+      calls.feedback.push({ table, studentId: data.student_id, type: data.feedback_type, targetMonth:data.target_month });
+      return { id: 'synthetic-feedback', target_month:data.target_month };
     },
     resetElementaryMemoAfterFeedbackSave: () => calls.reset.push(sandbox.currentMemoStudent.id),
     getFeedbackMonthLabel: () => '11월',
     getFeedbackMonthNumber: () => 11,
-    getOlliFeedbackTargetMonthForSave: () => '2026-11-01',
+    getOlliFeedbackTargetMonthForSave: (_type,supplied) => supplied || '2026-11',
     buildSceneCardUserText: text => text,
     buildTodayFeedbackRequestContent: text => text,
     parseReplyType: text => ({ cleanText: text }),
@@ -111,7 +111,7 @@ for (const platform of Object.keys(platforms)) {
       }
       assert.deepEqual(calls.errors, []);
       assert.deepEqual(calls.student, [{ id: student.id, division: student.type }]);
-      assert.deepEqual(calls.feedback, [{ table: 'feedbacks', studentId: student.id, type: 'growth' }]);
+      assert.deepEqual(calls.feedback, [{ table: 'feedbacks', studentId: student.id, type: 'growth', targetMonth:'2026-11' }]);
       assert.deepEqual(calls.reset, []);
       assert.equal(sandbox.currentMemoStudent, otherStudent);
     }
@@ -131,6 +131,7 @@ for (const platform of Object.keys(platforms)) {
     if (platform === 'mobile') assert.ok(await sandbox.saveMemoFeedbackReviewFromPopup(reviewButton));
     assert.deepEqual(calls.errors, []);
     assert.deepEqual(calls.student, [{ id: student.id, division: 'elementary' }]);
+    assert.deepEqual(calls.feedback, [{ table:'feedbacks', studentId:student.id, type:'growth', targetMonth:'2026-11' }]);
 
     await sandbox.getOrCreateStudentForSupabaseSave(student.name, 'kinder', student.id);
     assert.deepEqual(calls.student[1], { id: student.id, division: 'elementary' });

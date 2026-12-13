@@ -325,15 +325,33 @@
     throw primaryError || new Error('1분 피드백 AI 연결 함수를 불러오지 못했습니다.');
   }
 
+  const growthObservationSubmitLocks=new Set();
   async function continueKinderChatFeedbackSubmit(body, student, autoSubmitContext){
     var input = document.getElementById('kcfInput');
     var text = String(body || (input ? input.value || '' : '')).trim();
     if (!text || !student) return;
+    var originalAcademy=String(window.getOlliCurrentAcademyId?.()||'');
+    var submitLock=originalAcademy+':'+String(student.id||student.__olliTrialSessionId||student.name||'');
+    if(growthObservationSubmitLocks.has(submitLock))return;
+    growthObservationSubmitLocks.add(submitLock);
+    try {
     var feedbackJobId = 'fbjob_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
     var studentType = normalizeKcfStudentType(student);
     var studentName = String(student.name || '').trim();
     var photoSnapshot = null;
+    var observationRef = null;
+    if (studentType === 'kinder' && !student.__olliTrialSessionId && window.OlliGrowthObservation) {
+      var observationContext = await window.OlliGrowthObservation.weeklyContext(student, autoSubmitContext);
+      var observationGate = await window.OlliGrowthObservation.beforeFeedback({
+        ...observationContext, division:'kinder',feedbackType:'class',flow:'create',
+        studentId:String(student.id||''),studentName:studentName
+      });
+      if (!observationGate.proceed) return;
+      observationRef=observationGate.ref||null;
+      window.OlliGrowthObservation.ensureFeedbackScope(observationRef,student.id);
+    }
 
+    if(originalAcademy&&originalAcademy!==String(window.getOlliCurrentAcademyId?.()||''))throw new Error('학원이 변경되어 전송하지 않았습니다.');
     if (typeof kcfPendingPhoto !== 'undefined' && kcfPendingPhoto) {
       setKinderChatFeedbackWarning('사진을 저장하고 있어요.');
       try {
@@ -371,6 +389,7 @@
       studentName: studentName,
       studentId: student.id || '',
       trialSessionId: String(student.__olliTrialSessionId || ''),
+      ...(observationRef ? {growthObservationRef:observationRef} : {}),
       rosterSelectionId: String(autoSubmitContext && autoSubmitContext.studentId || ''),
       studentDivision: studentType,
       feedbackType: 'class',
@@ -379,6 +398,7 @@
       silent: true,
       attachments: photoSnapshot ? [photoSnapshot] : []
     };
+    if(originalAcademy&&originalAcademy!==String(window.getOlliCurrentAcademyId?.()||''))throw new Error('학원이 변경되어 전송하지 않았습니다.');
     var feedbackItem = startKcfFeedbackRequestGuaranteed(requestOptions, canUseKinderChatLive);
     if (!feedbackItem) throw new Error('1분 피드백 AI 요청을 시작하지 못했습니다.');
 
@@ -425,6 +445,7 @@
 
     try { if (typeof updateKinderChatFeedbackBadge === 'function') updateKinderChatFeedbackBadge(); }
     catch (err) { console.warn('1분 피드백 요청 시작 후 배지 갱신 실패:', err); }
+    } finally {growthObservationSubmitLocks.delete(submitLock);}
   }
 
   window.submitKinderChatFeedback = async function(){

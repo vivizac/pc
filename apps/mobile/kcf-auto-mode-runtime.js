@@ -1245,6 +1245,7 @@
       studentId: studentId,
       studentName: item ? clean(item.name) : '',
       studentDivision: item ? clean(item.studentDivision || studentDivision(item.student)) : '',
+      sourceKind: item ? clean(item.sourceKind) : '',
       order: state.enabled ? getAutoRenderedStudentIds() : []
     };
   }

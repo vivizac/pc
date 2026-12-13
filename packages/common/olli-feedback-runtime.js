@@ -653,6 +653,7 @@ function createTodayFeedbackItem(options = {}) {
     studentDivision: options.studentDivision === 'kinder' ? 'kinder' : 'elementary',
     studentId: String(options.studentId || options.student_id || options.savedStudentId || '').trim(),
     feedbackType: options.feedbackType || 'class',
+    ...(options.growthObservationRef && !options.supersededFeedbacks?.length ? {growthObservationRef:options.growthObservationRef} : {}),
     label: options.label || '피드백',
     sourcePage: String(options.sourcePage || ''),
     sourceText: String(options.sourceText || ''),
@@ -950,6 +951,10 @@ window.retireSupersededQuickNoteFeedbacks = retireSupersededQuickNoteFeedbacks;
 async function saveTodayFeedbackItem(id, btn, selectedStudentId = '') {
   const item = getTodayFeedbackItemById(id);
   if (!item || !item.resultText) return false;
+  if(item.growthObservationRef && (item.saved||item.reviewed) && item.savedRowId){
+    await window.OlliGrowthObservation?.linkSavedFeedback(item.growthObservationRef,{id:item.savedRowId},item.savedStudentId||item.studentId);
+    return true;
+  }
   const reason = getTodayFeedbackExportBlockReason(item);
   if (reason) {
     showPushToast(reason);
@@ -972,13 +977,15 @@ async function saveTodayFeedbackItem(id, btn, selectedStudentId = '') {
     }
     finalStudentId = String(candidates[0]?.id || '');
   }
+  try { if(item.growthObservationRef)window.OlliGrowthObservation?.ensureFeedbackScope(item.growthObservationRef,finalStudentId); }
+  catch (_) { showPushToast('관찰지와 연결된 학생 또는 학원이 변경되었습니다.'); return false; }
   const savedOk = await autoSaveGeneratedFeedback(item.resultText, {
     feedbackType: item.feedbackType || 'class',
     studentDivision,
     studentName,
     studentId: finalStudentId,
     quickNoteRequestId: id,
-    clientRecordId: 'quicknote_' + String(id)
+    clientRecordId: item.growthObservationRef?.clientRecordId || 'quicknote_' + String(id)
   }, btn || null);
   if (!savedOk || savedOk.__pending_sync) {
     if (savedOk?.__pending_sync) showPushToast('서버 저장이 대기 중이에요. 피드백을 보관하고 다시 저장할 수 있습니다.');
@@ -991,6 +998,7 @@ async function saveTodayFeedbackItem(id, btn, selectedStudentId = '') {
     recordOlliStorageIssue({ feature: '수업사진', resource: 'feedback_photos', operation: 'link', student_id: finalStudentId, message: err.message || err });
   }
   const savedRow = (savedOk && typeof savedOk === 'object') ? savedOk : null;
+  if (item.growthObservationRef) await window.OlliGrowthObservation?.linkSavedFeedback(item.growthObservationRef,savedRow,finalStudentId);
   const sourceTable = getFeedbackTableNameByType(item.feedbackType || 'class');
   const savedRowId = String(savedRow?.id || savedRow?.client_record_id || item.savedRowId || '').trim();
   updateTodayFeedbackItem(id, {
@@ -1085,6 +1093,7 @@ function startTodayFeedbackRequest(options = {}) {
     studentDivision: options.studentDivision,
     studentId: options.studentId,
     feedbackType: options.feedbackType,
+    growthObservationRef: options.growthObservationRef,
     label: options.label,
     sourcePage: options.sourcePage,
     sourceText: options.userText,

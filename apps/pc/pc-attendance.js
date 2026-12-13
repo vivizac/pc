@@ -517,7 +517,7 @@ function recordModeTabsHtml() {
     return '<div class="pcAttendanceDetailBody">'
       + '<section class="pcAttendanceEditorCard" aria-label="수업 기록 작성">'
       + '<div class="pcAttendanceSharedEditorHost" id="pcAttendanceSharedEditorHost"></div></section>'
-      + '<section class="pcAttendanceCombinedCard" aria-label="피드백 보관함"><div class="pcAttendanceArchiveHead"><div class="pcAttendanceArchiveTitle">피드백 보관함</div><div class="pcAttendanceArchiveMonths" id="pcAttendanceArchiveMonths"></div></div>'
+      + '<section class="pcAttendanceCombinedCard" aria-label="피드백 보관함"><div class="pcAttendanceArchiveHead"><div class="pcAttendanceArchiveTitle" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><span>피드백 보관함</span><button type="button" class="olliGrowthHistoryButton" style="border:1px solid #c5d6cf;background:#f5faf8;color:#285b4b;border-radius:8px;padding:6px 9px;font:inherit;cursor:pointer" onclick="pcOpenStudentGrowthHistory()">학생 성장 이력</button></div><div class="pcAttendanceArchiveMonths" id="pcAttendanceArchiveMonths"></div></div>'
       + '<div class="pcAttendanceCombinedBody" id="pcAttendanceCombinedBody">'+recordContent+'</div></section></div>';
   }
 
@@ -1012,6 +1012,17 @@ function recordModeTabsHtml() {
     writePcPersonalityViewPrefs({ division: core().state.attendanceDivision, sortMode: state.sortMode });
     renderList();
   }
+
+  function openStudentGrowthHistory() {
+    const studentId=String(state.selectedStudentId||'');
+    const student=typeof findStudentById==='function'?findStudentById(studentId):null;
+    if(!student||String(student.id||'')!==studentId)return;
+    if(!global.OlliGrowthObservation?.openHistory){global.showPushToast?.('성장 이력 모듈을 불러오지 못했습니다.');return;}
+    return global.OlliGrowthObservation.openHistory(student,{
+      loadFeedback:target=>loadAttendanceFeedbackRowsSecure('feedbacks',target,80)
+    });
+  }
+  global.pcOpenStudentGrowthHistory=openStudentGrowthHistory;
 
   const api = { studentMatchesDay, renderContext, ensureDetailPanel, open, renderList, filterDivision, filterDay, setSortMode, selectStudent, setRecordMode, selectArchiveMonth, refreshSelected: refreshSelectedRecord, pruneVerifiedLegacyRecordCaches, decorateRows, unmountEditor: unmountRecordEditor };
   global.OlliPcPersonalityRecords = api;
