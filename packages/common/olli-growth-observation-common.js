@@ -596,8 +596,212 @@
       p_milestone_months:response.milestone_months,p_due_date:response.due_date,p_expected_revision:response.current_revision},
       historyBasis:response.history_basis,pending};
   }
-  // No DOM, network, cache, account/academy context, dates or side effects.
+  // STEP 5. The existing feedback handlers invoke this adapter directly.
+  // Observation answers are never included in the existing AI request.
+  const activeChecks=new Set();
+  const clean=v=>String(v??'').trim();
+  function koreanDate(now=Date.now()) {return new Date(now+9*60*60*1000).toISOString().slice(0,10);}
+  function notice(message) {
+    try {if(typeof globalThis.showPushToast==='function')globalThis.showPushToast(message);else console.warn(message);}catch(_){}
+  }
+  function scope() {
+    const g=globalThis;
+    const academyId=clean(g.getOlliCurrentAcademyId?.());
+    const sessionToken=clean(typeof g.getOlliPhoneWritableAccountSessionToken==='function'?g.getOlliPhoneWritableAccountSessionToken():g.localStorage?.getItem('olli_account_session_token_v1'));
+    if(!academyId||!sessionToken||typeof g.supabase!=='function')fail('OBSERVATION_SESSION_MISSING');
+    return {academyId,sessionToken};
+  }
+  async function scopedRpc(binding,action,params={}) {
+    const assertScope=()=>{const c=scope();if(c.academyId!==binding.academyId||c.sessionToken!==binding.sessionToken)fail('OBSERVATION_SCOPE_CHANGED');};
+    assertScope();
+    const raw=await globalThis.supabase('POST','rpc/olli_student_growth_observation_access',{
+      p_session_token:binding.sessionToken,p_academy_id:binding.academyId,p_student_id:binding.studentId,p_action:action,...params
+    });
+    assertScope();
+    const value=Array.isArray(raw)&&raw.length===1?raw[0]:raw;
+    if(!isRecord(value))fail('OBSERVATION_RESPONSE_INVALID');
+    return value;
+  }
+  function newRequestId() {
+    if(typeof globalThis.crypto?.randomUUID==='function')return globalThis.crypto.randomUUID();
+    fail('OBSERVATION_REQUEST_ID_UNAVAILABLE');
+  }
+  function makeRef(binding,milestone,revision) {
+    return {academyId:binding.academyId,studentId:binding.studentId,milestoneMonths:milestone,revision,
+      clientRecordId:'growthobs_'+binding.studentId+'_'+milestone};
+  }
+  function validRef(ref) {
+    return isRecord(ref)&&!!clean(ref.academyId)&&!!clean(ref.studentId)&&MILESTONES.includes(ref.milestoneMonths)&&
+      Number.isInteger(ref.revision)&&ref.revision>0&&ref.clientRecordId==='growthobs_'+ref.studentId+'_'+ref.milestoneMonths;
+  }
+  function ensureFeedbackScope(ref,studentId) {
+    if(ref&&(!validRef(ref)||clean(studentId)!==ref.studentId||clean(globalThis.getOlliCurrentAcademyId?.())!==ref.academyId))
+      fail('OBSERVATION_SCOPE_CHANGED');
+  }
+  async function weeklyContext(student,autoContext) {
+    const id=clean(student?.id),date=koreanDate();
+    if(!id||student?.__olliTrialSessionId)return {sessionKind:'trial',feedbackDate:date};
+    if(clean(autoContext?.studentId)===id&&autoContext?.sourceKind)
+      return {sessionKind:clean(autoContext.sourceKind),feedbackDate:date};
+    try {
+      const g=globalThis,entry=g.getOlliTodayScheduleEntry?.(id);
+      if(entry?.makeup)return {sessionKind:'makeup',feedbackDate:date};
+      if(entry?.regular)return {sessionKind:'regular',feedbackDate:date};
+      const service=g.OlliTimetableService;
+      if(service&&typeof service.loadWeek==='function'){
+        const d=new Date(date+'T00:00:00Z'),weekday=d.getUTCDay();
+        d.setUTCDate(d.getUTCDate()-(weekday===0?6:weekday-1));
+        const week=await service.loadWeek(d.toISOString().slice(0,10));
+        const same=r=>clean(r?.student_id)===id;
+        const one=(week?.one_time_sessions||[]).some(r=>same(r)&&clean(r.session_date)===date&&!/cancel/i.test(clean(r.status)));
+        const regular=(week?.enrollments||[]).some(r=>same(r)&&Number(r.weekday)===weekday&&
+          (!clean(r.effective_from||r.start_date)||clean(r.effective_from||r.start_date)<=date)&&
+          (!clean(r.effective_to||r.end_date)||clean(r.effective_to||r.end_date)>=date));
+        return {sessionKind:one?'makeup':regular?'regular':'unknown',feedbackDate:date};
+      }
+    }catch(_){}
+    // Unknown or ambiguous schedule is not evidence of a regular class.
+    return {sessionKind:'unknown',feedbackDate:date};
+  }
+  function openObservationDialog({studentName,milestone,state,save}) {
+    const doc=globalThis.document;
+    if(!doc?.body)fail('OBSERVATION_UI_UNAVAILABLE');
+    return new Promise(resolve=>{
+      let draft=restore(state),busy=false,closed=false,dirty=false;
+      const overlay=doc.createElement('div'),panel=doc.createElement('section');
+      overlay.style.cssText='position:fixed;inset:0;z-index:2147483000;background:#0008;display:flex;align-items:center;justify-content:center;padding:12px;';
+      panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','true');panel.setAttribute('aria-label','학생 성향 관찰지');
+      panel.style.cssText='background:#fff;color:#222;width:min(640px,100%);max-height:90vh;max-height:90dvh;display:flex;flex-direction:column;border-radius:16px;overflow:hidden;box-shadow:0 12px 50px #0005;';
+      const make=(tag,label,style='')=>{const el=doc.createElement(tag);el.textContent=label;el.style.cssText=style;return el;};
+      const title=make('h2',studentName+' · '+milestone+'개월 성향 관찰지','font-size:18px;margin:16px 16px 4px;');
+      const progress=make('p','','margin:0 16px 10px;font-size:13px;');
+      const area=make('div','','overflow:auto;padding:0 16px;min-height:0;overscroll-behavior:contain;');
+      const message=make('p','','margin:8px 16px;font-size:13px;color:#a34a28;');message.setAttribute('role','status');
+      const actions=make('div','','display:flex;gap:8px;padding:12px 16px;justify-content:flex-end;flex-wrap:wrap;');
+      const button=(label,handler)=>{const b=make('button',label,'border:1px solid #8a9299;border-radius:9px;padding:9px 13px;background:transparent;color:inherit;font:inherit;cursor:pointer;');b.type='button';b.addEventListener('click',handler);return b;};
+      const cancel=button('닫기',()=>{if(busy)return;if(dirty&&!globalThis.confirm('아직 서버에 저장하지 않은 변경 내용이 있습니다. 닫으면 이 변경 내용만 저장되지 않습니다. 기존 서버 기록과 피드백 원문은 유지됩니다. 닫으시겠습니까?'))return;finish({cancelled:true});});
+      const draftBtn=button('임시 저장',()=>submit('save_draft'));
+      const completeBtn=button('저장 후 피드백 생성',()=>submit('complete'));
+      completeBtn.style.background='#356f60';completeBtn.style.color='#fff';
+      actions.append(cancel,draftBtn,completeBtn);
+      const buttons=[];let lastGroup='';
+      for(const q of questions){
+        if(q.group!==lastGroup){area.append(make('h3',q.group,'font-size:15px;margin:17px 0 8px;'));lastGroup=q.group;}
+        area.append(make('div',q.label+(q.required?' · 필수':' · 선택')+' / '+(q.multiple?'복수':'단일'),'font-size:14px;font-weight:600;margin:9px 0 5px;'));
+        const row=make('div','','display:flex;flex-wrap:wrap;gap:5px;margin-bottom:10px;');
+        for(const o of q.options){const b=button(o.label,()=>{if(busy)return;draft=toggleOption(draft,q.id,o.id);dirty=true;render();});buttons.push({b,q,o});row.append(b);}
+        area.append(row);
+      }
+      area.append(make('label','기타 특이사항 (선택)','display:block;margin:12px 0 4px;'));
+      const notes=doc.createElement('textarea');notes.rows=3;notes.value=draft.special_notes;
+      notes.style.cssText='box-sizing:border-box;width:100%;padding:8px;border:1px solid #aaa;border-radius:8px;background:transparent;color:inherit;font:inherit;';
+      notes.addEventListener('input',()=>{dirty=true;try{draft=setSpecialNotes(draft,notes.value);message.textContent='';}catch(_){message.textContent='기타 특이사항은 2,000자까지 작성할 수 있습니다.';}render();});
+      area.append(notes);panel.append(title,progress,area,message,actions);overlay.append(panel);doc.body.append(overlay);
+      function render(){
+        const p=getProgress(draft);progress.textContent='필수 '+p.requiredAnswered+'/'+p.requiredTotal+' · 미관찰도 응답으로 인정됩니다.';
+        for(const {b,q,o} of buttons){const on=(draft.answers[q.id]||[]).includes(o.id);b.setAttribute('aria-pressed',String(on));b.style.background=on?'#d8eee6':'transparent';b.style.color=on?'#204b3e':'inherit';b.disabled=busy;}
+        notes.disabled=busy;cancel.disabled=busy;draftBtn.disabled=busy||!validNotes(notes.value);completeBtn.disabled=busy||!p.canComplete||!validNotes(notes.value);
+      }
+      function finish(result){if(closed)return;closed=true;overlay.remove();resolve(result);}
+      async function submit(action){
+        if(busy)return;busy=true;render();message.textContent='서버에 저장 중입니다.';
+        try{const result=await save(action,draft);dirty=false;if(action==='complete')finish({ref:result});else message.textContent='임시 저장했습니다.';}
+        catch(error){message.textContent='관찰지 저장을 확인하지 못했습니다. 내용은 그대로 유지됩니다. 다시 저장해 주세요. ('+clean(error?.code||error?.message)+')';}
+        finally{busy=false;if(!closed)render();}
+      }
+      render();cancel.focus();
+    });
+  }
+  async function beforeFeedback(context,deps={}) {
+    const getScope=deps.scope||scope,rpc=deps.rpc||scopedRpc,dialog=deps.dialog||openObservationDialog,
+      uuid=deps.uuid||newRequestId,warn=deps.notice||notice;
+    let prepared,binding,decision,raw,key;
+    try {
+      prepared=prepareEligibility(context);
+      if(!prepared.shouldCheck||!clean(context.studentId))return {proceed:true};
+      binding={...getScope(),studentId:clean(context.studentId)};
+      key=binding.academyId+':'+binding.studentId;
+      if(activeChecks.has(key))return {proceed:false};
+      activeChecks.add(key);
+      try {raw=await rpc(binding,'eligibility',prepared.params);decision=resolveEligibility(context,raw);}
+      catch(error){activeChecks.delete(key);throw error;}
+    }catch(error){
+      if(error?.code==='OBSERVATION_SCOPE_CHANGED'){warn('학원 또는 계정이 변경되었습니다. 현재 학생을 다시 선택해 주세요.');return {proceed:false,error:error.code};}
+      warn('성향 관찰 대상 확인이 어려워 일반 피드백을 진행합니다.');
+      return {proceed:true,warning:clean(error?.code||error?.message)};
+    }
+    try {
+      if(!decision.shouldOpen){
+        if(decision.reviewRequired)warn('휴원 이력 확인이 필요합니다. 일반 피드백은 진행합니다.');
+        if(decision.code==='ALREADY_COMPLETED'){
+          const sameContext=(raw.feedback_reference_date??null)===(context.feedbackDate??null)&&
+            (raw.feedback_target_month??null)===(context.targetMonth??null);
+          const ref=makeRef(binding,decision.milestoneMonths,decision.currentRevision);
+          if(decision.feedbackId||raw.recoverable_feedback_id){
+            if(!decision.feedbackId)await linkSavedFeedback(ref,{id:raw.recoverable_feedback_id},binding.studentId,deps);
+            if(sameContext){
+              warn('이미 서버에 저장된 피드백이 있습니다. 새로 생성하지 않았습니다.');
+              return {proceed:false,reused:true};
+            }
+            return {proceed:true};
+          }
+          // No saved feedback for this completed milestone: reuse it, never
+          // ask the teacher to fill the observation again.
+          return {proceed:true,ref};
+        }
+        return {proceed:true};
+      }
+      // From this point, a confirmed due observation must be server-saved.
+      let state=createDraft(),revision=decision.params.p_expected_revision;
+      if(revision>0){
+        const result=await rpc(binding,'list',{p_milestone_months:decision.params.p_milestone_months});
+        const row=result?.rows?.find(r=>r.milestone_months===decision.params.p_milestone_months);
+        if(result.ok!==true||!row||row.status!=='draft'||row.revision!==revision)fail('OBSERVATION_DRAFT_CHANGED');
+        state=restore(row);
+      }
+      let attempt=null;
+      const result=await dialog({studentName:context.studentName||'학생',milestone:decision.params.p_milestone_months,state,
+        save:async(action,next)=>{
+          const payload={...decision.params,...toRpcPayload(next,action),p_expected_revision:revision};
+          const fingerprint=JSON.stringify([action,payload]);
+          if(!attempt||attempt.fingerprint!==fingerprint)attempt={fingerprint,id:uuid()};
+          const saved=await rpc(binding,action,{...payload,p_request_id:attempt.id});
+          const row=saved?.row;
+          if(saved.ok!==true||saved.refresh_required===true||!row||row.academy_id!==binding.academyId||
+             row.student_id!==binding.studentId||row.milestone_months!==payload.p_milestone_months||
+             row.revision!==revision+1||row.status!==(action==='complete'?'completed':'draft')||
+             row.due_date!==payload.p_due_date||serialize(restore(row))!==serialize(next))fail(saved?.code||'OBSERVATION_SAVE_UNVERIFIED');
+          revision=row.revision;attempt=null;
+          return makeRef(binding,row.milestone_months,revision);
+        }});
+      return result?.ref?{proceed:true,ref:result.ref}:{proceed:false};
+    }catch(error){
+      warn('성향 관찰지 저장을 완료하지 못했습니다. 작성한 피드백은 유지됩니다.');
+      return {proceed:false,error:clean(error?.code||error?.message)};
+    }finally{activeChecks.delete(key);}
+  }
+  async function linkSavedFeedback(ref,row,studentId,deps={}) {
+    if(!ref)return true;
+    const warn=deps.notice||notice,getScope=deps.scope||scope,rpc=deps.rpc||scopedRpc,uuid=deps.uuid||newRequestId;
+    try{
+      if(!validRef(ref)||clean(studentId)!==ref.studentId||row?.__pending_sync||!/^[1-9][0-9]*$/.test(clean(row?.id)))fail('FEEDBACK_LINK_UNVERIFIED');
+      const binding={...getScope(),studentId:ref.studentId};
+      if(binding.academyId!==ref.academyId||row.academy_id&&clean(row.academy_id)!==ref.academyId||row.student_id&&clean(row.student_id)!==ref.studentId)fail('OBSERVATION_SCOPE_CHANGED');
+      for(let attempt=0;attempt<2;attempt++){
+        const latest=await rpc(binding,'list',{p_milestone_months:ref.milestoneMonths});
+        const record=latest?.rows?.find(r=>r.milestone_months===ref.milestoneMonths);
+        if(latest.ok!==true||!record||record.status!=='completed'||!Number.isInteger(record.revision))fail('OBSERVATION_LINK_UNVERIFIED');
+        if(record.feedback_id!=null){if(clean(record.feedback_id)===clean(row.id))return true;fail('FEEDBACK_ALREADY_LINKED');}
+        const result=await rpc(binding,'link_feedback',{p_milestone_months:ref.milestoneMonths,p_expected_revision:record.revision,p_request_id:uuid(),p_feedback_id:row.id});
+        if(result.ok===true&&clean(result.row?.feedback_id)===clean(row.id))return true;
+        if(result.code==='REVISION_CONFLICT'&&attempt===0)continue;
+        fail(result.code||'FEEDBACK_LINK_UNVERIFIED');
+      }
+      fail('FEEDBACK_LINK_UNVERIFIED');
+    }catch(error){warn('피드백은 저장됐지만 성향 관찰지 연결 확인이 필요합니다. 기존 기록은 보존됩니다.');return false;}
+  }
+  // STEP 3 state functions remain pure; STEP 5 adapter is explicitly invoked.
   // STEP 5 supplies request identity, revision and server I/O; STEP 4 owns eligibility.
   return Object.freeze({VERSION,NOT_OBSERVED,MAX_NOTES_LENGTH,groups:Object.freeze(groups),questions,
-    createDraft,restore,validateAnswers,validateState,toggleOption,clearAnswer,setSpecialNotes,getProgress,getAnswerStatus,toRpcPayload,serialize,deserialize,MILESTONES,prepareEligibility,resolveEligibility});
+    createDraft,restore,validateAnswers,validateState,toggleOption,clearAnswer,setSpecialNotes,getProgress,getAnswerStatus,toRpcPayload,serialize,deserialize,MILESTONES,prepareEligibility,resolveEligibility,beforeFeedback,weeklyContext,linkSavedFeedback,ensureFeedbackScope});
 });

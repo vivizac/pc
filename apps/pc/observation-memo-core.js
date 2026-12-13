@@ -661,7 +661,8 @@ async function requestGrowthFeedback() {
   await requestSceneCardFeedbackFromElementary(currentMemoStudent.name, text, analysisPromptText, {
     studentDivision,
     promptType: 'elementary',
-    feedbackType: 'growth'
+    feedbackType: 'growth',
+    observationCreate: true
   });
 }
 

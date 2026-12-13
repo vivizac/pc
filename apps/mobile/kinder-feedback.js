@@ -1066,6 +1066,7 @@ function serializeKinderChatFeedbackLiveItem(item){
     trialSessionId:String(item.trialSessionId || ''),
     rosterSelectionId:String(item.rosterSelectionId || ''),
     feedbackType:String(item.feedbackType || 'class'),
+    ...(item.growthObservationRef ? {growthObservationRef:item.growthObservationRef} : {}),
     label:String(item.label || '피드백'),
     sourcePage:String(item.sourcePage || 'kinderChatFeedback'),
     sourceText:String(item.sourceText || ''),
@@ -1377,6 +1378,7 @@ function syncKinderChatFeedbackLiveItemToInbox(item) {
     trialSessionId:String(item.trialSessionId || ''),
     rosterSelectionId:String(item.rosterSelectionId || ''),
     feedbackType:String(item.feedbackType || 'class'),
+    ...(item.growthObservationRef ? {growthObservationRef:item.growthObservationRef} : {}),
     label:String(item.label || '피드백'),
     sourcePage:'kinderChatFeedback',
     sourceText:String(item.sourceText || ''),
@@ -1862,6 +1864,7 @@ async function saveKinderChatFeedbackLiveOnce(id, selectedStudentId = '') {
       || (typeof isOlliFeedbackClarificationResponse === 'function'
           && isOlliFeedbackClarificationResponse(item.resultText))) return false;
   if (item.saved || item.reviewed) {
+    if(item.growthObservationRef&&item.savedRowId)await window.OlliGrowthObservation?.linkSavedFeedback(item.growthObservationRef,{id:item.savedRowId},item.savedStudentId||item.studentId);
     if (Array.isArray(item.supersededFeedbacks) && item.supersededFeedbacks.length
         && typeof retireSupersededQuickNoteFeedbacks === 'function') {
       try { await retireSupersededQuickNoteFeedbacks(item); } catch (error) { console.warn('기존 피드백 삭제 재확인 실패:', error); }
@@ -1914,14 +1917,15 @@ async function saveKinderChatFeedbackLiveOnce(id, selectedStudentId = '') {
 
   let savedOk = false;
   try {
+    window.OlliGrowthObservation?.ensureFeedbackScope(item.growthObservationRef,finalStudentId);
     savedOk = await autoSaveGeneratedFeedback(item.resultText, {
       feedbackType: item.feedbackType || 'class',
       studentDivision: item.studentDivision || 'elementary',
       studentName: item.studentName || '',
       studentId: finalStudentId,
       quickNoteRequestId: item.id,
-      clientRecordId: Array.isArray(item.supersededFeedbacks) && item.supersededFeedbacks.length
-        ? 'corrected_' + String(item.id || '') : 'quicknote_' + String(item.id || '')
+      clientRecordId: item.growthObservationRef?.clientRecordId || (Array.isArray(item.supersededFeedbacks) && item.supersededFeedbacks.length
+        ? 'corrected_' + String(item.id || '') : 'quicknote_' + String(item.id || ''))
     }, null);
   } catch (err) {
     console.error('LIVE 피드백 자동 저장 오류:', err);
@@ -1953,6 +1957,7 @@ async function saveKinderChatFeedbackLiveOnce(id, selectedStudentId = '') {
   }
 
   const savedRow = savedOk && typeof savedOk === 'object' ? savedOk : null;
+  if (item.growthObservationRef) await window.OlliGrowthObservation?.linkSavedFeedback(item.growthObservationRef,savedRow,finalStudentId);
   const sourceTable = typeof getFeedbackTableNameByType === 'function'
     ? getFeedbackTableNameByType(item.feedbackType || 'class')
     : '';
@@ -2013,6 +2018,7 @@ function startKinderChatFeedbackLiveRequest(options = {}) {
     trialSessionId:String(options.trialSessionId || ''),
     rosterSelectionId:String(options.rosterSelectionId || ''),
     feedbackType: options.feedbackType || 'class',
+    ...(options.growthObservationRef && !options.supersededFeedbacks?.length ? {growthObservationRef:options.growthObservationRef} : {}),
     label: options.label || '피드백',
     sourcePage: 'kinderChatFeedback',
     sourceText: String(options.userText || ''),

@@ -444,7 +444,15 @@ begin
     order by o.revision desc limit 1;
     if v_current.status='completed' then
       return v_eligibility||jsonb_build_object('eligible',false,'code','ALREADY_COMPLETED',
-        'current_revision',v_current.revision,'observation_id',v_current.id,'feedback_id',v_current.feedback_id);
+        'current_revision',v_current.revision,'observation_id',v_current.id,'feedback_id',v_current.feedback_id,
+        'feedback_reference_date',v_current.feedback_reference_date,'feedback_target_month',v_current.feedback_target_month,
+        'recoverable_feedback_id',(select f.id from public.feedbacks f
+          where f.academy_id=p_academy_id and f.student_id=p_student_id and not coalesce(f.is_deleted,false)
+            and f.client_mutation_id='growthobs_'||p_student_id::text||'_'||v_current.milestone_months::text
+            and f.created_at>=v_current.observed_at
+            and ((v_current.division_at_observation='kinder' and f.feedback_type='class')
+              or (v_current.division_at_observation='elementary' and f.feedback_type='growth' and f.target_month=v_current.feedback_target_month))
+          order by f.id limit 1));
     end if;
     if v_current.status='draft' and v_current.observer_member_id<>v_member and not v_admin then
       return v_eligibility||jsonb_build_object('ok',false,'eligible',false,'code','DRAFT_OWNED_BY_OTHER',
@@ -613,9 +621,7 @@ begin
     if v_current.status is distinct from 'completed' then
       return jsonb_build_object('ok',false,'code','COMPLETED_OBSERVATION_REQUIRED');
     end if;
-    if not v_admin and v_current.observer_member_id<>v_member then
-      return jsonb_build_object('ok',false,'code','PERMISSION_DENIED');
-    end if;
+    -- Same-academy members may recover only the exact observation-bound feedback.
     if p_feedback_id is null or p_feedback_id<=0 or p_answers is not null
        or p_special_notes is not null or p_due_date is not null
        or p_feedback_target_month is not null or p_questionnaire_version is not null
@@ -630,6 +636,7 @@ begin
       and not coalesce(f.is_deleted,false)
       -- STEP 5 binds the exact subsequent feedback save result to this request.
       and f.created_at >= v_current.observed_at
+      and f.client_mutation_id='growthobs_'||p_student_id::text||'_'||v_current.milestone_months::text
       and ((v_current.division_at_observation='kinder' and f.feedback_type='class')
         or (v_current.division_at_observation='elementary' and f.feedback_type='growth'
             and f.target_month=v_current.feedback_target_month))

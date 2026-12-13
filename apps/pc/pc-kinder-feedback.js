@@ -999,6 +999,7 @@ async function copyAndSaveKinderChatFeedback(id, btn, selectedStudentId = '') {
   }
 
   if (item.saved || item.reviewed) {
+    if(item.growthObservationRef&&item.savedRowId)await window.OlliGrowthObservation?.linkSavedFeedback(item.growthObservationRef,{id:item.savedRowId},item.savedStudentId||item.studentId);
     if (btn) showOlliCopySuccess(btn, { restoreHtml: '저장완료', restoreDisabled: false });
     showPushToast('이미 기록실에 저장된 피드백입니다.');
     return true;
