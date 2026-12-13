@@ -225,9 +225,6 @@ begin
     return jsonb_build_object('ok',true,'rows',v_rows);
   end if;
 
-  if v_action='correct' and not v_admin then
-    return jsonb_build_object('ok',false,'code','PERMISSION_DENIED');
-  end if;
   if p_request_id is null or p_expected_revision is null or p_expected_revision<0 then
     return jsonb_build_object('ok',false,'code','REQUEST_REVISION_REQUIRED');
   end if;
@@ -412,7 +409,7 @@ grant execute on function public.olli_student_growth_observation_access(
 
 comment on function public.olli_student_growth_observation_access(
   text,uuid,uuid,text,integer,integer,uuid,date,text,integer,jsonb,text,bigint
-) is 'Session-scoped student growth observation gateway. list/history/save_draft/complete/correct/link_feedback. Use expected_revision=0 to create, a stable request UUID for retry, refresh list after conflicts or replay. No delete RPC. Teacher owns draft; completed correction and audit history require owner/manager. No AI call.';
+) is 'Session-scoped student growth observation gateway. list/history/save_draft/complete/correct/link_feedback. Use expected_revision=0 to create, a stable request UUID for retry, refresh list after conflicts or replay. No delete RPC. Teacher owns draft; same-academy active owner/manager/teacher may correct completed records; audit history requires owner/manager. No AI call.';
 
 -- Required before production release (isolated DB with synthetic fixtures only):
 -- 1. Compile migration, compare existing table/function definitions unchanged.
@@ -420,8 +417,8 @@ comment on function public.olli_student_growth_observation_access(
 -- 3. Draft -> complete with 13 required keys; optional keys absent vs not_observed.
 -- 4. Same request replay; conflicting request ID; stale revision; two concurrent completions.
 -- 5. Optional feedback link after save; reject another academy/student/type/target month.
--- 6. Teacher cannot correct completed record or inspect another teacher's draft/history.
--- 7. Admin correction preserves original answer revision and observed_at.
+-- 6. Same-academy teacher can correct completed records but cannot inspect another teacher's draft/history; cross-academy denied.
+-- 7. Teacher/admin correction preserves original answer revision, observer and observed_at; records editor.
 -- 8. Student soft deletion does not delete observations; inactive writes rejected.
 -- 9. Old PC/mobile continue to use unchanged feedback/student tables and RPCs.
 -- 10. STEP 3 common UI must exactly match V1 IDs/required/single/multiple rules.
