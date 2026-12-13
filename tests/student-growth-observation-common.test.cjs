@@ -9,7 +9,7 @@ const ROOT=path.resolve(__dirname,'..');
 const NAME='olli-growth-observation-common.js';
 const COMMON=path.join(ROOT,'packages','common');
 const source=fs.readFileSync(path.join(COMMON,NAME),'utf8');
-const sql=fs.readFileSync(path.join(ROOT,'supabase/migrations/20261213013346_student_growth_observations.sql'),'utf8');
+const sql=fs.readFileSync(path.join(ROOT,'supabase/migrations/20261213035111_student_growth_observations.sql'),'utf8');
 function extractContract(sql){
   const ids=t=>Array.from(t.matchAll(/'([a-z][a-z0-9_]*)'/g),m=>m[1]);
   const required=ids(sql.match(/v_required constant text\[\] := array\[([^\]]+)\]/)[1]);

@@ -1,3 +1,5 @@
+SET LOCAL lock_timeout = '2s';
+SET LOCAL statement_timeout = '30s';
 -- STEP 2 only: additive student growth observation storage and session-scoped RPC.
 -- REVIEW ONLY: do not apply to the production database before final approval.
 -- No change to students, feedbacks, existing RPCs, prompts, jobs, or frontend code.

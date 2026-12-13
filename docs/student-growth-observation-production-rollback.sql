@@ -1,4 +1,4 @@
--- REVIEW ONLY. NOT EXECUTED. Candidate migration 20261213013346.
+-- REVIEW ONLY. NOT EXECUTED. Applied migration 20261213035111 (original candidate 20261213013346).
 -- Only for a verified pre-launch installation, before ANY real observation.
 -- Confirm project, exact object ownership and migration identity separately.
 -- Stop on any dependency mismatch; never use CASCADE.

@@ -7,7 +7,7 @@ const root=path.resolve(__dirname,'..');
 const names=[
   "apps/mobile/olli-record-student-picker-phone-adapter.js",
   "apps/pc/pc-attendance.js",
-  "supabase/migrations/20261213013346_student_growth_observations.sql",
+  "supabase/migrations/20261213035111_student_growth_observations.sql",
   "packages/common/olli-growth-observation-common.js",
   "apps/pc/index.html",
   "apps/mobile/index.html"
@@ -106,7 +106,7 @@ async function runHistoryTests(src,api){
  await check('PC original archive title includes button with selected student handler',()=>pc.includes('onclick="pcOpenStudentGrowthHistory()"')&&pc.includes('state.selectedStudentId')&&pc.includes("loadFeedback:target=>loadAttendanceFeedbackRowsSecure('feedbacks',target,80)"));
  await check('mobile original archive header includes bound student and academy',()=>mobile.includes('onclick="event.stopPropagation(); openMemoStudentGrowthHistory();"')&&mobile.includes('menu.dataset.growthHistoryStudentId=String(student.id')&&mobile.includes('menu.dataset.growthHistoryAcademyId!==academyId'));
  await check('PC and mobile load single common source with new cache version',()=>['apps/pc/index.html','apps/mobile/index.html'].every(p=>(src[p].match(/src="olli-growth-observation-common\.js\?/g)||[]).length===1&&src[p].includes('olli-growth-observation-common.js?v=20261213-growth-observation-step7')));
- await check('SQL list returns exact same-student linked records only, no old table mutation',()=>{const s=src['supabase/migrations/20261213013346_student_growth_observations.sql'];return s.includes("and o.status='completed' and o.feedback_id=f.id")&&s.includes("where f.academy_id=p_academy_id and f.student_id=p_student_id")&&s.includes("and not coalesce(f.is_deleted,false)")&&s.includes("'can_correct',true,'linked_feedbacks'")&&!/(insert into|update|delete from)\s+public\.(students|feedbacks|summary_feedbacks)\b/i.test(s);});
+ await check('SQL list returns exact same-student linked records only, no old table mutation',()=>{const s=src['supabase/migrations/20261213035111_student_growth_observations.sql'];return s.includes("and o.status='completed' and o.feedback_id=f.id")&&s.includes("where f.academy_id=p_academy_id and f.student_id=p_student_id")&&s.includes("and not coalesce(f.is_deleted,false)")&&s.includes("'can_correct',true,'linked_feedbacks'")&&!/(insert into|update|delete from)\s+public\.(students|feedbacks|summary_feedbacks)\b/i.test(s);});
  return results;
 }
 test('STEP 6 history, correction, original archive integration and synthetic DOM',async()=>{const results=await runHistoryTests(src,api);assert.deepEqual(results.filter(x=>!x.ok),[]);});

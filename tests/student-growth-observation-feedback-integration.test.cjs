@@ -5,7 +5,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const root=path.resolve(__dirname,'..');
 const names=[
-  "supabase/migrations/20261213013346_student_growth_observations.sql",
+  "supabase/migrations/20261213035111_student_growth_observations.sql",
   "packages/common/olli-growth-observation-common.js",
   "packages/common/olli-feedback-registration-runtime.js",
   "apps/mobile/kinder-feedback.js",
@@ -174,7 +174,7 @@ async function runIntegrationTests(src,api) {
   await check('both HTML entries load one common module before shared feedback runtime',()=>['apps/pc/index.html','apps/mobile/index.html'].every(p=>{
     const s=src[p];return (s.match(/src="olli-growth-observation-common\.js\?/g)||[]).length===1&&s.indexOf('src="olli-growth-observation-common.js?')<s.indexOf('src="olli-feedback-runtime.js?');
   }));
-  await check('server link bound to exact mutation id without changing existing tables',()=>{const s=src['supabase/migrations/20261213013346_student_growth_observations.sql'];return (s.match(/f\.client_mutation_id='growthobs_'\|\|p_student_id::text\|\|'_'\|\|v_current\.milestone_months::text/g)||[]).length===2&&!/(insert into|update|delete from)\s+public\.(students|feedbacks|summary_feedbacks)\b/i.test(s);});
+  await check('server link bound to exact mutation id without changing existing tables',()=>{const s=src['supabase/migrations/20261213035111_student_growth_observations.sql'];return (s.match(/f\.client_mutation_id='growthobs_'\|\|p_student_id::text\|\|'_'\|\|v_current\.milestone_months::text/g)||[]).length===2&&!/(insert into|update|delete from)\s+public\.(students|feedbacks|summary_feedbacks)\b/i.test(s);});
   return results;
 }
 test('STEP 5 shared gate and actual feedback handlers with isolated synthetic RPC/API',async()=>{const results=await runIntegrationTests(src,api);assert.deepEqual(results.filter(x=>!x.ok),[]);});
