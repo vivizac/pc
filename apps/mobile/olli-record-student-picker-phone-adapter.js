@@ -480,6 +480,7 @@ function ensureMemoFeedbackArchiveSheet(menu) {
           <div class="memoFeedbackArchiveTitle">피드백 보관함</div>
           <div class="memoFeedbackArchiveSubtitle"></div>
         </div>
+        <button type="button" class="olliGrowthHistoryButton" style="border:1px solid #c5d6cf;background:#f5faf8;color:#285b4b;border-radius:8px;padding:6px 9px;font-size:12px;font-weight:600;white-space:nowrap" onclick="event.stopPropagation(); openMemoStudentGrowthHistory();">학생 성장 이력</button>
         <button type="button" class="memoFeedbackArchiveClose" onclick="event.stopPropagation(); closeElementaryRecordsMenu();" aria-label="닫기">&times;</button>
       </div>
       <div class="memoFeedbackArchiveContent"></div>`;
@@ -509,6 +510,8 @@ function renderMemoFeedbackArchiveSheet(menu, student, items, subtitle = '', sel
   const previousScrollTop = sheet.scrollTop;
 
   menu.dataset.memoArchiveSelectedMonth = selectedMonth;
+  menu.dataset.growthHistoryStudentId=String(student.id||'');
+  menu.dataset.growthHistoryAcademyId=String(typeof getOlliCurrentAcademyId==='function'?getOlliCurrentAcademyId()||'':'');
   const subtitleEl = sheet.querySelector('.memoFeedbackArchiveSubtitle');
   const contentEl = sheet.querySelector('.memoFeedbackArchiveContent');
   if (subtitleEl) subtitleEl.textContent = subtitle || `${student.name || ''} 받은 피드백을 최신순으로 확인해요.`;
@@ -521,6 +524,19 @@ function renderMemoFeedbackArchiveSheet(menu, student, items, subtitle = '', sel
   }
   sheet.scrollTop = previousScrollTop;
 }
+
+function openMemoStudentGrowthHistory() {
+  const menu=document.getElementById('elementaryRecordsDropup');
+  const studentId=String(menu?.dataset?.growthHistoryStudentId||'');
+  const academyId=String(typeof getOlliCurrentAcademyId==='function'?getOlliCurrentAcademyId()||'':'');
+  if(!studentId||!menu||menu.dataset.growthHistoryAcademyId!==academyId||
+     String(currentMemoStudent?.id||'')!==studentId)return;
+  if(!window.OlliGrowthObservation?.openHistory){showPushToast('성장 이력 모듈을 불러오지 못했습니다.');return;}
+  return window.OlliGrowthObservation.openHistory(currentMemoStudent,{
+    loadFeedback:target=>loadAttendanceFeedbackRowsSecure('feedbacks',target,80)
+  });
+}
+window.openMemoStudentGrowthHistory=openMemoStudentGrowthHistory;
 
 function renderMemoFeedbackArchiveLoadError(menu, error) {
   const sheet = ensureMemoFeedbackArchiveSheet(menu);

@@ -397,6 +397,7 @@ declare
   v_new public.olli_student_growth_observations%rowtype;
   v_fingerprint text;
   v_rows jsonb;
+  v_linked_feedbacks jsonb;
   v_latest_revision integer;
   v_constraint text;
   v_eligibility jsonb;
@@ -484,8 +485,26 @@ begin
         and (p_milestone_months is null or o.milestone_months=p_milestone_months)
       order by o.milestone_months,o.revision desc
     ) q;
+    -- STEP 6: only exact linked active feedback rows for this scoped student.
+    -- Full comparison only; small single-milestone calls remain lightweight.
+    if p_milestone_months is null then
+      select coalesce(jsonb_agg(jsonb_build_object(
+        'id',f.id::text,'academy_id',f.academy_id,'student_id',f.student_id,
+        'feedback_type',f.feedback_type,'target_month',f.target_month,
+        'date',f.date,'created_at',f.created_at,'content',f.content
+      ) order by f.id),'[]'::jsonb) into v_linked_feedbacks
+      from public.feedbacks f
+      where f.academy_id=p_academy_id and f.student_id=p_student_id
+        and not coalesce(f.is_deleted,false)
+        and exists (
+          select 1 from public.olli_student_growth_observations o
+          where o.academy_id=p_academy_id and o.student_id=p_student_id
+            and o.status='completed' and o.feedback_id=f.id
+        );
+    end if;
     return jsonb_build_object('ok',true,'rows',v_rows,'observation_queue',
-      private.olli_growth_observation_queue_v1(v_student,v_today,v_today));
+      private.olli_growth_observation_queue_v1(v_student,v_today,v_today),
+      'can_correct',true,'linked_feedbacks',coalesce(v_linked_feedbacks,'[]'::jsonb));
   end if;
 
   if v_action = 'history' then

@@ -1,6 +1,6 @@
 /* Olli student growth observation V1 — shared PC/mobile source.
  * Contract: supabase/migrations/20261213013346_student_growth_observations.sql
- * STEP 3 only: no UI mounting, persistence, or AI calls. */
+ * Shared questionnaire, feedback gate and history UI. No AI calls here. */
 (function(root, factory) {
   'use strict';
   const api=factory([
@@ -672,17 +672,25 @@
     // Unknown or ambiguous schedule is not evidence of a regular class.
     return {sessionKind:'unknown',feedbackDate:date};
   }
-  function openObservationDialog({studentName,milestone,state,save}) {
+  function bindObservationRuntimeCleanup(close) {
+    const root=globalThis;
+    let unregister;
+    try{unregister=root.OlliStorageCore?.AcademyContext?.registerRuntimeCleaner?.(close);}catch(_){}
+    root.addEventListener?.('olli:account-session-invalidated',close);
+    return ()=>{try{unregister?.();}catch(_){}root.removeEventListener?.('olli:account-session-invalidated',close);};
+  }
+  function openObservationDialog({studentName,milestone,state,save,mode='complete'}) {
     const doc=globalThis.document;
     if(!doc?.body)fail('OBSERVATION_UI_UNAVAILABLE');
     return new Promise(resolve=>{
-      let draft=restore(state),busy=false,closed=false,dirty=false;
+      let draft=restore(state),busy=false,closed=false,dirty=false,unbind=()=>{};
       const overlay=doc.createElement('div'),panel=doc.createElement('section');
       overlay.style.cssText='position:fixed;inset:0;z-index:2147483000;background:#0008;display:flex;align-items:center;justify-content:center;padding:12px;';
       panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','true');panel.setAttribute('aria-label','학생 성향 관찰지');
       panel.style.cssText='background:#fff;color:#222;width:min(640px,100%);max-height:90vh;max-height:90dvh;display:flex;flex-direction:column;border-radius:16px;overflow:hidden;box-shadow:0 12px 50px #0005;';
       const make=(tag,label,style='')=>{const el=doc.createElement(tag);el.textContent=label;el.style.cssText=style;return el;};
-      const title=make('h2',studentName+' · '+milestone+'개월 성향 관찰지','font-size:18px;margin:16px 16px 4px;');
+      const correcting=mode==='correct';
+      const title=make('h2',studentName+' · '+milestone+'개월 성향 관찰지'+(correcting?' 수정':''),'font-size:18px;margin:16px 16px 4px;');
       const progress=make('p','','margin:0 16px 10px;font-size:13px;');
       const area=make('div','','overflow:auto;padding:0 16px;min-height:0;overscroll-behavior:contain;');
       const message=make('p','','margin:8px 16px;font-size:13px;color:#a34a28;');message.setAttribute('role','status');
@@ -690,9 +698,9 @@
       const button=(label,handler)=>{const b=make('button',label,'border:1px solid #8a9299;border-radius:9px;padding:9px 13px;background:transparent;color:inherit;font:inherit;cursor:pointer;');b.type='button';b.addEventListener('click',handler);return b;};
       const cancel=button('닫기',()=>{if(busy)return;if(dirty&&!globalThis.confirm('아직 서버에 저장하지 않은 변경 내용이 있습니다. 닫으면 이 변경 내용만 저장되지 않습니다. 기존 서버 기록과 피드백 원문은 유지됩니다. 닫으시겠습니까?'))return;finish({cancelled:true});});
       const draftBtn=button('임시 저장',()=>submit('save_draft'));
-      const completeBtn=button('저장 후 피드백 생성',()=>submit('complete'));
+      const completeBtn=button(correcting?'수정 저장':'저장 후 피드백 생성',()=>submit(correcting?'correct':'complete'));
       completeBtn.style.background='#356f60';completeBtn.style.color='#fff';
-      actions.append(cancel,draftBtn,completeBtn);
+      if(correcting)actions.append(cancel,completeBtn);else actions.append(cancel,draftBtn,completeBtn);
       const buttons=[];let lastGroup='';
       for(const q of questions){
         if(q.group!==lastGroup){area.append(make('h3',q.group,'font-size:15px;margin:17px 0 8px;'));lastGroup=q.group;}
@@ -711,11 +719,12 @@
         for(const {b,q,o} of buttons){const on=(draft.answers[q.id]||[]).includes(o.id);b.setAttribute('aria-pressed',String(on));b.style.background=on?'#d8eee6':'transparent';b.style.color=on?'#204b3e':'inherit';b.disabled=busy;}
         notes.disabled=busy;cancel.disabled=busy;draftBtn.disabled=busy||!validNotes(notes.value);completeBtn.disabled=busy||!p.canComplete||!validNotes(notes.value);
       }
-      function finish(result){if(closed)return;closed=true;overlay.remove();resolve(result);}
+      function finish(result){if(closed)return;closed=true;unbind();overlay.remove();resolve(result);}
+      unbind=bindObservationRuntimeCleanup(()=>finish({cancelled:true,scopeChanged:true}));
       async function submit(action){
         if(busy)return;busy=true;render();message.textContent='서버에 저장 중입니다.';
-        try{const result=await save(action,draft);dirty=false;if(action==='complete')finish({ref:result});else message.textContent='임시 저장했습니다.';}
-        catch(error){message.textContent='관찰지 저장을 확인하지 못했습니다. 내용은 그대로 유지됩니다. 다시 저장해 주세요. ('+clean(error?.code||error?.message)+')';}
+        try{const result=await save(action,draft);dirty=false;if(action==='complete'||action==='correct')finish({ref:result});else message.textContent='임시 저장했습니다.';}
+        catch(error){message.textContent=error?.code==='REVISION_CONFLICT'?'다른 기기에서 먼저 수정했습니다. 현재 입력 내용과 서버 원본은 유지됩니다. 닫은 뒤 최신 기록을 다시 불러와 주세요.':'관찰지 저장을 확인하지 못했습니다. 내용은 그대로 유지됩니다. 다시 저장해 주세요. ('+clean(error?.code||error?.message)+')';}
         finally{busy=false;if(!closed)render();}
       }
       render();cancel.focus();
@@ -811,8 +820,256 @@
       fail('FEEDBACK_LINK_UNVERIFIED');
     }catch(error){warn('피드백은 저장됐지만 성향 관찰지 연결 확인이 필요합니다. 기존 기록은 보존됩니다.');return false;}
   }
-  // STEP 3 state functions remain pure; STEP 5 adapter is explicitly invoked.
+  // STEP 6: build a read-only comparison from the server response.
+  // Never repair, normalize away, or write a malformed observation.
+  function buildHistoryModel(response,binding) {
+    if(!isRecord(response)||response.ok!==true||!Array.isArray(response.rows)||
+       !isRecord(response.observation_queue)||!Array.isArray(response.observation_queue.pending)||
+       typeof response.observation_queue.review_required!=='boolean'||
+       typeof response.can_correct!=='boolean'||!Array.isArray(response.linked_feedbacks))fail(response?.code||'HISTORY_RESPONSE_INVALID');
+    const pending=readPending(response.observation_queue);
+    const queue=new Map(pending.map(p=>[p.milestoneMonths,p]));
+    const rows=new Map(),linked=new Map();
+    for(const row of response.rows){
+      if(!isRecord(row)||!MILESTONES.includes(row.milestone_months)||rows.has(row.milestone_months))fail('HISTORY_RESPONSE_INVALID');
+      const redacted=row.status==='draft'&&row.draft_owned_by_other===true;
+      if(!redacted&&(row.academy_id!==binding.academyId||row.student_id!==binding.studentId))fail('OBSERVATION_SCOPE_CHANGED');
+      rows.set(row.milestone_months,row);
+    }
+    for(const row of response.linked_feedbacks){
+      if(!isRecord(row)||row.academy_id!==binding.academyId||row.student_id!==binding.studentId||
+         !/^[1-9][0-9]*$/.test(clean(row.id))||linked.has(clean(row.id))||typeof row.content!=='string'||
+         !['class','growth'].includes(row.feedback_type))fail('HISTORY_FEEDBACK_INVALID');
+      linked.set(clean(row.id),row);
+    }
+    const periods=MILESTONES.map(milestone=>{
+      const raw=rows.get(milestone),wait=queue.get(milestone);
+      const base={milestone,raw:raw||null,pending:wait||null,canCorrect:false,state:null,feedback:null,feedbackId:null,feedbackMismatch:false,error:null};
+      if(!raw)return {...base,status:wait?'carryover_pending':response.observation_queue.review_required?'review_required':'missing'};
+      if(!Number.isInteger(raw.revision)||raw.revision<1||!['draft','completed'].includes(raw.status))
+        return {...base,status:'restore_error',error:'OBSERVATION_METADATA_INVALID'};
+      if(raw.draft_owned_by_other===true){
+        if(raw.status!=='draft')return {...base,status:'restore_error',error:'OBSERVATION_METADATA_INVALID'};
+        return {...base,status:wait?'carryover_pending':'draft_other',redacted:true};
+      }
+      try{
+        assertState(raw,raw.status==='completed');
+        if(!validDate(raw.due_date))fail('OBSERVATION_METADATA_INVALID');
+        const state=restore(raw),feedbackId=raw.feedback_id==null?null:clean(raw.feedback_id);
+        const feedback=feedbackId?linked.get(feedbackId)||null:null;
+        const mismatch=!!feedback&&(raw.division_at_observation==='elementary'
+          ? feedback.feedback_type!=='growth'||feedback.target_month!==raw.feedback_target_month
+          : feedback.feedback_type!=='class');
+        return {...base,state,status:raw.status==='completed'?'completed':wait?'carryover_pending':'draft',
+          canCorrect:raw.status==='completed'&&response.can_correct,feedbackId,feedback,feedbackMismatch:mismatch};
+      }catch(error){return {...base,status:'restore_error',error:clean(error?.code||error?.message)};}
+    });
+    return {periods,reviewRequired:response.observation_queue.review_required,reviewCode:response.observation_queue.review_code||null};
+  }
+  function historyDate(value) {
+    if(!value)return '미확인';
+    if(validDate(value))return value;
+    const d=new Date(value);
+    if(Number.isNaN(d.getTime()))return '미확인';
+    return new Date(d.getTime()+9*60*60*1000).toISOString().slice(0,10);
+  }
+  const HISTORY_LABELS=Object.freeze({
+    completed:'작성 완료',draft:'임시 저장',draft_other:'다른 선생님 작성 중',
+    carryover_pending:'이월 대기',review_required:'확인 필요',missing:'기록 없음',restore_error:'복원 오류'
+  });
+  function historyAnswer(period,question) {
+    if(period.status==='restore_error')return '복원 오류';
+    if(period.redacted)return '작성자만 조회 가능';
+    if(!period.state)return '—';
+    const selected=period.state.answers[question.id];
+    if(!selected)return '미작성';
+    return question.options.filter(o=>selected.includes(o.id)).map(o=>o.label).join(' · ');
+  }
+  function assertHistoryScope(binding,getScope) {
+    const now=getScope();
+    if(now.academyId!==binding.academyId||now.sessionToken!==binding.sessionToken)fail('OBSERVATION_SCOPE_CHANGED');
+  }
+  // Correction is an append-only RPC operation. It does not invoke AI, write a
+  // feedback, change the due date, or override somebody else's latest revision.
+  function createHistoryCorrection(binding,period,deps={}) {
+    const rpc=deps.rpc||scopedRpc,uuid=deps.uuid||newRequestId,getScope=deps.scope||scope;
+    if(!period?.canCorrect||period.status!=='completed'||!period.state||
+       period.raw?.academy_id!==binding.academyId||period.raw?.student_id!==binding.studentId)fail('CORRECTION_NOT_ALLOWED');
+    const old=period.raw;let attempt=null,finished=false,busy=false;
+    return async function saveCorrection(action,next){
+      if(action!=='correct'||finished||busy)fail('CORRECTION_NOT_ALLOWED');
+      assertHistoryScope(binding,getScope);
+      const payload={p_milestone_months:period.milestone,p_expected_revision:old.revision,...toRpcPayload(next,'correct')};
+      const fingerprint=JSON.stringify(payload);
+      if(!attempt||attempt.fingerprint!==fingerprint)attempt={fingerprint,id:uuid()};
+      busy=true;
+      try{
+        const result=await rpc(binding,'correct',{...payload,p_request_id:attempt.id});
+        assertHistoryScope(binding,getScope);
+        const row=result?.row;
+        if(result?.ok!==true||result.refresh_required===true)fail(result?.refresh_required?'REVISION_CONFLICT':result?.code||'CORRECTION_UNVERIFIED');
+        if(!row||row.academy_id!==binding.academyId||row.student_id!==binding.studentId||
+          row.milestone_months!==period.milestone||row.revision!==old.revision+1||row.status!=='completed'||
+          row.revision_reason!=='correct'||serialize(row)!==serialize(next))fail('CORRECTION_UNVERIFIED');
+        for(const field of ['enrolled_at_snapshot','due_date','division_at_observation','feedback_target_month','feedback_reference_date','observer_member_id','observer_name','observed_at','feedback_id'])
+          if((row[field]??null)!==(old[field]??null))fail('CORRECTION_UNVERIFIED',field);
+        finished=true;return row;
+      }finally{busy=false;}
+    };
+  }
+  let historyOpen=null;
+  async function openHistory(student,options={}) {
+    const getScope=options.scope||scope,rpc=options.rpc||scopedRpc,doc=options.document||globalThis.document,
+      dialog=options.dialog||openObservationDialog,warn=options.notice||notice;
+    const studentId=clean(student?.id);
+    if(!studentId||!doc?.body){warn('학생 성장 이력을 열 수 없습니다.');return null;}
+    let binding;
+    try{binding={...getScope(),studentId};}catch(_){warn('학원 및 로그인 상태를 확인해 주세요.');return null;}
+    if(historyOpen){warn('이미 학생 성장 이력이 열려 있습니다.');return null;}
+    const overlay=doc.createElement('div'),panel=doc.createElement('section');
+    const el=(tag,label='',style='')=>{const node=doc.createElement(tag);node.textContent=label;node.style.cssText=style;return node;};
+    const button=(label,handler)=>{const b=el('button',label,'border:1px solid #c4cbca;border-radius:8px;padding:8px 12px;background:#fff;color:#23483e;cursor:pointer;font:inherit;');b.type='button';b.addEventListener('click',handler);return b;};
+    overlay.style.cssText='position:fixed;inset:0;z-index:2147482990;background:#0008;display:flex;align-items:center;justify-content:center;padding:10px;box-sizing:border-box;';
+    panel.style.cssText='width:min(1100px,100%);max-height:92vh;max-height:92dvh;background:#fff;color:#222;border-radius:14px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 12px 50px #0005;';
+    panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','true');panel.setAttribute('aria-label','학생 성장 이력');
+    const head=el('div','','display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid #eee;');
+    const title=el('h2',clean(student.name||'학생')+' · 학생 성장 이력','font-size:18px;margin:0;flex:1;min-width:160px;');
+    const status=el('p','','margin:8px 16px;font-size:13px;color:#76551d;');status.setAttribute('role','status');
+    const body=el('div','','overflow:auto;padding:8px 16px 20px;overscroll-behavior:contain;min-height:0;');
+    let closed=false,loading=false,editing=false,model=null,selected=null,feedbackRows=[],feedbackError=false,serial=0,unbind=()=>{};
+    const current=()=>{if(closed)return false;try{assertHistoryScope(binding,getScope);return true;}catch(_){close(true);return false;}};
+    const close=(force=false)=>{if(closed||editing&&!force)return;closed=true;serial++;unbind();overlay.remove();historyOpen=null;model=null;feedbackRows=[];};
+    const reloadBtn=button('새로고침',()=>void load());
+    const closeBtn=button('닫기',()=>close());
+    head.append(title,reloadBtn,closeBtn);panel.append(head,status,body);overlay.append(panel);doc.body.append(overlay);historyOpen=overlay;
+    unbind=bindObservationRuntimeCleanup(()=>close(true));
+    const setStatus=text=>{status.textContent=text;};
+    function draw(){
+      if(!current()||!model)return;
+      body.replaceChildren();
+      if(model.reviewRequired)body.append(el('p','휴원 이력 확인 필요 · 관찰 시점을 확정할 수 없는 상태입니다. 기존에 작성한 기록은 그대로 확인할 수 있습니다.','background:#fff6e7;padding:10px;border-radius:8px;font-size:13px;'));
+      const cards=el('div','','display:flex;gap:6px;overflow-x:auto;padding:4px 0 10px;');
+      for(const p of model.periods){
+        const b=button(p.milestone+'개월 · '+HISTORY_LABELS[p.status],()=>{selected=p.milestone;draw();});
+        b.style.flex='0 0 auto';b.setAttribute('aria-pressed',String(selected===p.milestone));
+        if(selected===p.milestone){b.style.background='#e2f1ec';b.style.fontWeight='700';}
+        cards.append(b);
+      }
+      body.append(cards,el('p','회차별 선택 항목 비교 · 미관찰과 미작성은 별도로 표시됩니다. 좌우로 이동하여 비교하세요.','font-size:13px;margin:3px 0 8px;color:#555;'));
+      const scroll=el('div','','overflow-x:auto;border:1px solid #d9e0df;border-radius:8px;');
+      const table=el('table','','border-collapse:separate;border-spacing:0;width:100%;min-width:900px;font-size:13px;table-layout:fixed;');
+      const cell=(tag,text,sticky=false)=>el(tag,text,'text-align:left;vertical-align:top;overflow-wrap:anywhere;padding:8px;border-bottom:1px solid #e4e8e7;border-right:1px solid #e4e8e7;'+(sticky?'position:sticky;left:0;background:#f7f9f8;width:155px;z-index:1;':''));
+      const thead=el('thead'),tr=el('tr');tr.append(cell('th','관찰 항목',true));
+      for(const p of model.periods){const th=cell('th',p.milestone+'개월\n'+HISTORY_LABELS[p.status]);th.style.whiteSpace='pre-line';tr.append(th);}
+      thead.append(tr);table.append(thead);
+      const tbody=el('tbody');let group='';
+      for(const q of questions){
+        if(q.group!==group){group=q.group;const row=el('tr'),th=cell('th',group,true);th.colSpan=6;th.style.background='#eaf0ee';row.append(th);tbody.append(row);}
+        const row=el('tr');row.append(cell('th',q.label,true));
+        for(const p of model.periods)row.append(cell('td',historyAnswer(p,q)));
+        tbody.append(row);
+      }
+      const noteRow=el('tr');noteRow.append(cell('th','기타 특이사항',true));
+      for(const p of model.periods)noteRow.append(cell('td',p.status==='restore_error'?'복원 오류':p.state?(p.state.special_notes||'없음'):'—'));
+      tbody.append(noteRow);table.append(tbody);scroll.append(table);body.append(scroll);
+      const p=model.periods.find(x=>x.milestone===selected);
+      if(p){
+        body.append(el('h3',p.milestone+'개월 기록 · '+HISTORY_LABELS[p.status],'font-size:16px;margin:18px 0 8px;'));
+        if(p.status==='restore_error')body.append(el('p','저장된 관찰지를 복원하지 못했습니다. 원본은 변경되지 않았습니다. ('+p.error+')','color:#ad4228;'));
+        else{
+          if(p.raw&&!p.redacted){
+            const r=p.raw;
+            body.append(el('p','관찰 예정일: '+clean(r.due_date||'미확인')+' · 실제 관찰: '+(r.observed_at?historyDate(r.observed_at):'미완료')+
+              ' · 최초 작성자: '+clean(r.observer_name||'미확인')+' · 최근 기록: '+clean(r.recorded_by_name||'미확인')+
+              ' / '+historyDate(r.recorded_at)+' · 리비전 '+r.revision,'font-size:13px;color:#555;overflow-wrap:anywhere;'));
+          }
+          if(p.pending)body.append(el('p','이월 대기 · 예정일 '+p.pending.dueDate+' / 대상 기간 종료 '+p.pending.windowEnd+(p.pending.hasDraft?' · 임시저장 보존':''),'font-size:13px;color:#76551d;'));
+          if(p.redacted)body.append(el('p','다른 선생님이 작성 중인 임시 관찰지입니다. 권한에 따라 답변은 표시하지 않습니다.','font-size:13px;'));
+          if(p.canCorrect)body.append(button('완료 관찰지 수정',()=>void edit(p)));
+          body.append(el('h4','연결된 기존 피드백','font-size:14px;margin:15px 0 7px;'));
+          if(p.feedback){
+            if(p.feedbackMismatch)body.append(el('p','연결된 피드백의 유형 또는 대상 월이 현재 관찰 기록과 다릅니다. 기존 연결은 변경하지 않습니다.','color:#ad4228;font-size:13px;'));
+            body.append(el('p','피드백 ID '+p.feedbackId+' · '+clean(p.feedback.target_month||p.feedback.date||p.feedback.created_at||''),'font-size:12px;color:#555;'));
+            body.append(el('div',p.feedback.content,'white-space:pre-wrap;overflow-wrap:anywhere;background:#f5f7f6;padding:12px;border-radius:8px;font-size:14px;'));
+          }else body.append(el('p',p.feedbackId?'연결된 피드백을 조회할 수 없습니다. 기존 연결은 유지됩니다.':p.status==='completed'?'아직 연결된 피드백이 없습니다.':'연결된 피드백 없음','font-size:13px;color:#666;'));
+        }
+      }
+      if(options.loadFeedback){
+        body.append(el('h3','기존 수업·성장 피드백','font-size:16px;margin:20px 0 8px;'));
+        body.append(el('p','최근 기록 최대 20건 · 회차 연결과 별도로 조회합니다.','font-size:12px;color:#666;'));
+        if(feedbackError)body.append(el('p','기존 피드백 일부 또는 전체 조회에 실패했습니다. 보관함의 원본 기록은 그대로 유지됩니다.','color:#ad4228;font-size:13px;'));
+        if(!feedbackRows.length&&!feedbackError)body.append(el('p','조회된 최근 피드백이 없습니다.','font-size:13px;color:#666;'));
+        for(const row of feedbackRows){
+          const details=el('details','','border:1px solid #dce1df;border-radius:8px;margin:6px 0;padding:9px;');
+          details.append(el('summary',(row.feedback_type==='growth'?'성장 피드백':'수업 피드백')+' · '+clean(row.target_month||row.date||row.created_at||'날짜 미확인'),'cursor:pointer;font-size:13px;'),
+            el('div',row.content,'white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;margin-top:10px;'));
+          body.append(details);
+        }
+      }
+    }
+    async function load(){
+      if(loading||editing||!current())return false;
+      loading=true;reloadBtn.disabled=true;const token=++serial;
+      setStatus('서버에서 성장 이력을 불러오는 중입니다.');
+      try{
+        const [result,archive]=await Promise.allSettled([
+          lookupDeadline(()=>rpc(binding,'list',{}),options.lookupTimeoutMs??LOOKUP_TIMEOUT_MS),
+          options.loadFeedback?lookupDeadline(()=>options.loadFeedback(student),options.lookupTimeoutMs??LOOKUP_TIMEOUT_MS):Promise.resolve([])
+        ]);
+        if(token!==serial||!current())return false;
+        if(result.status!=='fulfilled')throw result.reason;
+        const next=buildHistoryModel(result.value,binding);
+        // Recent archive is a separate protected read. Never guess links by date/name.
+        feedbackError=archive.status!=='fulfilled';
+        feedbackRows=[];
+        if(!feedbackError&&options.loadFeedback){
+          const rows=archive.value;
+          if(!Array.isArray(rows))feedbackError=true;
+          else{
+            const safe=rows.filter(r=>isRecord(r)&&r.academy_id===binding.academyId&&r.student_id===binding.studentId&&!r.is_deleted&&
+              ['class','growth'].includes(r.feedback_type)&&typeof r.content==='string'&&!!r.content.trim());
+            // A foreign or malformed row is an error, not an empty response.
+            if(safe.length!==rows.filter(r=>!r?.is_deleted).length)feedbackError=true;
+            feedbackRows=safe.slice().sort((a,b)=>clean(b.created_at||b.date).localeCompare(clean(a.created_at||a.date))).slice(0,20);
+          }
+        }
+        model=next;
+        if(selected===null)selected=model.periods.filter(p=>p.status==='completed').at(-1)?.milestone||model.periods.find(p=>p.pending)?.milestone||MILESTONES[0];
+        draw();setStatus('서버 조회 완료 · 수정은 완료된 관찰지에만 가능합니다.');return true;
+      }catch(error){
+        if(current()){
+          // Keep any previous comparison on screen but disable its correction
+          // buttons until the server can be rechecked.
+          if(model){model={...model,periods:model.periods.map(p=>({...p,canCorrect:false}))};draw();}
+          else body.replaceChildren(el('p','성장 이력을 불러오지 못했습니다. 원본 기록은 변경되지 않았습니다.','font-size:14px;'));
+          setStatus('조회 오류 · '+clean(error?.code||error?.message));
+        }
+        return false;
+      }finally{loading=false;if(!closed)reloadBtn.disabled=editing;}
+    }
+    async function edit(period){
+      if(loading||editing||!current()||!period.canCorrect)return;
+      editing=true;reloadBtn.disabled=true;closeBtn.disabled=true;
+      let saved=null;
+      try{
+        const save=createHistoryCorrection(binding,period,{rpc,scope:getScope,uuid:options.uuid});
+        const result=await dialog({studentName:clean(student.name||'학생'),milestone:period.milestone,state:period.state,mode:'correct',save});
+        saved=result?.ref||null;
+        if(saved&&current()){
+          // The server-confirmed revision is shown before any optional refresh.
+          model={...model,periods:model.periods.map(p=>p.milestone===period.milestone?{...p,raw:saved,state:restore(saved),canCorrect:false}:p)};
+          draw();setStatus('수정 저장 완료 · 이전 리비전은 서버에 보존됩니다.');
+        }
+      }catch(error){if(current())setStatus('수정 확인 필요 · '+clean(error?.code||error?.message));}
+      finally{editing=false;if(!closed){reloadBtn.disabled=false;closeBtn.disabled=false;}}
+      // Even cancel may follow a revision conflict, so re-read the original.
+      if(current())await load();
+    }
+    closeBtn.focus();await load();
+    return {close:()=>close(),reload:load};
+  }
+  // STEP 3 state functions remain pure; UI and RPC are explicitly invoked.
   // STEP 5 supplies request identity, revision and server I/O; STEP 4 owns eligibility.
   return Object.freeze({VERSION,NOT_OBSERVED,MAX_NOTES_LENGTH,groups:Object.freeze(groups),questions,
-    createDraft,restore,validateAnswers,validateState,toggleOption,clearAnswer,setSpecialNotes,getProgress,getAnswerStatus,toRpcPayload,serialize,deserialize,MILESTONES,prepareEligibility,resolveEligibility,beforeFeedback,weeklyContext,linkSavedFeedback,ensureFeedbackScope});
+    createDraft,restore,validateAnswers,validateState,toggleOption,clearAnswer,setSpecialNotes,getProgress,getAnswerStatus,toRpcPayload,serialize,deserialize,MILESTONES,prepareEligibility,resolveEligibility,beforeFeedback,weeklyContext,linkSavedFeedback,ensureFeedbackScope,buildHistoryModel,historyAnswer,createHistoryCorrection,openHistory});
 });
