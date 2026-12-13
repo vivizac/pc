@@ -110,6 +110,27 @@ function runTests(api,contract) {
   });
   check("unknown question, null, arrays rejected",()=>!api.validateAnswers({unknown:['form']}).ok&&!api.validateAnswers(null).ok&&!api.validateAnswers([]).ok);
   check("invalid state object rejected",()=>!api.validateState(null).ok&&!api.validateState([]).ok);
+  const k={division:'kinder',feedbackType:'class',sessionKind:'regular',flow:'create',feedbackDate:'2027-01-26'};
+  const e={division:'elementary',feedbackType:'growth',sessionKind:'regular',flow:'create',targetMonth:'2027-07'};
+  const due={ok:true,eligible:true,code:'DUE',milestone_months:1,due_date:'2027-01-26',current_revision:0,feedback_reference_date:'2027-01-26',history_basis:'recorded_lifecycle_only'};
+  check("milestones exact",()=>eq(api.MILESTONES,[1,6,12,24,36]));
+  check("kinder context",()=>api.prepareEligibility(k).params.p_feedback_date==='2027-01-26');
+  check("elementary context",()=>api.prepareEligibility(e).params.p_feedback_target_month==='2027-07');
+  for(const sessionKind of ['makeup','trial','unknown',null]) check("excluded session "+sessionKind,()=>!api.prepareEligibility({...k,sessionKind}).shouldCheck);
+  for(const flow of ['regenerate','edit','retry','summary','unknown',null]) check("excluded flow "+flow,()=>!api.prepareEligibility({...e,flow}).shouldCheck);
+  check("fail excluded",()=>!api.prepareEligibility({...e,feedbackType:'fail'}).shouldCheck);
+  check("wrong division excluded",()=>!api.prepareEligibility({...k,feedbackType:'growth'}).shouldCheck);
+  check("invalid date blocked",()=>throws(()=>api.prepareEligibility({...k,feedbackDate:'2027-02-30'}),'FEEDBACK_DATE_INVALID'));
+  check("invalid month blocked",()=>throws(()=>api.prepareEligibility({...e,targetMonth:'2027-13'}),'TARGET_MONTH_INVALID'));
+  check("missing month blocked",()=>throws(()=>api.prepareEligibility({...e,targetMonth:null}),'TARGET_MONTH_INVALID'));
+  check("due opens",()=>{const r=api.resolveEligibility(k,due);return r.shouldOpen&&r.params.p_expected_revision===0&&r.params.p_due_date==='2027-01-26'&&r.params.p_milestone_months===1;});
+  check("draft resumes original date",()=>{const r=api.resolveEligibility({...k,feedbackDate:'2027-01-27'},{...due,code:'RESUME_DRAFT',current_revision:2});return r.shouldOpen&&r.params.p_expected_revision===2&&r.params.p_feedback_date==='2027-01-26';});
+  for(const code of ['NOT_DUE','PAUSED_MONTH','STUDENT_NOT_ACTIVE']) check("no popup "+code,()=>!api.resolveEligibility(k,{ok:true,eligible:false,code}).shouldOpen);
+  check("completed returns link context but no popup",()=>{const r=api.resolveEligibility(k,{...due,eligible:false,code:'ALREADY_COMPLETED',current_revision:2,observation_id:'fixture',feedback_id:null});return !r.shouldOpen&&r.currentRevision===2&&r.observationId==='fixture'&&r.feedbackId===null;});
+  for(const code of ['PAUSE_HISTORY_INCOMPLETE','DRAFT_OWNED_BY_OTHER','OBSERVATION_CONTEXT_CHANGED']) check("blocked "+code+" not normal skip",()=>throws(()=>api.resolveEligibility(k,{ok:false,code}),code));
+  check("malformed response rejected",()=>throws(()=>api.resolveEligibility(k,{...due,milestone_months:3}),'ELIGIBILITY_RESPONSE_INVALID'));
+  check("elementary target month preserved",()=>{const r=api.resolveEligibility(e,{...due,milestone_months:6,due_date:'2027-07-15',feedback_reference_date:null});return r.shouldOpen&&r.params.p_feedback_target_month==='2027-07'&&r.params.p_feedback_date===null;});
+  check("wrong returned target month rejected",()=>throws(()=>api.resolveEligibility(e,{...due,milestone_months:6,due_date:'2027-08-15',feedback_reference_date:null}),'ELIGIBILITY_RESPONSE_INVALID'));
   return results;
 }
 const api=require(path.join(COMMON,NAME));
@@ -158,4 +179,19 @@ test('inventory includes one common source, no application source copies are tra
     const candidate=path.join(ROOT,'apps',platform,NAME);
     if(fs.existsSync(candidate)) assert.equal(fs.readFileSync(candidate,'utf8'),source,'staged file must match canonical source');
   }
+});
+
+test('STEP 4 SQL permissions and eligibility contract',()=>{
+  assert.ok(sql.includes("m.role in ('owner','manager','teacher')"));
+  assert.ok(!sql.includes("v_action='correct' and not v_admin"));
+  assert.ok(sql.includes("v_new:=v_current; v_new.answers:=p_answers; v_new.special_notes:=v_notes;"));
+  assert.ok(sql.includes("v_member,v_member_name,v_new.revision_reason"));
+  assert.ok(sql.includes("if v_action = 'history' then\n    if not v_admin"));
+  assert.ok(sql.includes("r.state='applied' and r.effective_date<=p_today"));
+  assert.ok(sql.includes("p_enrolled_at+21"));
+  assert.ok(sql.includes("'MILESTONE_CONTEXT_INVALID'"));
+  assert.ok(sql.includes("'ALREADY_COMPLETED'"));
+  assert.ok(sql.includes("'OBSERVATION_ALREADY_COMPLETED'"));
+  assert.ok(sql.includes("where revision_reason='complete'"));
+  assert.ok(!/(insert into|update|delete from)\s+public\.(students|feedbacks|summary_feedbacks)\b/i.test(sql));
 });

@@ -531,8 +531,50 @@
     try { value=JSON.parse(text); } catch (_) { fail('STATE_JSON_INVALID'); }
     return restore(value);
   }
+  // STEP 4: server calendar is authoritative; no independent client calculator.
+  const MILESTONES=Object.freeze([1,6,12,24,36]);
+  function validDate(value) {
+    if(typeof value!=='string'||!/^20\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(value)) return false;
+    const d=new Date(value+'T00:00:00.000Z');
+    return !Number.isNaN(d.getTime())&&d.toISOString().slice(0,10)===value;
+  }
+  function prepareEligibility(context) {
+    if(!isRecord(context)) fail('CONTEXT_INVALID');
+    const {division,feedbackType,sessionKind,flow,feedbackDate,targetMonth}=context;
+    if(flow!=='create'||sessionKind!=='regular'||
+       !((division==='kinder'&&feedbackType==='class')||(division==='elementary'&&feedbackType==='growth')))
+      return {shouldCheck:false,code:'FLOW_EXCLUDED'};
+    if(division==='kinder') {
+      if(!validDate(feedbackDate)||targetMonth!=null) fail('FEEDBACK_DATE_INVALID');
+    } else if(feedbackDate!=null||typeof targetMonth!=='string'||!/^20\d{2}-(0[1-9]|1[0-2])$/.test(targetMonth)) fail('TARGET_MONTH_INVALID');
+    return {shouldCheck:true,params:{p_feedback_date:feedbackDate??null,p_feedback_target_month:targetMonth??null,
+      p_feedback_type:feedbackType,p_session_kind:sessionKind,p_flow:flow}};
+  }
+  function resolveEligibility(context,response) {
+    const prepared=prepareEligibility(context);
+    if(!prepared.shouldCheck) return {shouldOpen:false,code:prepared.code};
+    if(!isRecord(response)||response.ok!==true) fail(response?.code||'ELIGIBILITY_FAILED');
+    if(response.eligible===false) {
+      if(!['FLOW_EXCLUDED','STUDENT_NOT_ACTIVE','PAUSED_MONTH','NOT_DUE','ALREADY_COMPLETED'].includes(response.code)) fail('ELIGIBILITY_RESPONSE_INVALID');
+      if(response.code==='ALREADY_COMPLETED') {
+        if(!MILESTONES.includes(response.milestone_months)||!Number.isInteger(response.current_revision)||response.current_revision<1||typeof response.observation_id!=='string') fail('ELIGIBILITY_RESPONSE_INVALID');
+        return {shouldOpen:false,code:response.code,milestoneMonths:response.milestone_months,currentRevision:response.current_revision,observationId:response.observation_id,feedbackId:response.feedback_id??null};
+      }
+      return {shouldOpen:false,code:response.code,historyBasis:response.history_basis};
+    }
+    if(response.eligible!==true||!['DUE','RESUME_DRAFT'].includes(response.code)||
+      !MILESTONES.includes(response.milestone_months)||!validDate(response.due_date)||
+      !Number.isInteger(response.current_revision)||response.current_revision<0||
+      (response.code==='DUE'&&response.current_revision!==0)||(response.code==='RESUME_DRAFT'&&response.current_revision===0)||
+      (context.division==='kinder'&&!validDate(response.feedback_reference_date))||
+      (context.division==='kinder'&&response.code==='DUE'&&response.feedback_reference_date!==context.feedbackDate)||
+      (context.division==='elementary'&&(response.feedback_reference_date!==null||response.due_date.slice(0,7)!==context.targetMonth))) fail('ELIGIBILITY_RESPONSE_INVALID');
+    return {shouldOpen:true,code:response.code,params:{...prepared.params,p_feedback_date:response.feedback_reference_date,
+      p_milestone_months:response.milestone_months,p_due_date:response.due_date,p_expected_revision:response.current_revision},
+      historyBasis:response.history_basis};
+  }
   // No DOM, network, cache, account/academy context, dates or side effects.
   // STEP 5 supplies request identity, revision and server I/O; STEP 4 owns eligibility.
   return Object.freeze({VERSION,NOT_OBSERVED,MAX_NOTES_LENGTH,groups:Object.freeze(groups),questions,
-    createDraft,restore,validateAnswers,validateState,toggleOption,clearAnswer,setSpecialNotes,getProgress,getAnswerStatus,toRpcPayload,serialize,deserialize});
+    createDraft,restore,validateAnswers,validateState,toggleOption,clearAnswer,setSpecialNotes,getProgress,getAnswerStatus,toRpcPayload,serialize,deserialize,MILESTONES,prepareEligibility,resolveEligibility});
 });

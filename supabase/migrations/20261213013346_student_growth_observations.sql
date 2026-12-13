@@ -72,6 +72,7 @@ create table public.olli_student_growth_observations (
   due_date date not null check (isfinite(due_date) and isfinite(enrolled_at_snapshot) and due_date >= enrolled_at_snapshot),
   division_at_observation text not null check (division_at_observation in ('kinder','elementary')),
   feedback_target_month text,
+  feedback_reference_date date,
   answers jsonb not null,
   special_notes text not null default '' check (char_length(special_notes) <= 2000),
   observer_member_id uuid not null,
@@ -90,8 +91,8 @@ create table public.olli_student_growth_observations (
     unique (academy_id,student_id,milestone_months,revision),
   constraint olli_growth_observation_request_unique unique (academy_id,request_id),
   constraint olli_growth_observation_target_month_check check (
-    (division_at_observation = 'kinder' and feedback_target_month is null)
-    or (division_at_observation = 'elementary' and feedback_target_month is not null
+    (division_at_observation = 'kinder' and feedback_target_month is null and feedback_reference_date is not null and isfinite(feedback_reference_date))
+    or (division_at_observation = 'elementary' and feedback_reference_date is null and feedback_target_month is not null
         and feedback_target_month ~ '^20[0-9]{2}-(0[1-9]|1[0-2])$')
   ),
   constraint olli_growth_observation_completion_check check (
@@ -122,7 +123,7 @@ comment on column public.olli_student_growth_observations.feedback_id is
 comment on column public.olli_student_growth_observations.observed_at is
   'Server time of first completion; preserved on correction/link. recorded_at and recorded_by_member_id identify each subsequent revision.';
 comment on column public.olli_student_growth_observations.enrolled_at_snapshot is
-  'Registration date captured from the student on first save, not editable by the browser. Re-enrollment policy is a STEP 4 decision.';
+  'Registration date captured from the student on first save, not editable by the browser. Original enrolled_at remains the basis across re-enrollment; recorded pause months shift due dates.';
 comment on column public.olli_student_growth_observations.answers is
   'Object of stable question IDs to arrays of exact V1 option IDs. Missing key = unanswered; ["not_observed"] = explicitly not observed. Required keys cannot be missing on completion. No scores or AI analysis.';
 
@@ -132,6 +133,146 @@ revoke all on table public.olli_student_growth_observations
 -- Future server-side summary reads may use service_role, with explicit academy/
 -- student scope and latest completed version selection. No service-role writes.
 grant select on table public.olli_student_growth_observations to service_role;
+
+-- STEP 4: canonical server calendar. First kindergarten window: enrollment
+-- +21 through +27 days (registration day is day 1). Later kindergarten uses
+-- Mon-Sun containing the adjusted anniversary. Elementary uses its target month.
+-- Subtract each unique applied pause month from start through return's prior month.
+-- Same-month pause/return subtracts zero; only recorded lifecycle data counts.
+create function private.olli_growth_observation_schedule_v1(
+  p_enrolled_at date,p_division text,p_pause_months date[]
+) returns table(milestone_months integer,due_date date,window_start date,window_end date,pause_month_count integer)
+language sql immutable set search_path = ''
+as $$
+with milestones(m) as (values (1),(6),(12),(24),(36)),
+candidates as (
+  select m,g.n,case when p_division='kinder' and m=1
+    then (p_enrolled_at+21+make_interval(months=>g.n))::date
+    else (p_enrolled_at+make_interval(months=>m+g.n))::date end as d
+  from milestones cross join lateral generate_series(0,cardinality(coalesce(p_pause_months,array[]::date[]))) g(n)
+),
+resolved as (
+  select distinct on (c.m) c.m,c.d,c.n from candidates c
+  where c.n=(select count(distinct date_trunc('month',x.d::timestamp)::date)
+    from unnest(coalesce(p_pause_months,array[]::date[])) x(d)
+    where date_trunc('month',x.d::timestamp)::date between date_trunc('month',p_enrolled_at::timestamp)::date
+      and date_trunc('month',c.d::timestamp)::date)
+  order by c.m,c.n
+)
+select r.m as milestone_months,r.d as due_date,
+  case when p_division='elementary' then date_trunc('month',r.d::timestamp)::date
+    when r.m=1 then r.d else date_trunc('week',r.d::timestamp)::date end as window_start,
+  case when p_division='elementary' then (date_trunc('month',r.d::timestamp)+interval '1 month - 1 day')::date
+    when r.m=1 then r.d+6 else date_trunc('week',r.d::timestamp)::date+6 end as window_end,
+  r.n as pause_month_count
+from resolved r order by r.m
+$$;
+revoke all on function private.olli_growth_observation_schedule_v1(date,text,date[])
+  from public,anon,authenticated,service_role;
+
+create function private.olli_growth_observation_pause_months(
+  p_academy uuid,p_student uuid,p_enrolled date,p_today date
+) returns jsonb
+language sql stable set search_path = ''
+as $$
+with events as (
+  select r.* from private.olli_student_lifecycle_requests r
+  where r.academy_id=p_academy and r.student_id=p_student
+    and r.state='applied' and r.effective_date<=p_today
+),
+intervals as (
+  select e.effective_date as starts,
+    (select min(n.effective_date) from events n where n.target_status<>'paused'
+      and (n.effective_date,n.applied_at,n.id)>(e.effective_date,e.applied_at,e.id)) as ends
+  from events e where e.target_status='paused'
+  union
+  -- Recover an earlier pause from a later applied transition if its snapshot exists.
+  select (e.expected_paused_at at time zone 'Asia/Seoul')::date,e.effective_date
+  from events e where e.expected_status='paused' and e.target_status<>'paused'
+    and e.expected_paused_at is not null
+),
+months as (
+  select distinct g.d::date as d from intervals i
+  cross join lateral generate_series(
+    date_trunc('month',greatest(i.starts,p_enrolled)::timestamp),
+    date_trunc('month',least(coalesce(i.ends,p_today),p_today)::timestamp)-interval '1 month',
+    interval '1 month') g(d)
+  where i.starts<=p_today and (i.ends is null or i.ends>=i.starts)
+)
+select jsonb_build_object('months',coalesce((select jsonb_agg(d order by d) from months),'[]'::jsonb),
+  'unclosed',exists(select 1 from intervals where ends is null),
+  'history_basis','recorded_lifecycle_only')
+$$;
+revoke all on function private.olli_growth_observation_pause_months(uuid,uuid,date,date)
+  from public,anon,authenticated,service_role;
+
+-- Invoked after the existing gateway's session and academy/student checks.
+-- STEP 5 binds source flags to the actual feedback creation flow.
+create function private.olli_growth_observation_eligibility_v1(
+  p_student public.students,p_today date,p_feedback_date date,p_target_month text,
+  p_feedback_type text,p_session_kind text,p_flow text
+) returns jsonb
+language plpgsql stable set search_path = ''
+as $$
+declare
+  v_history jsonb;
+  v_pauses date[];
+  v_ref date;
+  v_match record;
+begin
+  if p_flow is distinct from 'create' or p_session_kind is distinct from 'regular'
+     or p_feedback_type is null or p_feedback_type not in ('class','growth') then
+    return jsonb_build_object('ok',true,'eligible',false,'code','FLOW_EXCLUDED');
+  end if;
+  if p_student.status is distinct from 'active' then
+    return jsonb_build_object('ok',true,'eligible',false,'code','STUDENT_NOT_ACTIVE');
+  end if;
+  if p_student.enrolled_at is null or not isfinite(p_student.enrolled_at)
+     or p_student.enrolled_at>p_today then
+    return jsonb_build_object('ok',false,'code','ENROLLMENT_INVALID');
+  end if;
+  if p_student.division='kinder' and p_feedback_type='class' then
+    if p_target_month is not null or p_feedback_date is null or not isfinite(p_feedback_date)
+       or p_feedback_date>p_today or p_feedback_date<p_student.enrolled_at then
+      return jsonb_build_object('ok',false,'code','FEEDBACK_DATE_INVALID');
+    end if;
+    v_ref:=p_feedback_date;
+  elsif p_student.division='elementary' and p_feedback_type='growth' then
+    if p_feedback_date is not null or p_target_month is null
+       or p_target_month !~ '^20[0-9]{2}-(0[1-9]|1[0-2])$'
+       or p_target_month>to_char(p_today,'YYYY-MM') then
+      return jsonb_build_object('ok',false,'code','TARGET_MONTH_INVALID');
+    end if;
+    v_ref:=(p_target_month||'-01')::date;
+    if v_ref<date_trunc('month',p_student.enrolled_at::timestamp)::date then
+      return jsonb_build_object('ok',false,'code','TARGET_MONTH_INVALID');
+    end if;
+  else
+    return jsonb_build_object('ok',true,'eligible',false,'code','FLOW_EXCLUDED');
+  end if;
+  v_history:=private.olli_growth_observation_pause_months(
+    p_student.academy_id,p_student.id,p_student.enrolled_at,p_today);
+  if (v_history->>'unclosed')::boolean then
+    return jsonb_build_object('ok',false,'code','PAUSE_HISTORY_INCOMPLETE');
+  end if;
+  select coalesce(array_agg(x.value::date),array[]::date[]) into v_pauses
+    from jsonb_array_elements_text(v_history->'months') x(value);
+  if date_trunc('month',v_ref::timestamp)::date=any(v_pauses) then
+    return jsonb_build_object('ok',true,'eligible',false,'code','PAUSED_MONTH');
+  end if;
+  select q.* into v_match from private.olli_growth_observation_schedule_v1(
+    p_student.enrolled_at,p_student.division,v_pauses) q
+  where v_ref between q.window_start and q.window_end order by q.milestone_months limit 1;
+  if not found then return jsonb_build_object('ok',true,'eligible',false,'code','NOT_DUE',
+    'history_basis','recorded_lifecycle_only'); end if;
+  return jsonb_build_object('ok',true,'eligible',true,'code','DUE',
+    'milestone_months',v_match.milestone_months,'due_date',v_match.due_date,
+    'window_start',v_match.window_start,'window_end',v_match.window_end,
+    'pause_month_count',v_match.pause_month_count,'history_basis','recorded_lifecycle_only');
+end;
+$$;
+revoke all on function private.olli_growth_observation_eligibility_v1(public.students,date,date,text,text,text,text)
+  from public,anon,authenticated,service_role;
 
 create function public.olli_student_growth_observation_access(
   p_session_token text,
@@ -146,7 +287,11 @@ create function public.olli_student_growth_observation_access(
   p_questionnaire_version integer default null,
   p_answers jsonb default null,
   p_special_notes text default null,
-  p_feedback_id bigint default null
+  p_feedback_id bigint default null,
+  p_feedback_date date default null,
+  p_feedback_type text default null,
+  p_session_kind text default null,
+  p_flow text default null
 ) returns jsonb
 language plpgsql security definer set search_path = ''
 as $$
@@ -164,6 +309,7 @@ declare
   v_rows jsonb;
   v_latest_revision integer;
   v_constraint text;
+  v_eligibility jsonb;
   v_action text := lower(btrim(coalesce(p_action,'')));
   v_notes text := coalesce(p_special_notes,'');
   v_today date := (now() at time zone 'Asia/Seoul')::date;
@@ -171,10 +317,10 @@ begin
   if p_academy_id is null or p_student_id is null then
     return jsonb_build_object('ok',false,'code','INPUT_REQUIRED');
   end if;
-  if v_action not in ('list','history','save_draft','complete','correct','link_feedback') then
+  if v_action not in ('list','history','eligibility','save_draft','complete','correct','link_feedback') then
     return jsonb_build_object('ok',false,'code','ACTION_NOT_ALLOWED');
   end if;
-  if (v_action <> 'list' or p_milestone_months is not null)
+  if (v_action not in ('list','eligibility') or p_milestone_months is not null)
      and (p_milestone_months is null or p_milestone_months not in (1,6,12,24,36)) then
     return jsonb_build_object('ok',false,'code','MILESTONE_INVALID');
   end if;
@@ -197,6 +343,34 @@ begin
   where s.id=p_student_id and s.academy_id=p_academy_id
     and not s.is_deleted and not s.is_stat_only;
   if not found then return jsonb_build_object('ok',false,'code','STUDENT_NOT_FOUND'); end if;
+
+  if v_action = 'eligibility' then
+    v_eligibility:=private.olli_growth_observation_eligibility_v1(
+      v_student,v_today,p_feedback_date,p_feedback_target_month,p_feedback_type,p_session_kind,p_flow);
+    if not coalesce((v_eligibility->>'eligible')::boolean,false) then return v_eligibility; end if;
+    select o.* into v_current from public.olli_student_growth_observations o
+    where o.academy_id=p_academy_id and o.student_id=p_student_id
+      and o.milestone_months=(v_eligibility->>'milestone_months')::integer
+    order by o.revision desc limit 1;
+    if v_current.status='completed' then
+      return v_eligibility||jsonb_build_object('eligible',false,'code','ALREADY_COMPLETED',
+        'current_revision',v_current.revision,'observation_id',v_current.id,'feedback_id',v_current.feedback_id);
+    end if;
+    if v_current.status='draft' and v_current.observer_member_id<>v_member and not v_admin then
+      return v_eligibility||jsonb_build_object('ok',false,'eligible',false,'code','DRAFT_OWNED_BY_OTHER',
+        'current_revision',v_current.revision);
+    end if;
+    if v_current.status='draft' and (v_current.enrolled_at_snapshot is distinct from v_student.enrolled_at
+      or v_current.division_at_observation is distinct from v_student.division
+      or v_current.due_date is distinct from (v_eligibility->>'due_date')::date
+      or v_current.feedback_target_month is distinct from p_feedback_target_month) then
+      return v_eligibility||jsonb_build_object('ok',false,'eligible',false,'code','OBSERVATION_CONTEXT_CHANGED',
+        'current_revision',v_current.revision);
+    end if;
+    return v_eligibility||jsonb_build_object('current_revision',coalesce(v_current.revision,0),
+      'code',case when v_current.status='draft' then 'RESUME_DRAFT' else 'DUE' end,
+      'feedback_reference_date',case when v_current.status='draft' then v_current.feedback_reference_date else p_feedback_date end);
+  end if;
 
   if v_action = 'list' then
     select coalesce(jsonb_agg(
@@ -245,7 +419,7 @@ begin
       'milestone',p_milestone_months,'expected_revision',p_expected_revision,
       'due_date',p_due_date,'target_month',p_feedback_target_month,
       'questionnaire_version',p_questionnaire_version,'answers',p_answers,
-      'notes',v_notes,'feedback_id',p_feedback_id)::text,'sha256'),'hex');
+      'notes',v_notes,'feedback_id',p_feedback_id,'feedback_date',p_feedback_date,'feedback_type',p_feedback_type,'session_kind',p_session_kind,'flow',p_flow)::text,'sha256'),'hex');
 
   select o.* into v_retry from public.olli_student_growth_observations o
   where o.academy_id=p_academy_id and o.request_id=p_request_id;
@@ -301,14 +475,22 @@ begin
     -- A changed draft context requires explicit STEP 4 recovery, not reassignment.
     if v_current.id is not null and
        (p_due_date is distinct from v_current.due_date
-        or p_feedback_target_month is distinct from v_current.feedback_target_month) then
+        or p_feedback_target_month is distinct from v_current.feedback_target_month
+        or p_feedback_date is distinct from v_current.feedback_reference_date) then
       return jsonb_build_object('ok',false,'code','OBSERVATION_CONTEXT_CHANGED');
     end if;
     if char_length(v_notes)>2000 or not private.olli_growth_observation_answers_v1_valid(p_answers,v_action='complete') then
       return jsonb_build_object('ok',false,'code','ANSWERS_INVALID');
     end if;
-    -- STEP 4 must validate the final registration/week/milestone eligibility
-    -- contract before production release; no arbitrary historical backfill.
+    v_eligibility:=private.olli_growth_observation_eligibility_v1(
+      v_student,v_today,p_feedback_date,p_feedback_target_month,p_feedback_type,p_session_kind,p_flow);
+    if not coalesce((v_eligibility->>'eligible')::boolean,false) then
+      return jsonb_build_object('ok',false,'code',coalesce(v_eligibility->>'code','NOT_DUE'));
+    end if;
+    if (v_eligibility->>'milestone_months')::integer is distinct from p_milestone_months
+       or (v_eligibility->>'due_date')::date is distinct from p_due_date then
+      return jsonb_build_object('ok',false,'code','MILESTONE_CONTEXT_INVALID');
+    end if;
     v_new.academy_id:=p_academy_id; v_new.student_id:=p_student_id;
     v_new.milestone_months:=p_milestone_months;
     v_new.status:=case when v_action='complete' then 'completed' else 'draft' end;
@@ -316,6 +498,7 @@ begin
     v_new.enrolled_at_snapshot:=coalesce(v_current.enrolled_at_snapshot,v_student.enrolled_at);
     v_new.due_date:=p_due_date; v_new.division_at_observation:=v_student.division;
     v_new.feedback_target_month:=p_feedback_target_month;
+    v_new.feedback_reference_date:=p_feedback_date;
     v_new.answers:=p_answers; v_new.special_notes:=v_notes;
     v_new.observer_member_id:=v_member; v_new.observer_name:=v_member_name;
     v_new.observed_at:=case when v_action='complete' then clock_timestamp() else null end;
@@ -327,6 +510,7 @@ begin
     end if;
     if p_questionnaire_version is distinct from v_current.questionnaire_version
        or p_due_date is not null or p_feedback_target_month is not null or p_feedback_id is not null
+       or p_feedback_date is not null or p_feedback_type is not null or p_session_kind is not null or p_flow is not null
        or char_length(v_notes)>2000
        or not private.olli_growth_observation_answers_v1_valid(p_answers,true) then
       return jsonb_build_object('ok',false,'code','CORRECTION_INVALID');
@@ -343,7 +527,8 @@ begin
     end if;
     if p_feedback_id is null or p_feedback_id<=0 or p_answers is not null
        or p_special_notes is not null or p_due_date is not null
-       or p_feedback_target_month is not null or p_questionnaire_version is not null then
+       or p_feedback_target_month is not null or p_questionnaire_version is not null
+       or p_feedback_date is not null or p_feedback_type is not null or p_session_kind is not null or p_flow is not null then
       return jsonb_build_object('ok',false,'code','LINK_INPUT_INVALID');
     end if;
     if v_current.feedback_id is not null and v_current.feedback_id<>p_feedback_id then
@@ -373,13 +558,13 @@ begin
   begin
   insert into public.olli_student_growth_observations (
     academy_id,student_id,milestone_months,revision,status,questionnaire_version,
-    enrolled_at_snapshot,due_date,division_at_observation,feedback_target_month,
+    enrolled_at_snapshot,due_date,division_at_observation,feedback_target_month,feedback_reference_date,
     answers,special_notes,observer_member_id,observer_name,observed_at,
     recorded_by_member_id,recorded_by_name,revision_reason,feedback_id,request_id,request_fingerprint
   ) values (
     p_academy_id,p_student_id,p_milestone_months,coalesce(v_current.revision,0)+1,
     v_new.status,v_new.questionnaire_version,v_new.enrolled_at_snapshot,v_new.due_date,
-    v_new.division_at_observation,v_new.feedback_target_month,v_new.answers,v_new.special_notes,
+    v_new.division_at_observation,v_new.feedback_target_month,v_new.feedback_reference_date,v_new.answers,v_new.special_notes,
     v_new.observer_member_id,v_new.observer_name,v_new.observed_at,
     v_member,v_member_name,v_new.revision_reason,v_new.feedback_id,p_request_id,v_fingerprint
   ) returning * into v_new;
@@ -401,15 +586,15 @@ end;
 $$;
 
 revoke all on function public.olli_student_growth_observation_access(
-  text,uuid,uuid,text,integer,integer,uuid,date,text,integer,jsonb,text,bigint
+  text,uuid,uuid,text,integer,integer,uuid,date,text,integer,jsonb,text,bigint,date,text,text,text
 ) from public,anon,authenticated,service_role;
 grant execute on function public.olli_student_growth_observation_access(
-  text,uuid,uuid,text,integer,integer,uuid,date,text,integer,jsonb,text,bigint
+  text,uuid,uuid,text,integer,integer,uuid,date,text,integer,jsonb,text,bigint,date,text,text,text
 ) to anon,authenticated,service_role;
 
 comment on function public.olli_student_growth_observation_access(
-  text,uuid,uuid,text,integer,integer,uuid,date,text,integer,jsonb,text,bigint
-) is 'Session-scoped student growth observation gateway. list/history/save_draft/complete/correct/link_feedback. Use expected_revision=0 to create, a stable request UUID for retry, refresh list after conflicts or replay. No delete RPC. Teacher owns draft; same-academy active owner/manager/teacher may correct completed records; audit history requires owner/manager. No AI call.';
+  text,uuid,uuid,text,integer,integer,uuid,date,text,integer,jsonb,text,bigint,date,text,text,text
+) is 'Session-scoped student growth observation gateway. list/history/eligibility/save_draft/complete/correct/link_feedback. Use expected_revision=0 to create, a stable request UUID for retry, refresh list after conflicts or replay. No delete RPC. Teacher owns draft; same-academy active owner/manager/teacher may correct completed records; audit history requires owner/manager. No AI call.';
 
 -- Required before production release (isolated DB with synthetic fixtures only):
 -- 1. Compile migration, compare existing table/function definitions unchanged.
@@ -422,7 +607,7 @@ comment on function public.olli_student_growth_observation_access(
 -- 8. Student soft deletion does not delete observations; inactive writes rejected.
 -- 9. Old PC/mobile continue to use unchanged feedback/student tables and RPCs.
 -- 10. STEP 3 common UI must exactly match V1 IDs/required/single/multiple rules.
--- 11. STEP 4 milestone/date/re-enrollment eligibility and draft context recovery.
+-- 11. STEP 4 eligibility; changed draft contexts retained and blocked for explicit recovery in STEP 5.
 -- 12. Reject unknown option IDs, empty arrays, JSON nulls, wrong-question IDs.
 -- 13. Reject two different milestones linking the same feedback; test index race.
 -- 14. Replay after later revision must require refresh, never overwrite latest UI.
