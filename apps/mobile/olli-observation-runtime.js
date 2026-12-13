@@ -519,7 +519,7 @@ async function saveElementaryFeedbackDirectlyToArchive(text, options = {}) {
   const studentName = normalizeTodayFeedbackStudentName(options.studentName || currentMemoStudent?.name || '');
   if (!studentName) throw new Error('아이 이름을 찾지 못했습니다.');
   const selectedStudentId = options.studentId || currentMemoStudent?.id || '';
-  window.OlliGrowthObservation?.ensureFeedbackScope(options.growthObservationRef,selectedStudentId);
+  if(options.growthObservationRef)window.OlliGrowthObservation?.ensureFeedbackScope(options.growthObservationRef,selectedStudentId);
   const savedStudent = await getOrCreateStudentForSupabaseSave(studentName, studentDivision, selectedStudentId);
   const rawType = options.feedbackType || 'growth';
   const tableName = getFeedbackTableNameByType(rawType);

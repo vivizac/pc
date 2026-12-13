@@ -1917,7 +1917,7 @@ async function saveKinderChatFeedbackLiveOnce(id, selectedStudentId = '') {
 
   let savedOk = false;
   try {
-    window.OlliGrowthObservation?.ensureFeedbackScope(item.growthObservationRef,finalStudentId);
+    if(item.growthObservationRef)window.OlliGrowthObservation?.ensureFeedbackScope(item.growthObservationRef,finalStudentId);
     savedOk = await autoSaveGeneratedFeedback(item.resultText, {
       feedbackType: item.feedbackType || 'class',
       studentDivision: item.studentDivision || 'elementary',

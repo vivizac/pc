@@ -270,7 +270,7 @@ async function saveElementaryFeedbackDirectly(text, options = {}) {
     ? options.studentDivision
     : (currentMemoStudent?.type === 'kinder' ? 'kinder' : 'elementary');
   const selectedStudentId = options.studentId || currentMemoStudent?.id || '';
-  window.OlliGrowthObservation?.ensureFeedbackScope(options.growthObservationRef,selectedStudentId);
+  if(options.growthObservationRef)window.OlliGrowthObservation?.ensureFeedbackScope(options.growthObservationRef,selectedStudentId);
   const savedStudent = await getOrCreateStudentForSupabaseSave(studentName, studentDivision, selectedStudentId);
   const rawType = options.feedbackType || 'growth';
   const tableName = getFeedbackTableNameByType(rawType);

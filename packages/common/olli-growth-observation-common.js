@@ -653,21 +653,28 @@
     if(clean(autoContext?.studentId)===id&&autoContext?.sourceKind)
       return {sessionKind:clean(autoContext.sourceKind),feedbackDate:date};
     try {
-      const g=globalThis,entry=g.getOlliTodayScheduleEntry?.(id);
-      if(entry?.makeup)return {sessionKind:'makeup',feedbackDate:date};
-      if(entry?.regular)return {sessionKind:'regular',feedbackDate:date};
-      const service=g.OlliTimetableService;
-      if(service&&typeof service.loadWeek==='function'){
-        const d=new Date(date+'T00:00:00Z'),weekday=d.getUTCDay();
-        d.setUTCDate(d.getUTCDate()-(weekday===0?6:weekday-1));
-        const week=await lookupDeadline(()=>service.loadWeek(d.toISOString().slice(0,10)));
-        const same=r=>clean(r?.student_id)===id;
-        const one=(week?.one_time_sessions||[]).some(r=>same(r)&&clean(r.session_date)===date&&!/cancel/i.test(clean(r.status)));
-        const regular=(week?.enrollments||[]).some(r=>same(r)&&Number(r.weekday)===weekday&&
-          (!clean(r.effective_from||r.start_date)||clean(r.effective_from||r.start_date)<=date)&&
-          (!clean(r.effective_to||r.end_date)||clean(r.effective_to||r.end_date)>=date));
-        return {sessionKind:one?'makeup':regular?'regular':'unknown',feedbackDate:date};
-      }
+      // The existing timetable loadWeek() also runs bootstrap/apply_due writes.
+      // For observation eligibility, use only the existing session-scoped read.
+      const g=globalThis,binding=scope();
+      const d=new Date(date+'T00:00:00Z'),weekday=d.getUTCDay();
+      if(weekday===0)return {sessionKind:'unknown',feedbackDate:date};
+      d.setUTCDate(d.getUTCDate()-(weekday-1));
+      const raw=await lookupDeadline(()=>g.supabase('POST','rpc/olli_schedule_week',{
+        p_session_token:binding.sessionToken,p_academy_id:binding.academyId,
+        p_week_start:d.toISOString().slice(0,10)
+      }));
+      const after=scope();
+      if(after.academyId!==binding.academyId||after.sessionToken!==binding.sessionToken)
+        return {sessionKind:'unknown',feedbackDate:date};
+      const week=Array.isArray(raw)&&raw.length===1?raw[0]:raw;
+      if(!isRecord(week)||week.ok!==true||!Array.isArray(week.enrollments)||!Array.isArray(week.one_time_sessions))
+        return {sessionKind:'unknown',feedbackDate:date};
+      const same=r=>clean(r?.student_id)===id;
+      const one=week.one_time_sessions.find(r=>same(r)&&clean(r.session_date)===date&&!/cancel/i.test(clean(r.status)));
+      const regular=week.enrollments.some(r=>same(r)&&Number(r.weekday)===weekday&&
+        (!clean(r.effective_from||r.start_date)||clean(r.effective_from||r.start_date)<=date)&&
+        (!clean(r.effective_to||r.end_date)||clean(r.effective_to||r.end_date)>=date));
+      return {sessionKind:one?(clean(one.session_type)==='trial'?'trial':'makeup'):regular?'regular':'unknown',feedbackDate:date};
     }catch(_){}
     // Unknown or ambiguous schedule is not evidence of a regular class.
     return {sessionKind:'unknown',feedbackDate:date};
@@ -679,11 +686,44 @@
     root.addEventListener?.('olli:account-session-invalidated',close);
     return ()=>{try{unregister?.();}catch(_){}root.removeEventListener?.('olli:account-session-invalidated',close);};
   }
+  // Keep keyboard focus inside the topmost observation/history dialog. No
+  // existing page handlers or global scroll/observation-memo state are changed.
+  const observationDialogStack=[];
+  function bindDialogKeyboard(panel,onClose) {
+    const doc=panel.ownerDocument;
+    if(!doc?.addEventListener)return ()=>{};
+    const previous=doc.activeElement;
+    panel.tabIndex=-1;
+    const entry={panel};observationDialogStack.push(entry);
+    const top=()=>observationDialogStack.at(-1)===entry;
+    const focusable=()=>Array.from(panel.querySelectorAll('button,input,textarea,select,a[href],[tabindex]'))
+      .filter(e=>!e.disabled&&e.tabIndex>=0&&e.getClientRects().length>0);
+    const focusFirst=()=>{const nodes=focusable();(nodes[0]||panel).focus();};
+    const onKey=e=>{
+      if(!top())return;
+      if(e.key==='Escape'){
+        e.preventDefault();e.stopImmediatePropagation();onClose();return;
+      }
+      if(e.key!=='Tab')return;
+      const nodes=focusable(),first=nodes[0],last=nodes.at(-1),active=doc.activeElement;
+      if(!nodes.length){e.preventDefault();panel.focus();return;}
+      if(!panel.contains(active)||(e.shiftKey&&active===first)||(!e.shiftKey&&active===last)){
+        e.preventDefault();(e.shiftKey?last:first).focus();
+      }
+    };
+    const onFocus=e=>{if(top()&&!panel.contains(e.target))focusFirst();};
+    doc.addEventListener('keydown',onKey,true);doc.addEventListener('focusin',onFocus,true);
+    return (restoreFocus=true)=>{
+      const index=observationDialogStack.indexOf(entry);if(index>=0)observationDialogStack.splice(index,1);
+      doc.removeEventListener('keydown',onKey,true);doc.removeEventListener('focusin',onFocus,true);
+      if(restoreFocus&&previous?.isConnected)previous.focus();
+    };
+  }
   function openObservationDialog({studentName,milestone,state,save,mode='complete'}) {
     const doc=globalThis.document;
     if(!doc?.body)fail('OBSERVATION_UI_UNAVAILABLE');
     return new Promise(resolve=>{
-      let draft=restore(state),busy=false,closed=false,dirty=false,unbind=()=>{};
+      let draft=restore(state),busy=false,closed=false,dirty=false,unbind=()=>{},unbindKeyboard=()=>{};
       const overlay=doc.createElement('div'),panel=doc.createElement('section');
       overlay.style.cssText='position:fixed;inset:0;z-index:2147483000;background:#0008;display:flex;align-items:center;justify-content:center;padding:12px;';
       panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','true');panel.setAttribute('aria-label','학생 성향 관찰지');
@@ -719,8 +759,9 @@
         for(const {b,q,o} of buttons){const on=(draft.answers[q.id]||[]).includes(o.id);b.setAttribute('aria-pressed',String(on));b.style.background=on?'#d8eee6':'transparent';b.style.color=on?'#204b3e':'inherit';b.disabled=busy;}
         notes.disabled=busy;cancel.disabled=busy;draftBtn.disabled=busy||!validNotes(notes.value);completeBtn.disabled=busy||!p.canComplete||!validNotes(notes.value);
       }
-      function finish(result){if(closed)return;closed=true;unbind();overlay.remove();resolve(result);}
+      function finish(result){if(closed)return;closed=true;unbind();overlay.remove();unbindKeyboard(!result.scopeChanged);resolve(result);}
       unbind=bindObservationRuntimeCleanup(()=>finish({cancelled:true,scopeChanged:true}));
+      unbindKeyboard=bindDialogKeyboard(panel,()=>cancel.click());
       async function submit(action){
         if(busy)return;busy=true;render();message.textContent='서버에 저장 중입니다.';
         try{const result=await save(action,draft);dirty=false;if(action==='complete'||action==='correct')finish({ref:result});else message.textContent='임시 저장했습니다.';}
@@ -936,13 +977,14 @@
     const title=el('h2',clean(student.name||'학생')+' · 학생 성장 이력','font-size:18px;margin:0;flex:1;min-width:160px;');
     const status=el('p','','margin:8px 16px;font-size:13px;color:#76551d;');status.setAttribute('role','status');
     const body=el('div','','overflow:auto;padding:8px 16px 20px;overscroll-behavior:contain;min-height:0;');
-    let closed=false,loading=false,editing=false,model=null,selected=null,feedbackRows=[],feedbackError=false,serial=0,unbind=()=>{};
+    let closed=false,loading=false,editing=false,model=null,selected=null,feedbackRows=[],feedbackError=false,serial=0,unbind=()=>{},unbindKeyboard=()=>{};
     const current=()=>{if(closed)return false;try{assertHistoryScope(binding,getScope);return true;}catch(_){close(true);return false;}};
-    const close=(force=false)=>{if(closed||editing&&!force)return;closed=true;serial++;unbind();overlay.remove();historyOpen=null;model=null;feedbackRows=[];};
+    const close=(force=false)=>{if(closed||editing&&!force)return;closed=true;serial++;unbind();overlay.remove();unbindKeyboard(!force);historyOpen=null;model=null;feedbackRows=[];};
     const reloadBtn=button('새로고침',()=>void load());
     const closeBtn=button('닫기',()=>close());
     head.append(title,reloadBtn,closeBtn);panel.append(head,status,body);overlay.append(panel);doc.body.append(overlay);historyOpen=overlay;
     unbind=bindObservationRuntimeCleanup(()=>close(true));
+    unbindKeyboard=bindDialogKeyboard(panel,()=>closeBtn.click());
     const setStatus=text=>{status.textContent=text;};
     function draw(){
       if(!current()||!model)return;

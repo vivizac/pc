@@ -977,7 +977,7 @@ async function saveTodayFeedbackItem(id, btn, selectedStudentId = '') {
     }
     finalStudentId = String(candidates[0]?.id || '');
   }
-  try { window.OlliGrowthObservation?.ensureFeedbackScope(item.growthObservationRef,finalStudentId); }
+  try { if(item.growthObservationRef)window.OlliGrowthObservation?.ensureFeedbackScope(item.growthObservationRef,finalStudentId); }
   catch (_) { showPushToast('관찰지와 연결된 학생 또는 학원이 변경되었습니다.'); return false; }
   const savedOk = await autoSaveGeneratedFeedback(item.resultText, {
     feedbackType: item.feedbackType || 'class',
