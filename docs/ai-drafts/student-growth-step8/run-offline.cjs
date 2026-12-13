@@ -1,0 +1,10 @@
+'use strict';
+const fs=require('node:fs');
+const path=require('node:path');
+const catalog=require('../../../packages/common/olli-growth-observation-common.js');
+const run=require('./offline-tests.cjs');
+const make=require('./prototype.cjs');
+const rules=fs.readFileSync(path.join(__dirname,'growth-history-rules.txt'),'utf8');
+const r=run(catalog,make,rules);
+console.log(JSON.stringify(r,null,2));
+if(r.results.some(x=>!x.ok))process.exitCode=1;

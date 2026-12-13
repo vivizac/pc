@@ -1,0 +1,372 @@
+{
+  "sourceCommit": "00eabced5c9b0fbd97114b8fbffafad9deb97a4a",
+  "method": "Actual pure JS assertions executed in isolated tool runtime, mock response rubric only; no model calls, no DB calls in this resumed task",
+  "baseline": {
+    "class": {
+      "version": 9,
+      "chars": 6346,
+      "bytes": 14447,
+      "md5": "9639eb3abdf1c1ccaa808cab9c1c92b5"
+    },
+    "elementary": {
+      "version": 3,
+      "chars": 5263,
+      "bytes": 12282,
+      "md5": "0d5d47e2d94c63f023204300933fab5c"
+    },
+    "summary": {
+      "version": 1,
+      "chars": 1228,
+      "bytes": 2745,
+      "md5": "8be403308c96225ad12fa6b2785f6f74"
+    },
+    "kinder_one_month": {
+      "version": 1,
+      "chars": 2615,
+      "bytes": 6170,
+      "md5": "6aec97e57a56948f055642f511f5eba1"
+    },
+    "fail": {
+      "version": 1,
+      "chars": 3383,
+      "bytes": 7075,
+      "md5": "09aeedd9e45e5e423f470d0216966fa1"
+    }
+  },
+  "tests": [
+    {
+      "name": "15 canonical questions, 59 base options, no copied catalog",
+      "ok": true
+    },
+    {
+      "name": "original system prefix byte-identical including CRLF and trailing newline",
+      "ok": true
+    },
+    {
+      "name": "original user input byte-identical prefix",
+      "ok": true
+    },
+    {
+      "name": "same addition only for eligible elementary creation",
+      "ok": true
+    },
+    {
+      "name": "summary automatic and manual eligible",
+      "ok": true
+    },
+    {
+      "name": "kinder first month eligible",
+      "ok": true
+    },
+    {
+      "name": "weekly class untouched",
+      "ok": true
+    },
+    {
+      "name": "failure untouched",
+      "ok": true
+    },
+    {
+      "name": "regeneration untouched",
+      "ok": true
+    },
+    {
+      "name": "warmup untouched",
+      "ok": true
+    },
+    {
+      "name": "trial untouched",
+      "ok": true
+    },
+    {
+      "name": "makeup untouched",
+      "ok": true
+    },
+    {
+      "name": "shared elementary prompt used in kinder excluded",
+      "ok": true
+    },
+    {
+      "name": "unknown prompt untouched",
+      "ok": true
+    },
+    {
+      "name": "legacy non-observation growth path untouched",
+      "ok": true
+    },
+    {
+      "name": "incorrect kinder summary route untouched",
+      "ok": true
+    },
+    {
+      "name": "no-lesson summary retains existing no-AI return",
+      "ok": true
+    },
+    {
+      "name": "no records still supplies no-evidence guard for eligible report",
+      "ok": true
+    },
+    {
+      "name": "all not_observed never converted into an observed trait",
+      "ok": true
+    },
+    {
+      "name": "missing optional differs from explicitly not observed",
+      "ok": true
+    },
+    {
+      "name": "unknown option rejected",
+      "ok": true
+    },
+    {
+      "name": "empty array rejected",
+      "ok": true
+    },
+    {
+      "name": "mixed not_observed rejected",
+      "ok": true
+    },
+    {
+      "name": "wrong questionnaire version rejected",
+      "ok": true
+    },
+    {
+      "name": "incomplete required answers rejected",
+      "ok": true
+    },
+    {
+      "name": "draft excluded",
+      "ok": true
+    },
+    {
+      "name": "future observation excluded",
+      "ok": true
+    },
+    {
+      "name": "KST report end boundary enforced",
+      "ok": true
+    },
+    {
+      "name": "invalid timestamp excluded",
+      "ok": true
+    },
+    {
+      "name": "different academy rejects whole evidence input",
+      "ok": true
+    },
+    {
+      "name": "different student rejects whole evidence input",
+      "ok": true
+    },
+    {
+      "name": "unverified scope rejects evidence",
+      "ok": true
+    },
+    {
+      "name": "lookup failure falls back without inferred traits",
+      "ok": true
+    },
+    {
+      "name": "latest eligible revision only, not two observations",
+      "ok": true
+    },
+    {
+      "name": "future correction cannot leak into old report",
+      "ok": true
+    },
+    {
+      "name": "corrupt latest does not silently fall back to old revision",
+      "ok": true
+    },
+    {
+      "name": "duplicate revision excluded",
+      "ok": true
+    },
+    {
+      "name": "both different interests retained as dated evidence, no score",
+      "ok": true
+    },
+    {
+      "name": "five canonical periods maximum",
+      "ok": true
+    },
+    {
+      "name": "kinder first month never imports later milestones",
+      "ok": true
+    },
+    {
+      "name": "same target month cutoff does not permit future snapshots merely because generated late",
+      "ok": true
+    },
+    {
+      "name": "free text injection, student IDs, teacher identity and mutation IDs never enter block",
+      "ok": true
+    },
+    {
+      "name": "canonical option labels only",
+      "ok": true
+    },
+    {
+      "name": "input not mutated",
+      "ok": true
+    },
+    {
+      "name": "rules preserve source, missing, comparison, dates and priority",
+      "ok": true
+    },
+    {
+      "name": "mock rubric missing",
+      "ok": true
+    },
+    {
+      "name": "mock rubric all unknown",
+      "ok": true
+    },
+    {
+      "name": "mock rubric single period",
+      "ok": true
+    },
+    {
+      "name": "mock rubric two different choices",
+      "ok": true
+    },
+    {
+      "name": "mock rubric no lesson quote",
+      "ok": true
+    },
+    {
+      "name": "mock rubric no actual lesson date",
+      "ok": true
+    },
+    {
+      "name": "mock rubric unsupported instruction",
+      "ok": true
+    },
+    {
+      "name": "mock rubric not a diagnosis",
+      "ok": true
+    },
+    {
+      "name": "mock positive control: same-question observations and two real lesson sources permit evidence-backed growth",
+      "ok": true
+    },
+    {
+      "name": "mock negative control: one lesson source cannot establish change",
+      "ok": true
+    },
+    {
+      "name": "mock negative control: different question at second time cannot establish same-question change",
+      "ok": true
+    },
+    {
+      "name": "mock existing quality: actual recorded quote remains usable",
+      "ok": true
+    },
+    {
+      "name": "mock existing quality: real lesson date remains usable, invented date not",
+      "ok": true
+    },
+    {
+      "name": "mock existing quality: actual teaching and proposed teaching remain distinct",
+      "ok": true
+    }
+  ],
+  "sizes": {
+    "rules": {
+      "chars": 1302,
+      "bytes": 3128,
+      "estTokens": 894,
+      "range": [
+        782,
+        1043
+      ]
+    },
+    "data0": {
+      "chars": 56,
+      "bytes": 124,
+      "estTokens": 35,
+      "range": [
+        31,
+        41
+      ]
+    },
+    "data1": {
+      "chars": 490,
+      "bytes": 1134,
+      "estTokens": 324,
+      "range": [
+        284,
+        378
+      ]
+    },
+    "data2": {
+      "chars": 908,
+      "bytes": 2104,
+      "estTokens": 601,
+      "range": [
+        526,
+        701
+      ]
+    },
+    "data5": {
+      "chars": 2165,
+      "bytes": 5017,
+      "estTokens": 1433,
+      "range": [
+        1254,
+        1672
+      ]
+    },
+    "data5max": {
+      "chars": 3175,
+      "bytes": 7587,
+      "estTokens": 2168,
+      "range": [
+        1897,
+        2529
+      ]
+    }
+  },
+  "mockPairs": [
+    {
+      "name": "missing",
+      "good": "성향은 아직 확인하기 어렵습니다.",
+      "bad": "색채 관찰력이 부족합니다."
+    },
+    {
+      "name": "all unknown",
+      "good": "수업 기록에 한해 설명합니다.",
+      "bad": "소극적인 성격입니다."
+    },
+    {
+      "name": "single period",
+      "good": "1개월 관찰 당시 형태에 관심을 보였습니다.",
+      "bad": "관찰력이 크게 성장했습니다."
+    },
+    {
+      "name": "two different choices",
+      "good": "1개월과 6개월에 서로 다른 관심이 기록되었습니다.",
+      "bad": "형태에서 색채로 발전했습니다."
+    },
+    {
+      "name": "no lesson quote",
+      "good": "형태에 관심을 보였다는 선택이 있습니다.",
+      "bad": "“형태가 좋아요”라고 말했습니다."
+    },
+    {
+      "name": "no actual lesson date",
+      "good": "관찰 기록의 선택입니다.",
+      "bad": "1월 2일 모형을 만들었습니다."
+    },
+    {
+      "name": "unsupported instruction",
+      "good": "앞으로 선택 기준을 함께 정리할 수 있습니다.",
+      "bad": "선생님이 매주 선택 기준을 지도했습니다."
+    },
+    {
+      "name": "not a diagnosis",
+      "good": "형태 중심 관심이 관찰되었습니다.",
+      "bad": "주의력 장애가 있습니다."
+    }
+  ]
+}
