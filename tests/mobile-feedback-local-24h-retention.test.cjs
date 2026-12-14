@@ -75,7 +75,7 @@ test('LIVE delegates retention to the same queue policy and preserves count',()=
  const expired={...newVerified,feedbackType:'class',createdAt:new Date(NOW-15*AGE).toISOString()};
  const m=new Map([['legacy',legacy],['pending',newPending],['saved',expired]]);
  const f=new Function('window','kcfLiveFeedbackItems','Date',live.slice(a,b)+
-  '\\nreturn {expiry:isExpiredKinderChatFeedbackLocalItem,prune:pruneExpiredKinderChatFeedbackLocalItems,retain:retainKinderChatFeedbackLiveLocalItems};')(
+  '\nreturn {expiry:isExpiredKinderChatFeedbackLocalItem,prune:pruneExpiredKinderChatFeedbackLocalItems,retain:retainKinderChatFeedbackLiveLocalItems};')(
   {isExpiredOlliPhoneLocalFeedback:q.expiry},m,Clock);
  assert.equal(f.prune(),1);
  assert.equal(m.has('pending'),true);
@@ -174,7 +174,7 @@ test('mobile daily inbox refresh does not delete earlier unexpired feedback',()=
  const a=live.indexOf('function pruneExpiredKinderChatFeedbackItems() {');
  const b=live.indexOf('function getKinderChatFeedbackItems()',a);
  let invoked=0;
- const fn=new Function('window',live.slice(a,b)+'\\nreturn pruneExpiredKinderChatFeedbackItems;')({cleanupOlliPhoneFeedbackJobQueue:()=>{invoked++;return {removed:0};}});
+ const fn=new Function('window',live.slice(a,b)+'\nreturn pruneExpiredKinderChatFeedbackItems;')({cleanupOlliPhoneFeedbackJobQueue:()=>{invoked++;return {removed:0};}});
  assert.equal(fn(),false);
  assert.equal(invoked,1);
  assert.doesNotMatch(live.slice(a,b),/itemDateKey === today|setTodayFeedbackItemsRaw/);

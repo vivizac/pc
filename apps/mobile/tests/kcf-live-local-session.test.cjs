@@ -9,8 +9,8 @@ test('QuickNote LIVE restores the academy-scoped draft without clearing unrelate
   assert(js.includes("const KCF_LIVE_SESSION_KEY_PREFIX = 'olli_kcf_live_session_v1';"));
   assert(js.includes('`${KCF_LIVE_SESSION_KEY_PREFIX}_${getKinderChatFeedbackLiveAcademyId()}`'));
   assert(js.includes('KCF_LIVE_SESSION_PERSIST_DELAY_MS = 350'));
-  assert(js.includes('KCF_LIVE_SESSION_MAX_ITEMS = 50'));
-  assert(js.includes('KCF_LIVE_SESSION_RETENTION_MS = 24 * 60 * 60 * 1000'));
+  assert(js.includes('window.isExpiredOlliPhoneLocalFeedback(item,now)'));
+  assert(js.includes('KCF_LIVE_SESSION_RETENTION_MS = 60 * 24 * 60 * 60 * 1000'));
   assert(js.includes("Date.parse(String(session?.updatedAt || session?.createdAt || ''))"));
   assert(!js.includes("String(session.dateKey || '') !== today"));
   assert(!js.includes('.filter(item => String(item.dateKey || dateKey) === dateKey)'));
