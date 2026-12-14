@@ -23,6 +23,7 @@ const OBSERVATION_MEMO_ACTION_MAX_GRAPHEMES = 24;
 const OBSERVATION_MEMO_KEYBOARD_THRESHOLD = 80;
 let observationRosterSearchQuery = '';
 let observationRosterSearchFocused = false;
+let observationRosterSearchComposing = false;
 let observationRosterSortPopupOpen = false;
 let observationRosterActiveDivision = 'elementary';
 let observationRosterOutsideClickBound = false;
@@ -376,7 +377,7 @@ function getObservationRosterStudentsForCurrentSort() {
     .filter(student => isObservationRosterActiveStudent(student));
 
   if (observationRosterSearchQuery) {
-    students = students.filter(student => String(student?.name || '').includes(observationRosterSearchQuery));
+    students = students.filter(student => String(student?.name || '').normalize('NFC').includes(observationRosterSearchQuery));
   } else {
     students = students.filter(student => isObservationRosterDivisionVisible(student));
   }
@@ -430,6 +431,7 @@ function closeObservationRosterSearch(event) {
   }
   observationRosterSearchQuery = '';
   observationRosterSearchFocused = false;
+  observationRosterSearchComposing = false;
   observationRosterSortPopupOpen = false;
   const input = document.getElementById('memoRosterSearchInput');
   if (input) {
@@ -473,22 +475,29 @@ function bindObservationRosterFooterEvents() {
       document.getElementById('memoRosterSortBtn')?.classList.remove('active');
       if (!observationRosterSearchQuery) collapseObservationRosterStudentList();
     });
-    input.addEventListener('input', () => {
-      observationRosterSearchFocused = true;
-      observationRosterSearchQuery = String(input.value || '').trim();
-      const active = document.activeElement === input;
+    const applySearchQuery = () => {
+      // Keep the original DOM input, selection and native IME transaction.
+      if (!observationRosterSearchFocused) return;
+      observationRosterSearchQuery = String(input.value || '').trim().normalize('NFC');
       renderObservationMemoRoster();
-      const nextInput = document.getElementById('memoRosterSearchInput');
-      if (active && nextInput) {
-        try {
-          nextInput.focus({ preventScroll: true });
-          nextInput.setSelectionRange(nextInput.value.length, nextInput.value.length);
-        } catch (_) {}
-      }
+    };
+    input.addEventListener('compositionstart', () => {
+      observationRosterSearchComposing = true;
+    });
+    input.addEventListener('compositionend', () => {
+      observationRosterSearchComposing = false;
+      applySearchQuery();
+    });
+    input.addEventListener('input', event => {
+      if (observationRosterSearchComposing || event.isComposing) return;
+      applySearchQuery();
+    });
+    input.addEventListener('blur', () => {
+      observationRosterSearchComposing = false;
     });
     input.addEventListener('click', event => event.stopPropagation());
     input.addEventListener('keydown', event => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.isComposing || observationRosterSearchComposing) return;
       closeObservationRosterSearch(event);
     });
   }
@@ -612,6 +621,23 @@ function renderObservationMemoRoster() {
     ? ''
     : (rows || `<div class="memoBodyRosterEmpty">${escapeHtml(emptyText)}</div>`);
 
+  // Background schedule refreshes and ordinary input events must not replace
+  // the focused search field (or interrupt a Korean IME composition).
+  const existingInput = container.querySelector('#memoRosterSearchInput');
+  const existingList = container.querySelector('.memoBodyRosterList');
+  if (existingInput && existingList &&
+      (observationRosterSearchComposing || document.activeElement === existingInput)) {
+    if (observationRosterSearchComposing) return;
+    existingList.classList.remove('memoBodyRosterListSearchCollapsing', 'is-collapsed');
+    existingList.style.removeProperty('height');
+    existingList.removeAttribute('aria-hidden');
+    existingList.inert = false;
+    existingList.innerHTML = rosterContent;
+    const sortValue = container.querySelector('.memoBodyRosterSortValue');
+    if (sortValue) sortValue.textContent = ' · ' + sortLabel;
+    container.querySelector('#memoRosterSearchBtn')?.classList.toggle('active', !!observationRosterSearchQuery);
+    return;
+  }
   container.innerHTML = `<div class="memoBodyRosterScroll"><div class="memoBodyRosterHeader"><div class="memoBodyRosterTitle">${escapeHtml(title)}</div><div class="memoBodyRosterDay"><span class="memoBodyRosterSortPrefix">정렬</span><span class="memoBodyRosterSortValue"> · ${escapeHtml(sortLabel)}</span></div></div><div class="memoBodyRosterList">${rosterContent}</div></div>${renderObservationRosterFooter()}`;
   bindObservationRosterFooterEvents();
 }
