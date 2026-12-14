@@ -46,6 +46,28 @@ test('stream chunks do not separate subject aliases and Korean particles', () =>
   }
 });
 
+test('growth headings and additional particles use the familiar given name', () => {
+  for (const [name, familiar] of [['김민슬', '민슬이'], ['최민서', '민서'], ['남궁지율', '지율이']]) {
+    for (const particle of ['만의', '만큼', '부터', '까지', '처럼', '만']) {
+      for (const prefix of ['', '이']) {
+        assert.equal(restorePrivacyResponseAliases('학생A' + prefix + particle, name), familiar + particle);
+      }
+    }
+    const source = '12월 성장노트\n<학생 A만의 집중 지도 교육 과정>\n학생A만큼, 학생A부터, 학생A까지, 학생A처럼, 학생A만, 학생A에게도.';
+    const expected = '12월 성장노트\n<' + familiar + '만의 집중 지도 교육 과정>\n' + familiar + '만큼, ' + familiar + '부터, ' + familiar + '까지, ' + familiar + '처럼, ' + familiar + '만, ' + familiar + '에게도.';
+    assert.equal(restorePrivacyResponseAliases(source, name), expected);
+    assert.equal(restorePrivacyResponseAliases(expected, name), expected);
+    const chars = Array.from(source);
+    for (let chunkSize = 1; chunkSize <= chars.length; chunkSize++) {
+      const rewriter = createPrivacyStreamRewriter(name);
+      let actual = '';
+      for (let i = 0; i < chars.length; i += chunkSize) actual += rewriter.push(chars.slice(i, i + chunkSize).join(''));
+      actual += rewriter.flush();
+      assert.equal(actual, expected, name + ' chunkSize=' + chunkSize);
+    }
+  }
+});
+
 test('PC and mobile growth use the original privacy gateway; no saving logic changed', () => {
   assert.match(chat, /requestMessages = privacyPrepared.messages/);
   assert.match(chat, /privacyGateway.assertPreparedPrivacyEgress/);
