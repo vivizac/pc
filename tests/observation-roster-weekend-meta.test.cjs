@@ -41,7 +41,7 @@ test('mobile observation puts the month on the right and keeps weekend badges in
  const from=mobile.indexOf('function renderObservationMemoRoster()');
  const to=mobile.indexOf('function applyObservationMemoNavigationIcons()',from);
  assert.ok(from>=0&&to>from);
- const root={innerHTML:''};
+ const root={innerHTML:'',querySelector:()=>null};
  vm.runInNewContext(mobile.slice(from,to)+'\nrenderObservationMemoRoster();',{
   document:{getElementById:()=>root},
   getObservationRosterSortCriterion:()=> 'name',

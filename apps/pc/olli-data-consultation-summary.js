@@ -467,8 +467,8 @@ function getAcademyConsultationSummaryKey(student, months) {
 function getAcademyConsultationSummaryItem(student, months) {
   const key = getAcademyConsultationSummaryKey(student, months);
   return academyConsultationSummaryState.items[key]
-    || window.OlliConsultationServer?.readCachedStatus?.(key)
-    || { status: 'insufficient' };
+    || (window.OlliConsultationServer?.readCachedStatus?.(key)?.status === 'ready'
+      ? window.OlliConsultationServer.readCachedStatus(key) : { status: 'checking' });
 }
 
 function setAcademyConsultationSummaryItem(key, patch) {
@@ -481,11 +481,13 @@ function setAcademyConsultationSummaryItem(key, patch) {
 function getAcademyConsultationSummaryStatusLabel(status) {
   if (status === 'ready') return '준비완료';
   if (status === 'error') return '확인오류';
-  return '자료부족';
+  if (status === 'insufficient') return '자료부족';
+  if (status === 'generating') return '생성중';
+  return '확인중';
 }
 
 function getAcademyConsultationSummaryDisplayStatus(status) {
-  return status === 'ready' || status === 'error' ? status : 'insufficient';
+  return ['ready','error','insufficient'].includes(status) ? status : 'checking';
 }
 
 function isSummaryFeedbackRowForMonth(row, monthKey) {

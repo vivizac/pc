@@ -360,21 +360,10 @@ function getKinderChatFeedbackItemDateKey(item) {
   try { return getTodayFeedbackDateKey(raw); } catch(e) { return ''; }
 }
 function pruneExpiredKinderChatFeedbackItems() {
-  const today = getTodayFeedbackDateKey();
-  const list = getTodayFeedbackItemsRaw();
-  let changed = false;
-  const next = list.filter(item => {
-    if (!isKinderChatFeedbackQueueItem(item)) return true;
-    const itemDateKey = getKinderChatFeedbackItemDateKey(item);
-    const keep = !itemDateKey || itemDateKey === today;
-    if (!keep) changed = true;
-    return keep;
-  });
-  if (changed) {
-    try { setTodayFeedbackItemsRaw(next); } catch(e) {}
-    try { renderTodayFeedbackPage(); } catch(e) {}
-  }
-  return changed;
+  // Daily badges remain date-filtered, but the queue itself follows the shared
+  // type-specific expiry policy. Never delete yesterday's unsynced feedback.
+  const cleanup = window.cleanupOlliPhoneFeedbackJobQueue;
+  return typeof cleanup === 'function' && Number(cleanup().removed || 0) > 0;
 }
 
 function getKinderChatFeedbackItems() {
@@ -964,26 +953,16 @@ const KCF_LIVE_SESSION_KEY_PREFIX = 'olli_kcf_live_session_v1';
 const KCF_LIVE_SESSION_VERSION = 1;
 const KCF_LIVE_SESSION_MAX_ITEMS = 50;
 const KCF_LIVE_SESSION_PERSIST_DELAY_MS = 350;
-const KCF_LIVE_SESSION_RETENTION_MS = 24 * 60 * 60 * 1000;
+const KCF_LIVE_SESSION_RETENTION_MS = 60 * 24 * 60 * 60 * 1000; // session envelope only; individual jobs use the shared policy
 // Only this Quick Note session is subject to age-based cleanup, not observation drafts.
 function isExpiredKinderChatFeedbackLocalItem(item,now = Date.now()) {
-  if (!item || typeof item !== 'object') return false;
-  const created = Date.parse(String(item.createdAt || item.created_at || ''));
-  if (!Number.isFinite(created) || created <= 0) return false;
-  // Use exactly the same protected/verified semantics as the Quick Note inbox.
-  if (typeof window.isOlliPhoneFeedbackProtected === 'function'
-      && window.isOlliPhoneFeedbackProtected(item)) return false;
-  return now - created >= KCF_LIVE_SESSION_RETENTION_MS;
+  // Missing shared policy is a reason to preserve, never to delete.
+  return typeof window.isExpiredOlliPhoneLocalFeedback === 'function'
+    && window.isExpiredOlliPhoneLocalFeedback(item,now);
 }
 function retainKinderChatFeedbackLiveLocalItems(items, max = KCF_LIVE_SESSION_MAX_ITEMS) {
-  // Limit completed/legacy entries only. Newly generated unsaved feedback is never
-  // discarded because the app happened to produce more than 50 jobs.
-  const protectedItem = item => typeof window.isOlliPhoneFeedbackProtected === 'function'
-    && window.isOlliPhoneFeedbackProtected(item);
-  let ordinary = 0;
-  return (Array.isArray(items) ? items : []).slice().reverse().filter(
-    item => protectedItem(item) || ++ordinary <= max
-  ).reverse();
+  // Do not evict feedback before its type-specific retention period.
+  return Array.isArray(items) ? items.slice() : [];
 }
 function pruneExpiredKinderChatFeedbackLocalItems() {
   const now = Date.now();
@@ -1113,7 +1092,7 @@ function readKinderChatFeedbackLiveSession(){
     const retained = retainKinderChatFeedbackLiveLocalItems(
       items.filter(item => !isExpiredKinderChatFeedbackLocalItem(item,now)));
     if (retained.length !== items.length || (effectiveExpiryAt > 0 && effectiveExpiryAt <= now)) {
-      // A refreshed session timestamp must never extend an individual job beyond 24h.
+      // A refreshed session timestamp must never extend an individual job beyond its type-specific retention period.
       try {
         if (retained.length) {
           localStorage.setItem(key,JSON.stringify({
@@ -1122,7 +1101,7 @@ function readKinderChatFeedbackLiveSession(){
           }));
         } else localStorage.removeItem(key);
       } catch(error) {
-        console.warn('퀵노트 24시간 보관 데이터 정리 실패:',error?.name || 'StorageError');
+        console.warn('퀵노트 기간 보관 데이터 정리 실패:',error?.name || 'StorageError');
       }
     }
     return retained.length ? { ...session,items:retained } : null;
@@ -1134,7 +1113,7 @@ function readKinderChatFeedbackLiveSession(){
           ? getOlliFeedbackStorageErrorReason(e, 'read') : 'storage_exception'
       });
     }
-    try { localStorage.removeItem(key); } catch(ignore) {}
+    // Preserve unreadable local data for recovery rather than deleting it.
     return null;
   }
 }
@@ -1804,7 +1783,7 @@ function cleanupKinderChatFeedbackPhoneLocalRetention() {
     }
     retryPendingNewQuickNoteSaves();
   } catch (error) {
-    console.warn('퀵노트 24시간 로컬 정리 실패:',error?.name || 'StorageError');
+    console.warn('퀵노트 기간 로컬 정리 실패:',error?.name || 'StorageError');
   }
 }
 window.cleanupKinderChatFeedbackPhoneLocalRetention = cleanupKinderChatFeedbackPhoneLocalRetention;

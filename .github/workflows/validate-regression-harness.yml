@@ -17,6 +17,8 @@ on:
       - 'apps/pc/olli-record-feedback-generation.js'
       - 'apps/pc/olli-data-feedback.js'
       - 'apps/mobile/olli-observation-runtime.js'
+      - 'apps/mobile/olli-observation-roster-phone.js'
+      - 'apps/mobile/tests/phone-observation-search-ime.test.cjs'
       - 'apps/mobile/olli-student-core.js'
       - 'apps/mobile/tests/olli-talk-mentions-tasks.test.cjs'
       - 'apps/mobile/tests/olli-talk-current-behavior.test.cjs'
@@ -51,6 +53,8 @@ jobs:
           node --test --test-name-pattern='edit state contract' apps/pc/tests/observation-memo-safety-contract.test.cjs
       - name: QuickNote LIVE local session and background save
         run: node --test apps/mobile/tests/kcf-live-local-session.test.cjs
+      - name: Observation roster keeps native Korean IME and focused search input
+        run: node --test apps/mobile/tests/phone-observation-search-ime.test.cjs
       - name: Growth feedback preserves the requested student in PC and Mobile
         run: node --test tests/observation-feedback-student-binding.test.cjs
       - name: Mobile Team Chat browser behavior and retained source contracts

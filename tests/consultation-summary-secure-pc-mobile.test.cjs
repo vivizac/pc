@@ -141,12 +141,9 @@ test('mobile: saved consultation summary uses protected RPC instead of forbidden
 test('both apps keep server errors distinct from genuine insufficient feedback', () => {
   for (const app of ['pc', 'mobile']) {
     assert.match(files[app], /if \(status === 'error'\) return '확인오류';/);
-    if (app === 'mobile') {
-      assert.match(files[app], /status === 'checking' \|\| status === 'generating'/);
-      assert.match(files[app], /return 'insufficient';/);
-    } else {
-      assert.match(files[app], /return status === 'ready' \|\| status === 'error' \? status : 'insufficient';/);
-    }
+    assert.match(files[app], /if \(status === 'insufficient'\) return '자료부족';/);
+    assert.match(files[app], /return '확인중';/);
+    assert.match(files[app], /\['ready','error','insufficient'\]\.includes\(status\)/);
     assert.match(files[app], /status:'error'/);
   }
   assert.match(files.mobile, /status !== 'insufficient' && status !== 'error'/);

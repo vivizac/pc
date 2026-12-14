@@ -41,15 +41,17 @@ for (const months of [1, 6, 12, 18, 24, 30]) {
     const html = renderConsultationCard(months, ['6개월마다', '12개월마다']);
     assert.match(html, new RegExp('recordAcademyRuleChip">' + months + '개월</span>'));
     assert.equal((html.match(/recordAcademyRuleChip/g) || []).length, 1, 'only the elapsed-month badge is shown');
-    assert.match(html, /recordAcademyConsultStatusChip insufficient/);
-    assert.match(html, /자료부족/);
+    assert.match(html, /recordAcademyConsultStatusChip checking/);
+    assert.match(html, /확인중/);
+    assert.doesNotMatch(html, /자료부족/);
   });
 }
 
 test('consultation card keeps tenure and summary status without any completion button',()=>{
   const html=renderConsultationCard(24,['6개월마다']);
   assert.match(html,/recordAcademyRuleChip">24개월</);
-  assert.match(html,/자료부족/);
+  assert.match(html,/확인중/);
+  assert.doesNotMatch(html,/자료부족/);
   assert.doesNotMatch(html,/aria-pressed="true"|onclick="toggleAcademyConsultationCompleted|>완료<\/button>/);
 });
 test('unknown enrollment date falls back to existing rule label', () => {
