@@ -408,7 +408,7 @@ function restorePrivacyResponseAliases(text, studentName) {
     const hasBatchim = last >= 0xAC00 && last <= 0xD7A3 && (last - 0xAC00) % 28 !== 0;
     const familiarName = hasBatchim ? displayName + '이' : displayName;
     output = output.replace(
-      /학생[ \t]*A(?:[ \t]*(에게서|에게|한테|이지만|이면서|이라면|이라고|이라서|이랑|이는|이가|이를|이와|이도|이의|은|는|을|를|과|와|가|랑|도|의|이(?=$|[\s.,!?。，！])))?/g,
+      /학생[ \t]*A(?:[ \t]*(에게서|에게|한테|이만의|이만큼|이부터|이까지|이처럼|이만|만의|만큼|부터|까지|처럼|만|이지만|이면서|이라면|이라고|이라서|이랑|이는|이가|이를|이와|이도|이의|은|는|을|를|과|와|가|랑|도|의|이(?=$|[\s.,!?。，！])))?/g,
       (matched, particle = '') => {
         switch (particle) {
           case '은': case '는': case '이는': return familiarName + '는';
@@ -420,6 +420,10 @@ function restorePrivacyResponseAliases(text, studentName) {
           case '의': case '이의': return familiarName + '의';
           case '이': return hasBatchim ? familiarName : displayName + '가';
           case '에게': case '에게서': case '한테': return familiarName + particle;
+          case '만의': case '만큼': case '부터': case '까지': case '처럼': case '만':
+            return familiarName + particle;
+          case '이만의': case '이만큼': case '이부터': case '이까지': case '이처럼': case '이만':
+            return familiarName + particle.slice(1);
           case '이지만': case '이면서': case '이라면': case '이라고': case '이라서':
             return displayName + (hasBatchim ? particle : particle.slice(1));
           default: return displayName;
