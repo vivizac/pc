@@ -169,3 +169,13 @@ test('legacy archive verification reads more history than the normal PC feedback
  await fn({id:'student'},{archiveVerification:true});
  assert.deepEqual(limits,[500,500,500]);
 });
+
+test('mobile daily inbox refresh does not delete earlier unexpired feedback',()=>{
+ const a=live.indexOf('function pruneExpiredKinderChatFeedbackItems() {');
+ const b=live.indexOf('function getKinderChatFeedbackItems()',a);
+ let invoked=0;
+ const fn=new Function('window',live.slice(a,b)+'\\nreturn pruneExpiredKinderChatFeedbackItems;')({cleanupOlliPhoneFeedbackJobQueue:()=>{invoked++;return {removed:0};}});
+ assert.equal(fn(),false);
+ assert.equal(invoked,1);
+ assert.doesNotMatch(live.slice(a,b),/itemDateKey === today|setTodayFeedbackItemsRaw/);
+});

@@ -360,21 +360,10 @@ function getKinderChatFeedbackItemDateKey(item) {
   try { return getTodayFeedbackDateKey(raw); } catch(e) { return ''; }
 }
 function pruneExpiredKinderChatFeedbackItems() {
-  const today = getTodayFeedbackDateKey();
-  const list = getTodayFeedbackItemsRaw();
-  let changed = false;
-  const next = list.filter(item => {
-    if (!isKinderChatFeedbackQueueItem(item)) return true;
-    const itemDateKey = getKinderChatFeedbackItemDateKey(item);
-    const keep = !itemDateKey || itemDateKey === today;
-    if (!keep) changed = true;
-    return keep;
-  });
-  if (changed) {
-    try { setTodayFeedbackItemsRaw(next); } catch(e) {}
-    try { renderTodayFeedbackPage(); } catch(e) {}
-  }
-  return changed;
+  // Daily badges remain date-filtered, but the queue itself follows the shared
+  // type-specific expiry policy. Never delete yesterday's unsynced feedback.
+  const cleanup = window.cleanupOlliPhoneFeedbackJobQueue;
+  return typeof cleanup === 'function' && Number(cleanup().removed || 0) > 0;
 }
 
 function getKinderChatFeedbackItems() {
@@ -1124,7 +1113,7 @@ function readKinderChatFeedbackLiveSession(){
           ? getOlliFeedbackStorageErrorReason(e, 'read') : 'storage_exception'
       });
     }
-    try { localStorage.removeItem(key); } catch(ignore) {}
+    // Preserve unreadable local data for recovery rather than deleting it.
     return null;
   }
 }
