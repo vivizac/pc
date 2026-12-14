@@ -38,55 +38,49 @@ function makeQueue(active=true) {
   ()=> 'storage_exception',Clock);
  return {store,window,localStorage,recorded,key:'olli_feedback_jobs_v2_academy-one',...methods};
 }
-test('legacy pre-policy records older than 24 hours can be removed',()=>{
+test('type-specific expiry protects every unverified record',()=>{
  const q=makeQueue();
- assert.equal(q.expiry(legacy,NOW),true);
- assert.equal(q.expiry(newPending,NOW),false);
- assert.equal(q.expiry(newVerified,NOW),true);
- assert.equal(q.expiry(newFalseSuccess,NOW),false);
- assert.equal(q.expiry({id:'missing-date',saved:true},NOW),false);
- q.store.set(q.key,JSON.stringify([legacy,newPending,newVerified,newFalseSuccess]));
- assert.equal(q.cleanup().removed,2);
- assert.deepEqual(JSON.parse(q.store.get(q.key)).map(x=>x.id),['new-pending','unverified']);
+ const day=24*60*60*1000;
+ for(const [type,days] of [['class',14],['growth',60],['fail',60],['summary',30]]){
+   const saved={...newVerified,feedbackType:type};
+   const created=Date.parse(saved.createdAt);
+   assert.equal(q.expiry(saved,created+days*day-1),false);
+   assert.equal(q.expiry(saved,created+days*day),true);
+   assert.equal(q.expiry({...saved,saved:false},created+days*day),false);
+ }
+ assert.equal(q.expiry(legacy,NOW+100*day),false);
+ assert.equal(q.expiry(newFalseSuccess,NOW+100*day),false);
+ assert.equal(q.expiry({...newVerified,createdAt:''},NOW),false);
 });
-test('new unsaved jobs are never evicted by max 300 cache limit',()=>{
+test('retention is not shortened by count cap',()=>{
  const q=makeQueue();
  const many=Array.from({length:330},(_,i)=>item('saved-'+i,CUTOFF+2000,true,true));
- const pending=item('protected',CUTOFF+3000,false);
- const result=q.limit([...many,pending],300);
- assert.equal(result.length,301);
- assert.ok(result.some(x=>x.id==='protected'));
+ assert.equal(q.limit([...many,newPending],300).length,331);
 });
-test('cleanup does not affect observation notes, other academies, or PC',()=>{
+test('cleanup is scoped and removes only expired verified records',()=>{
  const q=makeQueue();
- q.store.set(q.key,JSON.stringify([legacy]));
+ const expired={...newVerified,feedbackType:'class',createdAt:new Date(NOW-15*AGE).toISOString()};
+ q.store.set(q.key,JSON.stringify([legacy,expired,newPending,newFalseSuccess]));
  q.store.set('olli_observation_draft_student','keep');
- q.store.set('olli_feedback_jobs_v2_another',JSON.stringify([legacy]));
- q.cleanup();
- assert.equal(q.store.has(q.key),false);
+ q.store.set('olli_feedback_jobs_v2_another',JSON.stringify([expired]));
+ assert.equal(q.cleanup().removed,1);
+ assert.deepEqual(JSON.parse(q.store.get(q.key)).map(x=>x.id),['legacy','new-pending','unverified']);
  assert.equal(q.store.get('olli_observation_draft_student'),'keep');
- assert.match(q.store.get('olli_feedback_jobs_v2_another'),/legacy/);
- const desktop=makeQueue(false);
- desktop.store.set(desktop.key,JSON.stringify([legacy]));
- assert.equal(desktop.cleanup().removed,0);
- assert.equal(desktop.expiry(legacy,NOW),false);
+ assert.ok(q.store.has('olli_feedback_jobs_v2_another'));
 });
-test('LIVE session retention protects new unsaved jobs even past 24 hours',()=>{
+test('LIVE delegates retention to the same queue policy and preserves count',()=>{
  const a=live.indexOf('const KCF_LIVE_SESSION_RETENTION_MS =');
  const b=live.indexOf('let kcfLiveSessionPersistTimer',a);
- assert.ok(a>=0&&b>a);
- const m=new Map([['legacy',legacy],['pending',newPending],['saved',newVerified]]);
- const win={isOlliPhoneFeedbackProtected:makeQueue().protected};
- const fn=new Function('window','kcfLiveFeedbackItems','Date',live.slice(a,b)+
-  '\nreturn {expiry:isExpiredKinderChatFeedbackLocalItem,prune:pruneExpiredKinderChatFeedbackLocalItems,retain:retainKinderChatFeedbackLiveLocalItems};');
- const f=fn(win,m,Clock);
- assert.equal(f.expiry(newPending,NOW),false);
- assert.equal(f.expiry(newVerified,NOW),true);
- assert.equal(f.prune(),2);
+ const q=makeQueue();
+ const expired={...newVerified,feedbackType:'class',createdAt:new Date(NOW-15*AGE).toISOString()};
+ const m=new Map([['legacy',legacy],['pending',newPending],['saved',expired]]);
+ const f=new Function('window','kcfLiveFeedbackItems','Date',live.slice(a,b)+
+  '\\nreturn {expiry:isExpiredKinderChatFeedbackLocalItem,prune:pruneExpiredKinderChatFeedbackLocalItems,retain:retainKinderChatFeedbackLiveLocalItems};')(
+  {isExpiredOlliPhoneLocalFeedback:q.expiry},m,Clock);
+ assert.equal(f.prune(),1);
  assert.equal(m.has('pending'),true);
- assert.equal(m.has('legacy'),false);
- const many=Array.from({length:60},(_,i)=>item('saved-'+i,CUTOFF+1000,true,true));
- assert.equal(f.retain([...many,newPending],50).length,51);
+ assert.equal(m.has('legacy'),true);
+ assert.equal(f.retain(Array.from({length:61},()=>newVerified),50).length,61);
 });
 test('foreground and online retries use stable 5-minute backoff',async()=>{
  const start=live.indexOf('const kcfLiveSaveInFlight = new Map();');
@@ -112,8 +106,8 @@ test('both platforms enable retention and PC preserves legacy unverified records
  const pc=makeQueue();
  pc.window.OLLI_PC_FEEDBACK_PRESERVE_UNVERIFIED=true;
  pc.store.set(pc.key,JSON.stringify([legacy,newPending,newVerified,newFalseSuccess]));
- assert.equal(pc.cleanup().removed,1);
- assert.deepEqual(JSON.parse(pc.store.get(pc.key)).map(x=>x.id),['legacy','new-pending','unverified']);
+ assert.equal(pc.cleanup().removed,0);
+ assert.deepEqual(JSON.parse(pc.store.get(pc.key)).map(x=>x.id),['legacy','new-pending','new-verified','unverified']);
  assert.equal(pc.limit(Array.from({length:301},(_,i)=>item('saved-'+i,CUTOFF+2000,true,true)),300).length,301);
  assert.match(live,/filter\(item => !isExpiredKinderChatFeedbackLocalItem\(item,now\)\)/);
  assert.match(common,/filter\(item => !isExpiredOlliPhoneLocalFeedback\(item\)\)/);

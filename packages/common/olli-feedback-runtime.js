@@ -361,12 +361,15 @@ function getFeedbackJobQueueStorageKey() {
   const academyId = (typeof getOlliCurrentAcademyId === 'function' ? getOlliCurrentAcademyId() : '') || 'unscoped';
   return `${FEEDBACK_JOB_QUEUE_KEY}_${academyId}`;
 }
-// Phone-only local retention policy. This never reads or deletes Supabase rows,
-// observation drafts, attendance notes, or other local-storage keys.
-const OLLI_PHONE_FEEDBACK_LOCAL_RETENTION_MS = 24 * 60 * 60 * 1000;
-// Records written before this policy change are legacy data; after this moment
-// unfinished saves must remain locally protected until server verification.
-const OLLI_PHONE_FEEDBACK_UNSAVED_PROTECTION_SINCE = Date.parse('2026-11-20T04:43:00Z');
+// Shared PC/mobile local retention; never deletes Supabase rows or drafts.
+const OLLI_FEEDBACK_LOCAL_DAY_MS = 24 * 60 * 60 * 1000;
+function getOlliFeedbackLocalRetentionMs(item) {
+  const type = String(item?.feedbackType || item?.feedback_type || '').trim().toLowerCase();
+  if (type === 'class') return 14 * OLLI_FEEDBACK_LOCAL_DAY_MS;
+  if (type === 'growth' || type === 'fail') return 60 * OLLI_FEEDBACK_LOCAL_DAY_MS;
+  return 30 * OLLI_FEEDBACK_LOCAL_DAY_MS;
+}
+window.getOlliFeedbackLocalRetentionMs = getOlliFeedbackLocalRetentionMs;
 function isOlliPhoneFeedbackServerVerified(item) {
   if (!item || item.saved !== true || item.savedRow?.__pending_sync === true) return false;
   const rowId = String(item.savedRowId || item.savedRow?.id || '').trim();
@@ -374,31 +377,25 @@ function isOlliPhoneFeedbackServerVerified(item) {
 }
 function isOlliPhoneFeedbackProtected(item) {
   if (!item || typeof item !== 'object') return false;
-  // Desktop is adopting retention later: preserve ALL unverified legacy jobs.
-  if (window.OLLI_PC_FEEDBACK_PRESERVE_UNVERIFIED === true) return !isOlliPhoneFeedbackServerVerified(item);
-  const created = Date.parse(String(item.createdAt || item.created_at || ''));
-  return Number.isFinite(created) && created >= OLLI_PHONE_FEEDBACK_UNSAVED_PROTECTION_SINCE
-    && !isOlliPhoneFeedbackServerVerified(item);
+  // Never discard an unverified job, including legacy and unknown-age data.
+  return !isOlliPhoneFeedbackServerVerified(item);
 }
 window.isOlliPhoneFeedbackProtected = isOlliPhoneFeedbackProtected;
 window.isOlliPhoneFeedbackServerVerified = isOlliPhoneFeedbackServerVerified;
 function isExpiredOlliPhoneLocalFeedback(item, nowMs = Date.now()) {
   if (window.OLLI_MOBILE_FEEDBACK_24H_RETENTION !== true || !item || typeof item !== 'object') return false;
-  if (window.OLLI_PC_FEEDBACK_PRESERVE_UNVERIFIED === true && getFeedbackJobQueueStorageKey().endsWith('_unscoped')) return false;
+  if (getFeedbackJobQueueStorageKey().endsWith('_unscoped')) return false;
   const created = Date.parse(String(item.createdAt || item.created_at || ''));
   // Missing/invalid timestamps are preserved; deleting unknown-age data is unsafe.
   if (!Number.isFinite(created) || created <= 0) return false;
   if (isOlliPhoneFeedbackProtected(item)) return false;
-  return nowMs - created >= OLLI_PHONE_FEEDBACK_LOCAL_RETENTION_MS;
+  return nowMs - created >= getOlliFeedbackLocalRetentionMs(item);
 }
 function limitOlliPhoneFeedbackJobs(items, max = 300) {
   if (!Array.isArray(items)) return [];
   if (window.OLLI_MOBILE_FEEDBACK_24H_RETENTION !== true) return items.slice(0,max);
-  // Never evict an unsaved post-migration feedback just to satisfy a list cap.
-  // Desktop keeps all remaining jobs; the verified 24-hour filter controls expiry.
-  if (window.OLLI_PC_FEEDBACK_PRESERVE_UNVERIFIED === true) return items;
-  let unprotectedCount = 0;
-  return items.filter(item => isOlliPhoneFeedbackProtected(item) || ++unprotectedCount <= max);
+  // Age, not a count cap, controls eviction on both platforms.
+  return items;
 }
 function cleanupOlliPhoneFeedbackJobQueue() {
   if (window.OLLI_MOBILE_FEEDBACK_24H_RETENTION !== true) return { removed:0 };
@@ -424,6 +421,7 @@ function cleanupOlliPhoneFeedbackJobQueue() {
   }
 }
 window.cleanupOlliPhoneFeedbackJobQueue = cleanupOlliPhoneFeedbackJobQueue;
+window.isExpiredOlliPhoneLocalFeedback = isExpiredOlliPhoneLocalFeedback;
 
 try { localStorage.removeItem('olli_today_feedback_queue_v1'); } catch(e) {}
 

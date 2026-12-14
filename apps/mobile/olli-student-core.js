@@ -1030,8 +1030,8 @@ function getAcademyConsultationSummaryItemByKey(key) {
   const transient = academyConsultationSummaryState.transientItems[safeKey];
   // 로컬에 저장된 준비완료 기록은 서버 재조회·생성이 진행돼도 즉시 보여 줍니다.
   if (cached?.status === 'ready' && (!transient || ['checking','generating'].includes(transient.status))) return cached;
-  // 로컬에 아무것도 없다면 서버 요청을 기다리지 않고 기존 '자료부족' 상태로 표시합니다.
-  return transient || cached || { status: 'insufficient' };
+  // An absent/stale local cache is not proof that server feedback is absent.
+  return transient || (cached?.status === 'ready' ? cached : { status: 'checking' });
 }
 
 function getAcademyConsultationSummaryItem(student, months) {
@@ -1058,10 +1058,11 @@ function setAcademyConsultationSummaryItem(key, patch) {
 
   const snapshot = readAcademyConsultationSummarySnapshot();
   const previousStable = normalizeAcademyConsultationSummaryStableItem(snapshot.items[safeKey]);
-  delete academyConsultationSummaryState.transientItems[safeKey];
+  // Keep the verified response in memory even when either local write fails.
+  academyConsultationSummaryState.transientItems[safeKey] = stable;
 
   if (previousStable && areAcademyConsultationSummaryStableItemsEqual(previousStable, stable)) {
-    return { item: previousStable, changed: false, persisted: true };
+    return { item: previousStable, changed: !areAcademyConsultationSummaryStableItemsEqual(previous, stable), persisted: true };
   }
 
   const stored = {
@@ -1109,14 +1110,14 @@ function pruneAcademyConsultationSummarySnapshot(validKeys) {
 function getAcademyConsultationSummaryStatusLabel(status) {
   if (status === 'ready') return '준비완료';
   if (status === 'error') return '확인오류';
-  // 서버 상태가 도착하기 전에도 기존 화면은 '자료부족' / '준비완료'만 표시합니다.
-  if (status === 'checking' || status === 'generating') return '자료부족';
-  return '자료부족';
+  if (status === 'insufficient') return '자료부족';
+  if (status === 'generating') return '생성중';
+  return '확인중';
 }
 
 function getAcademyConsultationSummaryDisplayStatus(status) {
-  if (status === 'ready' || status === 'error') return status;
-  return 'insufficient';
+  if (['ready','error','insufficient'].includes(status)) return status;
+  return 'checking';
 }
 
 function isSummaryFeedbackRowForMonth(row, monthKey) {
@@ -1241,11 +1242,13 @@ async function runAcademyConsultationSummaryAutoCheck() {
   }).filter(Boolean);
   pruneAcademyConsultationSummarySnapshot(validKeys);
   academyConsultationSummaryState.running=true;
+  const academyId = typeof getOlliCurrentAcademyId === 'function' ? getOlliCurrentAcademyId() : '';
+  const sameAcademy = () => academyId === (typeof getOlliCurrentAcademyId === 'function' ? getOlliCurrentAcademyId() : '');
   let changed=false;
   let pendingGeneration=false;
   try {
     for(const student of students) {
-      if(currentRecordView!=='academy')break;
+      if(!sameAcademy())break;
       const task=getConsultationSummaryServerTask(student);if(!task)continue;
       const months=task.ruleKey==='every_12'?12:task.ruleKey==='every_6'?6:task.ruleKey==='after_3'?3:1;
       const key=getAcademyConsultationSummaryKey(student,months);
@@ -1254,6 +1257,7 @@ async function runAcademyConsultationSummaryAutoCheck() {
       // 화면에 '확인중'을 표시하거나 준비완료 캐시를 덮어쓰지 않습니다.
       try {
         const value=await inspectConsultationSummaryFromServer(student,task);
+        if(!sameAcademy())break;
         const status=value.status==='ready'?'ready':'insufficient';
         if(status==='generating') pendingGeneration=true;
         const r=setAcademyConsultationSummaryItem(key,{
@@ -1263,6 +1267,7 @@ async function runAcademyConsultationSummaryAutoCheck() {
         });
         changed=changed||r.changed;
       }catch(error){
+        if(!sameAcademy())break;
         // 네트워크 장애 시 기존 준비완료 캐시를 지우지 않습니다.
         if(getAcademyConsultationSummaryItemByKey(key).status!=='ready'){
           const r=setAcademyConsultationSummaryItem(key,{...basic,status:'error',reason:error.message||'서버 오류'});
