@@ -8,13 +8,13 @@ const start = source.indexOf('    dates.forEach((date, index) => {', source.inde
 const end = source.indexOf('    rows.forEach(', start);
 assert.ok(start >= 0 && end > start, 'weekly date heading renderer');
 
-function renderHeader(info, { owner = false, saturday = false, date = new Date(2027, 1, 9) } = {}) {
+function renderHeader(info, { owner = false, saturday = false, collapsed = false, date = new Date(2027, 1, 9) } = {}) {
   const dates = [];
   dates[saturday ? 5 : 0] = date;
   const context = {
     dates,
     DAYS: ['월', '화', '수', '목', '금', '토'],
-    state: { saturdayCollapsed: false },
+    state: { saturdayCollapsed: collapsed },
     grid: '',
     calendarInfo: () => info,
     holidayName: () => info?.name || '',
@@ -76,4 +76,32 @@ test('academy closures reuse red holiday heading and suppress the public holiday
    assert.ok(html.includes('2월 9일 '+label));assert.match(html,/class="olliTtDay [^"]*holiday/);assert.doesNotMatch(html,/data-tt-normal-class-date/);
   }
  }
+});
+
+test('Saturday owner date and weekday open workday settings while separate arrow keeps collapse',()=>{
+  for(const collapsed of [false,true]){
+    const html=renderHeader({closure_kind:'vacation',is_holiday:true},{owner:true,saturday:true,collapsed});
+    const arrow=html.match(/<button[^>]*data-tt-saturday-toggle[^>]*>[\s\S]*?<\/button>/)?.[0];
+    const work=html.match(/<button[^>]*data-tt-work-day[^>]*>[\s\S]*?<\/button>/)?.[0];
+    assert.ok(arrow&&work);assert.match(arrow,/data-tt-saturday-icon-only/);
+    assert.doesNotMatch(arrow,/<strong>/);assert.match(arrow,new RegExp('aria-expanded="'+(!collapsed)+'"'));
+    assert.match(work,/<strong>토요일<\/strong>/);assert.match(work,/2월 9일 방학/);
+    assert.doesNotMatch(work,/data-tt-saturday-toggle/);
+  }
+  const nonOwner=renderHeader(null,{saturday:true});
+  assert.match(nonOwner,/data-tt-saturday-toggle[^>]*>[\s\S]*<strong>토요일<\/strong><\/button>/);
+  assert.doesNotMatch(nonOwner,/data-tt-work-day/);
+});
+test('Saturday arrow click does not open settings; work header clicks open the same popup',()=>{
+  const a=source.indexOf('    const saturdayToggle = event.target.closest',source.indexOf('function onTimetableClick('));
+  const b=source.indexOf('    const pickupToggle =',a);
+  const handler=vm.runInNewContext('(function(event){'+source.slice(a,b)+'})',{
+    state:{saturdayCollapsed:false},openTeacherWorkDay:date=>calls.push(date)
+  });
+  const calls=[],attrs={};
+  const arrow={closest:()=>({classList:{toggle:()=>{}}}),setAttribute:(k,v)=>attrs[k]=v,hasAttribute:()=>true,innerHTML:''};
+  handler({target:{closest:s=>s==='[data-tt-saturday-toggle]'?arrow:null}});
+  assert.equal(calls.length,0);assert.equal(attrs['aria-expanded'],'false');assert.doesNotMatch(arrow.innerHTML,/<strong>/);
+  handler({target:{closest:s=>s==='[data-tt-work-day]'?{dataset:{ttWorkDay:'2026-12-19'}}:null},stopPropagation(){}});
+  assert.deepEqual(calls,['2026-12-19']);
 });

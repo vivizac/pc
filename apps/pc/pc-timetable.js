@@ -1702,12 +1702,17 @@
       const dayText = `${DAYS[index]}요일`;
       const dateText = `${date.getMonth() + 1}월 ${date.getDate()}일${isToday(date) ? ' · 오늘' : ''}`;
       const dateHeading = `<span class="olliTtDayDate">${esc(displayName ? `${dateText} ${displayName}` : dateText)}</span>`;
-      const dayHeading = index === 5
-        ? `<button type="button" class="olliTtSaturdayToggle" data-tt-saturday-toggle aria-expanded="${state.saturdayCollapsed ? 'false' : 'true'}" aria-label="${state.saturdayCollapsed ? '토요일 펼치기' : '토요일 접기'}">${state.saturdayCollapsed
+      const owner = canSetTeacherWorkDay();
+      const dayHeading = `<strong>${dayText}</strong>`;
+      const saturdayToggle = index === 5
+        ? `<button type="button" class="olliTtSaturdayToggle${owner ? ' iconOnly' : ''}" data-tt-saturday-toggle${owner ? ' data-tt-saturday-icon-only' : ''} aria-expanded="${state.saturdayCollapsed ? 'false' : 'true'}" aria-label="${state.saturdayCollapsed ? '토요일 펼치기' : '토요일 접기'}">${state.saturdayCollapsed
           ? '<svg class="olliTtPickupToggleIcon" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 12.5 10 7.5l5 5" /></svg>'
-          : '<svg class="olliTtPickupToggleIcon" viewBox="0 0 20 20" aria-hidden="true"><path d="m5 7.5 5 5 5-5" /></svg>'}<strong>${dayText}</strong></button>`
-        : `<strong>${dayText}</strong>`;
-      grid += `<div class="olliTtDay ${index === 5 ? 'olliTtSaturdayDay ' : ''}${isToday(date) ? 'today ' : ''}${holiday ? 'holiday' : ''}"${displayName ? ` title="${esc(displayName)}"` : ''}>${canSetTeacherWorkDay() && index !== 5 ? `<button type="button" class="olliTtWorkDayHeader" data-tt-work-day="${dateKey(date)}" aria-label="${dateText} 수업일 및 선생님 출근 설정">${dayHeading}${dateHeading}</button>` : dayHeading + (canSetTeacherWorkDay() ? `<button type="button" class="olliTtWorkDayHeader" data-tt-work-day="${dateKey(date)}" aria-label="${dateText} 수업일 및 선생님 출근 설정">${dateHeading}</button>` : dateHeading)}${toggle}</div>`;
+          : '<svg class="olliTtPickupToggleIcon" viewBox="0 0 20 20" aria-hidden="true"><path d="m5 7.5 5 5 5-5" /></svg>'}${owner ? '' : dayHeading}</button>`
+        : '';
+      const heading = owner
+        ? `<button type="button" class="olliTtWorkDayHeader" data-tt-work-day="${dateKey(date)}" aria-label="${dateText} 수업일 및 선생님 출근 설정">${dayHeading}${dateHeading}</button>`
+        : (index === 5 ? '' : dayHeading) + dateHeading;
+      grid += `<div class="olliTtDay ${index === 5 ? 'olliTtSaturdayDay ' : ''}${isToday(date) ? 'today ' : ''}${holiday ? 'holiday' : ''}"${displayName ? ` title="${esc(displayName)}"` : ''}>${saturdayToggle}${heading}${toggle}</div>`;
     });
     rows.forEach((row) => {
       if (halfHour) {
@@ -2198,7 +2203,7 @@
       saturdayToggle.setAttribute('aria-label', state.saturdayCollapsed ? '토요일 펼치기' : '토요일 접기');
       saturdayToggle.innerHTML = `${state.saturdayCollapsed
         ? '<svg class="olliTtPickupToggleIcon" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 12.5 10 7.5l5 5" /></svg>'
-        : '<svg class="olliTtPickupToggleIcon" viewBox="0 0 20 20" aria-hidden="true"><path d="m5 7.5 5 5 5-5" /></svg>'}<strong>토요일</strong>`;
+        : '<svg class="olliTtPickupToggleIcon" viewBox="0 0 20 20" aria-hidden="true"><path d="m5 7.5 5 5 5-5" /></svg>'}${saturdayToggle.hasAttribute('data-tt-saturday-icon-only') ? '' : '<strong>토요일</strong>'}`;
       return;
     }
     const workDay = event.target.closest('[data-tt-work-day]');
