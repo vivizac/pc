@@ -230,6 +230,12 @@
     }));
   }
 
+  async function setAcademyClosure(sessionDate,kind,expectedKind) {
+    return rpc('olli_schedule_set_academy_closure',contextPayload({
+      p_session_date:clean(sessionDate),p_kind:clean(kind),p_expected_kind:clean(expectedKind)
+    }));
+  }
+
   async function loadAvailabilityHorizon(startDate, endDate) {
     const data = await rpc('olli_schedule_availability_horizon', contextPayload({
       p_start_date: clean(startDate),
@@ -771,6 +777,7 @@
     loadWeek,
     loadCalendarRange,
     setNormalClassDay,
+    setAcademyClosure,
     loadAvailabilityHorizon,
     syncLegacyStudents,
     changeSchedule,

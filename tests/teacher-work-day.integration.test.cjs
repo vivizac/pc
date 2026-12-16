@@ -17,7 +17,10 @@ before(async()=>{
     create table public.students(id uuid primary key,academy_id uuid,division text,status text,is_deleted boolean);
     create table public.olli_schedule_enrollments(academy_id uuid,student_id uuid,weekday int,status text,effective_from date,effective_to date,time_slot int,class_group text);
     create table public.olli_schedule_one_time_sessions(academy_id uuid,student_id uuid,session_date date,status text,guest_division text,time_slot int,class_group text);
-    create table public.olli_schedule_calendar_days(id uuid default gen_random_uuid(),academy_id uuid,session_date date,day_type text,updated_at timestamptz default now(),created_at timestamptz default now());
+    create table public.olli_schedule_calendar_days(id uuid default gen_random_uuid(),academy_id uuid,session_date date,day_type text,created_by_account_id uuid,updated_at timestamptz default now(),created_at timestamptz default now());
+    create unique index academy_calendar_unique on public.olli_schedule_calendar_days(academy_id,session_date) where academy_id is not null;
+    create table private.olli_kasi_holiday_estimates(session_date date,name text);
+    create function private.olli_schedule_can_access(text,uuid) returns boolean language sql as $$select $1 in ('owner','teacher') and $2='${A}'::uuid$$;
     create table public.olli_schedule_class_teachers(academy_id uuid,division text,weekday int,time_slot int,class_group text,teacher_member_id uuid,teacher_name text);
     create table public.olli_schedule_teacher_overrides(id uuid default gen_random_uuid(),academy_id uuid,session_date date,division text,time_slot int,class_group text,teacher_member_id uuid,teacher_name text,regular_teacher_member_id uuid,payroll_source_teacher_member_id uuid,payroll_source_weekday_hours numeric,payroll_source_slot_count int,payroll_hours numeric,payroll_snapshot_at timestamptz,updated_at timestamptz default now());
     create table private.olli_teacher_payroll_settings(academy_id uuid,teacher_member_id uuid,hourly_wage bigint,monthly_salary bigint,payday int,weekday_hours jsonb);
@@ -294,4 +297,34 @@ test('2027 official holidays reduce only unfinalized hourly work and preserve fr
  await db.query("insert into public.olli_schedule_calendar_days(academy_id,session_date,day_type,name,kind,source) values($1,'2027-02-08','normal','정상수업','override','fixture')",[B]);
  assert.equal(Number((await calculate('2027-02-01')).total_hours)-Number(afterFeb.total_hours),3);
  assert.equal((await card('2027-02-01')).teacher.total_amount,old.total_amount);
+});
+
+test('academy closure reuses holiday payroll logic, preserves work rules and supports cancellation',async()=>{
+  await db.exec(read('supabase/migrations/20261216041726_olli_academy_closure.sql'));
+  const d=(await db.query("select gs::date::text as d from generate_series((now() at time zone 'Asia/Seoul')::date+35,(now() at time zone 'Asia/Seoul')::date+90,interval '1 day') gs where extract(isodow from gs)=1 and not exists(select 1 from public.olli_schedule_calendar_days c where c.session_date=gs::date) order by gs limit 1")).rows[0].d;
+  const month=(await db.query("select (date_trunc('month',$1::date)+case when extract(day from $1::date)>15 then interval '1 month' else interval '0 month' end)::date::text as m",[d])).rows[0].m;
+  // Use a future Monday, matching the fixture's existing teaching assignment.
+  const before=await calc(T,month);
+  const revision=(await get(d)).revision;
+  const set=(kind,expected='',token='owner',academy=A)=>db.query('select public.olli_schedule_set_academy_closure($1,$2,$3,$4,$5)',[token,academy,d,kind,expected]);
+  await assert.rejects(set('vacation','','teacher'));
+  await assert.rejects(set('vacation','','owner','00000000-0000-0000-0000-000000000099'));
+  const otherBefore=await db.query('select count(*)::int as n from public.olli_schedule_calendar_days where academy_id=$1',[B]);
+  await set('vacation');
+  assert.equal((await get(d)).holiday,true);
+  assert.equal((await db.query('select count(*)::int as n from public.olli_schedule_calendar_days where academy_id=$1',[B])).rows[0].n,otherBefore.rows[0].n);
+  assert.equal((await get(d)).revision,revision);
+  const range=(await db.query('select public.olli_schedule_calendar_range($1,$2,$3,$3) d',['owner',A,d])).rows[0].d.days[0];
+  assert.equal(range.closure_kind,'vacation');assert.equal(range.is_holiday,true);
+  const after=await calc(T,month);
+  assert.equal(Number(before.total_hours)-Number(after.total_hours),3);
+  assert.equal((await stmt(T,month)).regular_days.find(x=>x.date===d).status,'holiday');
+  await assert.rejects(set('temporary_closure',''));
+  await set('temporary_closure','vacation');
+  const renamed=(await db.query('select public.olli_schedule_calendar_range($1,$2,$3,$3) d',['owner',A,d])).rows[0].d.days[0];
+  assert.equal(renamed.closure_kind,'temporary_closure');
+  await assert.rejects(save(d,[change(T,'management')]));
+  await set('','temporary_closure');
+  assert.equal((await get(d)).holiday,false);
+  assert.equal((await calc(T,month)).total_hours,before.total_hours);
 });
