@@ -3,7 +3,7 @@ on:
   pull_request:
     paths:
       - 'apps/pc/pc-timetable*'
-      - 'supabase/migrations/20261216041300_olli_academy_closure.sql'
+      - 'supabase/migrations/20261216041726_olli_academy_closure.sql'
       - 'tests/teacher-work-day.integration.test.cjs'
       - 'tests/olli-timetable-holiday-heading.test.cjs'
       - '.github/workflows/validate-academy-closure.yml'

@@ -300,7 +300,7 @@ test('2027 official holidays reduce only unfinalized hourly work and preserve fr
 });
 
 test('academy closure reuses holiday payroll logic, preserves work rules and supports cancellation',async()=>{
-  await db.exec(read('supabase/migrations/20261216041300_olli_academy_closure.sql'));
+  await db.exec(read('supabase/migrations/20261216041726_olli_academy_closure.sql'));
   const d=(await db.query("select gs::date::text as d from generate_series((now() at time zone 'Asia/Seoul')::date+35,(now() at time zone 'Asia/Seoul')::date+90,interval '1 day') gs where extract(isodow from gs)=1 and not exists(select 1 from public.olli_schedule_calendar_days c where c.session_date=gs::date) order by gs limit 1")).rows[0].d;
   const month=(await db.query("select (date_trunc('month',$1::date)+case when extract(day from $1::date)>15 then interval '1 month' else interval '0 month' end)::date::text as m",[d])).rows[0].m;
   // Use a future Monday, matching the fixture's existing teaching assignment.
