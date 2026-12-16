@@ -1689,10 +1689,11 @@
       const info = calendarInfo(date);
       const holiday = !!(info && info.is_holiday === true);
       const defaultHoliday = !!(info && info.default_holiday === true);
-      const toggle = defaultHoliday
+      const academyClosure = ['vacation','temporary_closure'].includes(info?.closure_kind);
+      const toggle = defaultHoliday && !academyClosure
         ? `<button type="button" class="olliTtNormalClassBtn${holiday ? '' : ' active'}" data-tt-normal-class-date="${dateKey(date)}" data-tt-make-normal="${holiday ? '1' : '0'}">${holiday ? '정상수업' : '공휴일'}</button>`
         : '';
-      const confirmedName = defaultHoliday ? holidayName(date) : '';
+      const confirmedName = academyClosure ? (info.closure_kind === 'vacation' ? '방학' : '임시 휴원') : (defaultHoliday ? holidayName(date) : '');
       const substitute = confirmedName.match(/^대체공휴일\s*\((.+)\)$/);
       let holidayTitle = substitute ? substitute[1].trim() : confirmedName;
       if (/^1\s*월\s*1\s*일$/.test(holidayTitle)) holidayTitle = '신정';
@@ -1706,7 +1707,7 @@
           ? '<svg class="olliTtPickupToggleIcon" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 12.5 10 7.5l5 5" /></svg>'
           : '<svg class="olliTtPickupToggleIcon" viewBox="0 0 20 20" aria-hidden="true"><path d="m5 7.5 5 5 5-5" /></svg>'}<strong>${dayText}</strong></button>`
         : `<strong>${dayText}</strong>`;
-      grid += `<div class="olliTtDay ${index === 5 ? 'olliTtSaturdayDay ' : ''}${isToday(date) ? 'today ' : ''}${holiday ? 'holiday' : ''}"${displayName ? ` title="${esc(displayName)}"` : ''}>${canSetTeacherWorkDay() && index !== 5 ? `<button type="button" class="olliTtWorkDayHeader" data-tt-work-day="${dateKey(date)}" aria-label="${dateText} 선생님 출근 설정">${dayHeading}${dateHeading}</button>` : dayHeading + (canSetTeacherWorkDay() ? `<button type="button" class="olliTtWorkDayHeader" data-tt-work-day="${dateKey(date)}" aria-label="${dateText} 선생님 출근 설정">${dateHeading}</button>` : dateHeading)}${toggle}</div>`;
+      grid += `<div class="olliTtDay ${index === 5 ? 'olliTtSaturdayDay ' : ''}${isToday(date) ? 'today ' : ''}${holiday ? 'holiday' : ''}"${displayName ? ` title="${esc(displayName)}"` : ''}>${canSetTeacherWorkDay() && index !== 5 ? `<button type="button" class="olliTtWorkDayHeader" data-tt-work-day="${dateKey(date)}" aria-label="${dateText} 수업일 및 선생님 출근 설정">${dayHeading}${dateHeading}</button>` : dayHeading + (canSetTeacherWorkDay() ? `<button type="button" class="olliTtWorkDayHeader" data-tt-work-day="${dateKey(date)}" aria-label="${dateText} 수업일 및 선생님 출근 설정">${dateHeading}</button>` : dateHeading)}${toggle}</div>`;
     });
     rows.forEach((row) => {
       if (halfHour) {
@@ -2656,12 +2657,14 @@
 
   async function openTeacherWorkDay(date) {
     if (!canSetTeacherWorkDay() || state.saving) return;
-    const draft = {kind:'teacherWorkDay',date,loading:true,rows:[],changes:{},extraChanges:{},added:[],revision:'',holiday:false,error:''};
+    const draft = {kind:'teacherWorkDay',date,academyId:service.currentAcademyId(),loading:true,rows:[],changes:{},extraChanges:{},added:[],revision:'',holiday:false,closureKind:'',calendar:null,error:''};
     state.dialog=draft;
     openOverlay();
     try {
-      const data=await service.loadTeacherWorkDay(date);
-      if(state.dialog!==draft) return;
+      const [data, days]=await Promise.all([service.loadTeacherWorkDay(date),service.loadCalendarRange(date,date)]);
+      if(state.dialog!==draft || service.currentAcademyId()!==draft.academyId) return;
+      draft.calendar=days.find(row=>clean(row.session_date).slice(0,10)===date)||null;
+      draft.closureKind=['vacation','temporary_closure'].includes(draft.calendar?.closure_kind)?draft.calendar.closure_kind:'';
       draft.rows=Array.isArray(data.rows)?data.rows:[];
       draft.revision=data.revision;
       draft.holiday=data.holiday===true;
@@ -2695,12 +2698,17 @@
         +'<div class="olliTtWorkMeta"><small>'+esc(detail)+'</small>'+scopeField+cancel+'</div></div>';
     }).join('');
     const selector=available.length?'<select data-work-add aria-label="선생님 선택"'+(locked?' disabled':'')+'><option value="">+ 선생님 추가</option>'+available.map(row=>'<option value="'+esc(row.id)+'">'+esc(row.name||'선생님')+'</option>').join('')+'</select>':'';
-    return dialogHead('✓','선생님 출근 설정',koreanDate(parseDate(draft.date),true)+' '+weekdayLabel(parseDate(draft.date).getDay())+'요일')
+    const closureLabel=draft.closureKind==='vacation'?'방학':draft.closureKind==='temporary_closure'?'임시 휴원':'';
+    const closureLocked=Boolean(state.saving||draft.loading||draft.error||draft.date<todayKey()||draft.calendar?.normal_class_override||draft.rows.some(row=>row.locked));
+    const closureControls='<section class="olliTtAcademyClosure"><strong>학원 수업 휴원</strong><p>해당 날짜에만 적용되며 기존 학생 수업 및 근무 기록은 보존됩니다.</p>'
+      +'<div class="olliTtClosureOptions">'+[['vacation','방학'],['temporary_closure','임시 휴원'],['','휴원 해제']].map(([value,label])=>'<button type="button" data-work-closure="'+value+'" aria-pressed="'+(draft.closureKind===value&&!!value)+'"'+(closureLocked||draft.closureKind===value?' disabled':'')+'>'+label+'</button>').join('')+'</div>'
+      +(draft.calendar?.normal_class_override?'<small>공휴일 정상수업 설정을 먼저 해제해 주세요.</small>':draft.date<todayKey()?'<small>지난 날짜는 변경할 수 없습니다.</small>':'')+'</section>';
+    return dialogHead('✓','수업일 및 선생님 출근 설정',koreanDate(parseDate(draft.date),true)+' '+weekdayLabel(parseDate(draft.date).getDay())+'요일')
       +'<div class="olliTtDialogBody olliTtWorkBody">'
       +(draft.loading?'<div class="olliTtStatusNotice">불러오는 중입니다.</div>':'')
       +(draft.error?'<div class="olliTtStatusNotice" role="alert">'+esc(draft.error)+'</div>':'')
-      +(draft.holiday?'<div class="olliTtStatusNotice">공휴일입니다. 정상수업으로 변경한 뒤 설정해 주세요.</div>':'')
-      +html+(!rows.length&&!draft.loading&&!draft.error?'<div class="olliTtStatusNotice">등록된 선생님이 없습니다.</div>':'')+selector
+      + (draft.holiday?'<div class="olliTtStatusNotice">'+esc(closureLabel||'공휴일')+'입니다. 정상수업으로 변경한 뒤 출근을 설정해 주세요.</div>':'')
+      +html+(!rows.length&&!draft.loading&&!draft.error?'<div class="olliTtStatusNotice">등록된 선생님이 없습니다.</div>':'')+selector+closureControls
       +'<div class="olliTtDialogActions"><button type="button" class="olliTtDialogCancel" data-tt-dialog-close'+(state.saving?' disabled':'')+'>닫기</button>'
       +'<button type="button" class="olliTtDialogPrimary" data-work-save'+(locked||(!Object.keys(draft.changes).length&&!Object.keys(draft.extraChanges).length)?' disabled':'')+'>'+(state.saving?'저장 중':'저장')+'</button></div></div>';
   }
@@ -2708,6 +2716,24 @@
   function bindTeacherWorkDay(dialog) {
     const draft=state.dialog;
     if(!draft||draft.kind!=='teacherWorkDay') return;
+    dialog.querySelectorAll('[data-work-closure]').forEach(button=>button.addEventListener('click',async()=>{
+      if(state.saving||button.disabled||service.currentAcademyId()!==draft.academyId)return;
+      if(Object.keys(draft.changes).length||Object.keys(draft.extraChanges).length){alert('변경 중인 출근 설정을 먼저 저장하거나 취소해 주세요.');return;}
+      const kind=button.dataset.workClosure;
+      const label=kind==='vacation'?'방학':kind==='temporary_closure'?'임시 휴원':'휴원 해제';
+      if(!global.confirm(draft.date+' '+label+'을 적용할까요? 기존 학생 및 근무 기록은 유지됩니다.'))return;
+      state.saving=true;renderDialog();
+      try {
+        await service.setAcademyClosure(draft.date,kind,draft.closureKind);
+      }catch(error){
+        state.saving=false;renderDialog();alert(error?.message||'휴원 설정을 저장하지 못했습니다.');return;
+      }
+      state.saving=false;closeDialog();
+      if(service.currentAcademyId()!==draft.academyId)return;
+      state.attendanceCalendarMonth='';state.attendanceCalendarDays=[];
+      const refreshed=await loadWeek(null,{force:true});
+      notify(refreshed?label+' 설정을 저장했어요.':label+' 설정은 저장됐어요. 최신 시간표를 다시 불러와 주세요.');
+    }));
     dialog.querySelector('[data-work-add]')?.addEventListener('change',event=>{
       const id=event.target.value;
       if(!id||state.saving)return;

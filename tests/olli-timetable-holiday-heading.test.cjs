@@ -68,3 +68,12 @@ test('New Year and Christmas display familiar names on the date line', () => {
     assert.ok(html.includes(`<span class="olliTtDayDate">${label}</span>`));
   }
 });
+
+test('academy closures reuse red holiday heading and suppress the public holiday toggle',()=>{
+ for(const [closure_kind,label] of [['vacation','방학'],['temporary_closure','임시 휴원']]){
+  for(const owner of [false,true]){
+   const html=renderHeader({closure_kind,is_holiday:true,default_holiday:true,name:'설날'},{owner});
+   assert.ok(html.includes('2월 9일 '+label));assert.match(html,/class="olliTtDay [^"]*holiday/);assert.doesNotMatch(html,/data-tt-normal-class-date/);
+  }
+ }
+});
