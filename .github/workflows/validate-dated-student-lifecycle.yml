@@ -48,7 +48,7 @@ jobs:
           for fixture in timetable-dated-student-lifecycle-db.test.sql timetable-session-order-week-db.test.sql; do
             docker cp "apps/pc/tests/$fixture" "$DB_CONTAINER:/tmp/olli/apps/pc/tests/"
           done
-          for migration in 20260903021908_olli_schedule_history.sql 20261120062532_pc_timetable_move_week_projection.sql 20261204073246_dated_student_lifecycle.sql 20261210073000_week_effective_session_order.sql 20261221093500_historical_withdrawal_attendance_cutover.sql 20261221093600_historical_withdrawal_makeup_cards.sql; do
+          for migration in 20260903021908_olli_schedule_history.sql 20261120062532_pc_timetable_move_week_projection.sql 20261204073246_dated_student_lifecycle.sql 20261210073000_week_effective_session_order.sql 20261221093500_historical_withdrawal_attendance_cutover.sql 20261221093702_historical_withdrawal_makeup_cards.sql; do
             docker cp "supabase/migrations/$migration" "$DB_CONTAINER:/tmp/olli/supabase/migrations/"
           done
           docker exec "$DB_CONTAINER" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f /tmp/olli/apps/pc/tests/timetable-dated-student-lifecycle-db.test.sql

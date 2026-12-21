@@ -93,7 +93,7 @@ begin
   if (select state from private.olli_student_lifecycle_requests where id=(r->>'id')::uuid)<>'blocked' then raise exception 'due conflict not blocked';end if;
 end $$;
 \ir timetable-session-order-week-db.test.sql
-\ir ../../../supabase/migrations/20261221093600_historical_withdrawal_makeup_cards.sql
+\ir ../../../supabase/migrations/20261221093702_historical_withdrawal_makeup_cards.sql
 
 do $test$
 declare
