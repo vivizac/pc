@@ -93,6 +93,7 @@ begin
   if (select state from private.olli_student_lifecycle_requests where id=(r->>'id')::uuid)<>'blocked' then raise exception 'due conflict not blocked';end if;
 end $$;
 \ir timetable-session-order-week-db.test.sql
+\ir ../../../supabase/migrations/20261221093600_historical_withdrawal_makeup_cards.sql
 
 do $test$
 declare
@@ -109,11 +110,16 @@ begin
   values(e,a,s,1,4,'A','2026-09-01','active'),
         (cancelled_e,a,s,1,5,'A','2026-09-01','cancelled'),
         (gen_random_uuid(),a,active_student,1,4,'A','2026-08-31','active');
+  insert into public.olli_schedule_one_time_sessions(academy_id,student_id,session_date,time_slot,class_group,session_type,status)
+  values(a,s,'2026-12-08',5,'A','makeup','scheduled'),(a,s,'2026-12-09',5,'A','makeup','cancelled'),(a,s,'2026-12-10',5,'A','makeup','scheduled'),(a,s,'2026-12-15',5,'A','makeup','scheduled');
   r:=public.olli_schedule_week('fixture-session',a,'2026-12-07');
+  if not exists(select 1 from jsonb_array_elements(r->'one_time_sessions') x where x->>'student_id'=s::text and x->>'session_date'='2026-12-08') then raise exception 'historical makeup lost';end if;
+  if exists(select 1 from jsonb_array_elements(r->'one_time_sessions') x where x->>'student_id'=s::text and x->>'session_date' in ('2026-12-09','2026-12-10')) then raise exception 'cancelled or withdrawal day makeup leaked';end if;
   if not exists(select 1 from jsonb_array_elements(r->'enrollments') x where x->>'id'=e::text and x->>'student_status'='active') then raise exception 'legacy withdrawal erased past %',r; end if;
   if exists(select 1 from jsonb_array_elements(r->'enrollments') x where x->>'id'=cancelled_e::text) then raise exception 'cancelled enrollment resurrected';end if;
   r:=public.olli_schedule_week('fixture-session',a,'2026-12-14');
   if exists(select 1 from jsonb_array_elements(r->'enrollments') x where x->>'student_id'=s::text) then raise exception 'withdrawn enrollment leaked into future week';end if;
+  if exists(select 1 from jsonb_array_elements(r->'one_time_sessions') x where x->>'student_id'=s::text) then raise exception 'withdrawn makeup leaked into future week';end if;
   if private.olli_student_lifecycle_at_date(a,s,'2026-12-10','withdrawn','2026-12-09 00:00:00+09','2026-12-10 00:00:00+09','2026-12-10 00:00:00+09')->>'status' <> 'withdrawn' then raise exception 'withdrawal day active';end if;
   insert into public.olli_schedule_attendance(academy_id,student_id,session_date,time_slot,class_group,session_kind)
   values(a,active_student,'2026-08-31',4,'A','regular'),(a,active_student,'2026-09-07',4,'A','regular');
