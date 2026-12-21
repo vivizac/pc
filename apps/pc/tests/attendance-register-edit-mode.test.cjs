@@ -1,0 +1,30 @@
+const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict');
+const source=fs.readFileSync(require('node:path').join(__dirname,'../pc-timetable-attendance-register.js'),'utf8');
+const handlers={}, root={html:'',isConnected:true,querySelector:q=>q==='.olliTtAttendanceRegister'&&root.html?{}:null,contains:()=>true,addEventListener:(n,h)=>handlers[n]=h,querySelectorAll:()=>[]};
+Object.defineProperty(root,'innerHTML',{get:()=>root.html,set:v=>root.html=v});
+const ls=new Map([['olli_current_academy_id','a'],['olli_account_session_token_v1','test']]);
+const calls=[],errors=[];
+let fail=false;
+const context={window:{supabase:async(...args)=>{calls.push(args);if(fail)throw Error('test');return {ok:true}}},localStorage:{getItem:k=>ls.get(k)},document:{getElementById:()=>({}),activeElement:null},requestAnimationFrame:()=>1,cancelAnimationFrame:()=>{},console};
+vm.createContext(context);vm.runInContext(source,context);
+const state={active:true,view:'schedule',pane:'attendance',attendanceMonth:'2026-12',attendanceDivision:'combined',attendanceSort:'name',sidebarQuery:'',attendanceSavingCount:0,attendanceRowsMonth:'2026-12',attendanceCalendarMonth:'2026-12',attendanceCalendarDays:[{session_date:'2026-12-25',is_holiday:true}],attendanceRows:[]};
+const b={student_id:'s1',class_group:'A',time_slot:4,attended:false};
+state.attendanceRows=[{...b,session_date:'2026-12-18',session_kind:'regular_expected'},{...b,session_date:'2026-12-21',session_kind:'regular_expected'},{...b,session_date:'2026-12-21',session_kind:'makeup_expected',time_slot:5},{...b,session_date:'2026-12-22',session_kind:'regular_expected'},{...b,session_date:'2026-12-25',session_kind:'regular_expected'}];
+const clean=v=>String(v??'').trim(),api=context.window.OlliTimetableAttendanceRegisterModule.create({state,service:{activeStudents:()=>[{id:'s1',name:'Test',school:'Test',grade:'1'}]},clean,pad:v=>String(v).padStart(2,'0'),divisionOf:()=> 'elementary',esc:clean,todayKey:()=> '2026-12-21',notify:e=>errors.push(e),divisionLabel:()=>'',ensureUi:()=>({root}),renderAttendanceHeader:()=>{}});
+function segment(date,kind){return root.html.match(new RegExp('<button[^>]*data-session-date="'+date+'"[^>]*data-session-kind="'+kind+'"[^>]*>'))?.[0]||''}
+const cell={disabled:true,dataset:{studentId:'s1',sessionDate:'2026-12-21',sessionKind:'regular',timeSlot:'4',classGroup:'A',status:'blank'},classList:{remove(){},add(){}},setAttribute(){}};
+const event=()=>({target:{closest:()=>cell},key:'Enter',preventDefault(){},stopPropagation(){}});
+const tick=()=>new Promise(r=>setImmediate(r));
+(async()=>{
+ api.renderAttendanceRegister();assert(!api.isAttendanceEditing());assert(segment('2026-12-18','regular').includes('data-status="absent" disabled'));assert(segment('2026-12-21','regular').includes('data-status="blank" disabled'));assert(segment('2026-12-22','regular').includes('data-status="blank" disabled'));assert(!segment('2026-12-25','regular'));
+ handlers.click(event());handlers.keydown(event());await tick();assert.equal(calls.length,0);
+ api.toggleAttendanceEditing();assert(api.isAttendanceEditing());assert(!segment('2026-12-21','regular').includes(' disabled'));
+ cell.disabled=false;handlers.click(event());await tick();assert.equal(cell.dataset.status,'present');assert.equal(calls.length,1);
+ handlers.keydown(event());await tick();assert.equal(cell.dataset.status,'absent');assert.equal(calls.length,2);
+ cell.dataset.sessionKind='makeup';cell.dataset.timeSlot='5';cell.dataset.status='blank';handlers.click(event());await tick();assert.equal(cell.dataset.status,'makeup');assert.equal(calls.length,3);
+ fail=true;handlers.click(event());await tick();assert.equal(cell.dataset.status,'makeup');assert.equal(errors.length,1);
+ api.toggleAttendanceEditing();assert(!api.isAttendanceEditing());handlers.click(event());await tick();assert.equal(calls.length,4);
+ api.toggleAttendanceEditing();ls.set('olli_current_academy_id','b');handlers.click(event());await tick();assert.equal(calls.length,4);assert(!api.isAttendanceEditing());
+ const t=fs.readFileSync(require('node:path').join(__dirname,'../pc-timetable.js'),'utf8');assert(t.includes('이번 달</button>\'\n      + `<button'));assert(t.includes('attendanceRegisterRuntimeApi().toggleAttendanceEditing()'));
+ console.log('PASS: render statuses, default lock, keyboard and click guard, edit on/off, regular + makeup RPC, save failure, holiday, past/today/future, academy guard, header order');
+})().catch(e=>{console.error(e);process.exitCode=1});
