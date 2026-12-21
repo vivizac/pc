@@ -38,6 +38,27 @@
   const ATTENDANCE_CALENDAR_CACHE_PREFIX = 'olli_schedule_attendance_calendar_cache_v1';
   let attendanceFitFrame = 0;
   let lastAttendanceRenderSignature = '';
+  let attendanceEditContext = null;
+
+  function isAttendanceEditing() {
+    return !!attendanceEditContext && state.active && state.view === 'schedule' && state.pane === 'attendance'
+      && attendanceEditContext.academyId === currentAcademyId()
+      && attendanceEditContext.sessionToken === clean(localStorage.getItem('olli_account_session_token_v1'))
+      && attendanceEditContext.month === state.attendanceMonth;
+  }
+
+  function stopAttendanceEditing() { attendanceEditContext = null; }
+
+  function toggleAttendanceEditing() {
+    if (!state.active || state.view !== 'schedule' || state.pane !== 'attendance' || state.attendanceSavingCount > 0) return;
+    if (isAttendanceEditing()) stopAttendanceEditing();
+    else attendanceEditContext = {
+      academyId: currentAcademyId(),
+      sessionToken: clean(localStorage.getItem('olli_account_session_token_v1')),
+      month: state.attendanceMonth
+    };
+    renderAttendanceRegister();
+  }
 
   function currentAcademyId() {
     try {
@@ -98,7 +119,7 @@
 
   function attendanceRenderSignature() {
     return JSON.stringify([
-      state.attendanceMonth, state.attendanceDivision, state.attendanceSort, state.sidebarQuery,
+      state.attendanceMonth, state.attendanceDivision, state.attendanceSort, state.sidebarQuery, isAttendanceEditing(),
       state.attendanceRowsMonth, attendanceRowsFingerprint(state.attendanceRows),
       state.attendanceCalendarMonth, attendanceCalendarFingerprint(state.attendanceCalendarDays),
       attendanceRosterFingerprint()
@@ -344,6 +365,8 @@
 #recordRoomScreen .olliTtAttendanceRegisterScroll td.attendanceRegisterSessionCell{position:relative;padding:0!important;overflow:hidden}
 #recordRoomScreen .olliTtAttendanceRegisterScroll .attendanceRegisterCellInner{position:absolute;inset:4px 5px;display:flex;align-items:stretch;justify-content:stretch;gap:4px;box-sizing:border-box}
 #recordRoomScreen .olliTtAttendanceRegisterScroll .attendanceRegisterSegment{min-width:0;min-height:0;margin:0;padding:0;border:0;outline:0;border-radius:5px;display:flex;flex:1 1 0;align-items:center;justify-content:center;color:inherit;background:transparent;font:inherit;font-weight:900;cursor:default!important;box-sizing:border-box;overflow:hidden}
+#recordRoomScreen .olliTtAttendanceRegisterScroll .attendanceRegisterSegment:disabled{opacity:1;cursor:default!important}
+#recordRoomScreen .olliTtAttendanceRegisterScroll .attendanceRegisterSegment:not(:disabled):not(.attendanceRegisterPlaceholder){cursor:pointer!important}
 #recordRoomScreen .olliTtAttendanceRegisterScroll .attendanceRegisterSegment+.attendanceRegisterSegment{border-left:0}
 #recordRoomScreen .olliTtAttendanceRegisterScroll td.attendanceRegisterSessionCell.isSplit .attendanceRegisterCellInner{gap:0;border-radius:5px;overflow:hidden;background:#f4f5f7}
 #recordRoomScreen .olliTtAttendanceRegisterScroll td.attendanceRegisterSessionCell.isSplit .attendanceRegisterSegment{border-radius:0!important}
@@ -364,10 +387,11 @@
   function renderAttendanceRegisterSegment(student, meta, session, status) {
     const kind = session.kind === 'makeup' ? 'makeup' : 'regular';
     const statusMeta = attendanceRegisterStatusMeta(status);
-    const cycleTitle = kind === 'makeup' ? '클릭: 보강 ↔ 빈칸' : '클릭: 출석 → 결석 → 빈칸';
+    const editing = isAttendanceEditing();
+    const cycleTitle = editing ? (kind === 'makeup' ? '클릭: 보강 ↔ 빈칸' : '클릭: 출석 → 결석 → 빈칸') : '수정 버튼을 눌러 출결을 변경하세요';
     const kindLabel = kind === 'makeup' ? '보강' : '정규수업';
     const timeLabel = session.timeSlot ? `${session.timeSlot}시 ` : '';
-    return `<button type="button" class="attendanceRegisterSegment ${kind}${statusMeta.className ? ` ${statusMeta.className}` : ''}" data-tt-attendance-register-cell="1" data-student-id="${esc(student.id)}" data-session-date="${meta.key}" data-session-kind="${kind}" data-time-slot="${session.timeSlot || 0}" data-class-group="${session.classGroup || 'A'}" data-status="${status}" title="${timeLabel}${cycleTitle}" aria-label="${esc(student.name)} ${meta.day}일 ${timeLabel}${kindLabel} ${statusMeta.label}">${statusMeta.mark}</button>`;
+    return `<button type="button" class="attendanceRegisterSegment ${kind}${statusMeta.className ? ` ${statusMeta.className}` : ''}" data-tt-attendance-register-cell="1" data-student-id="${esc(student.id)}" data-session-date="${meta.key}" data-session-kind="${kind}" data-time-slot="${session.timeSlot || 0}" data-class-group="${session.classGroup || 'A'}" data-status="${status}"${editing ? '' : ' disabled'} title="${timeLabel}${cycleTitle}" aria-label="${esc(student.name)} ${meta.day}일 ${timeLabel}${kindLabel} ${statusMeta.label}">${statusMeta.mark}</button>`;
   }
 
   async function setAttendanceSessionStatus(studentId, sessionDate, sessionKind, timeSlot, classGroup, status) {
@@ -480,7 +504,7 @@
   }
 
   async function cycleAttendanceRegisterCell(cell) {
-    if (!cell || cell.dataset.attendanceSaving === '1') return;
+    if (!isAttendanceEditing() || !cell || cell.disabled || cell.dataset.attendanceSaving === '1') return;
     const studentId = clean(cell.dataset.studentId);
     const sessionDate = clean(cell.dataset.sessionDate);
     const sessionKind = clean(cell.dataset.sessionKind) === 'makeup' ? 'makeup' : 'regular';
@@ -604,7 +628,7 @@
   }
 
 
-    return { monthLabel, shiftAttendanceMonth, loadAttendanceRegister, attendanceStudents, attendanceRosterMeta, sortedAttendanceStudents, linkedAttendanceRegisterHtml, renderAttendanceRegister };
+    return { monthLabel, shiftAttendanceMonth, loadAttendanceRegister, attendanceStudents, attendanceRosterMeta, sortedAttendanceStudents, linkedAttendanceRegisterHtml, renderAttendanceRegister, isAttendanceEditing, toggleAttendanceEditing, stopAttendanceEditing };
   }
 
   global.OlliTimetableAttendanceRegisterModule = { create };

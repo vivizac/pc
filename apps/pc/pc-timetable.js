@@ -689,6 +689,7 @@
     const ui = ensureUi();
     if (!ui) return;
     if (!state.active) {
+      attendanceRegisterRuntime?.stopAttendanceEditing();
       cancelTimetableCardPress();
       ui.root.classList.remove('show');
       const screen = document.getElementById('recordRoomScreen');
@@ -1789,8 +1790,14 @@
       });
       return true;
     }
+    const attendanceEdit = event.target.closest('[data-tt-attendance-edit]');
+    if (attendanceEdit) {
+      attendanceRegisterRuntimeApi().toggleAttendanceEditing();
+      return true;
+    }
     const attendanceDivision = event.target.closest('[data-tt-attendance-division]');
     if (attendanceDivision) {
+      attendanceRegisterRuntimeApi().stopAttendanceEditing();
       state.attendanceDivision = attendanceDivision.dataset.ttAttendanceDivision === 'combined' ? 'combined' : (attendanceDivision.dataset.ttAttendanceDivision === 'kinder' ? 'kinder' : 'elementary');
       renderAttendanceRegister();
       renderAttendanceHeader();
@@ -1798,6 +1805,7 @@
     }
     const attendanceMonth = event.target.closest('[data-tt-attendance-month]');
     if (attendanceMonth) {
+      attendanceRegisterRuntimeApi().stopAttendanceEditing();
       if (attendanceMonth.dataset.ttAttendanceMonth === 'prev') shiftAttendanceMonth(-1);
       else if (attendanceMonth.dataset.ttAttendanceMonth === 'next') shiftAttendanceMonth(1);
       else {
@@ -1857,7 +1865,12 @@
       + ['combined', 'elementary', 'kinder'].map((division) => `<button type="button" class="olliTtDivisionTab ${state.attendanceDivision === division ? 'active' : ''}" data-tt-attendance-division="${division}">${division === 'combined' ? '전체' : (division === 'elementary' ? '초등부' : '유치부')}</button>`).join('') + '</div>'
       + '<div class="olliTtWeekNav"><button type="button" class="olliTtWeekBtn icon" data-tt-attendance-month="prev" aria-label="이전 달">‹</button>'
       + `<button type="button" class="olliTtWeekBtn range">${esc(monthLabel(state.attendanceMonth))}</button>`
-      + '<button type="button" class="olliTtWeekBtn icon" data-tt-attendance-month="next" aria-label="다음 달">›</button><button type="button" class="olliTtWeekBtn today" data-tt-attendance-month="today">이번 달</button></div>';
+      + '<button type="button" class="olliTtWeekBtn icon" data-tt-attendance-month="next" aria-label="다음 달">›</button><button type="button" class="olliTtWeekBtn today" data-tt-attendance-month="today">이번 달</button>'
+      + `<button type="button" class="olliTtWeekBtn${attendanceRegisterRuntimeApi().isAttendanceEditing() ? ' today' : ''}" data-tt-attendance-edit aria-pressed="${attendanceRegisterRuntimeApi().isAttendanceEditing()}">${attendanceRegisterRuntimeApi().isAttendanceEditing() ? '수정 완료' : '수정'}</button></div>`;
+    if (!title.__olliTtScheduleHeaderBound) {
+      title.__olliTtScheduleHeaderBound = true;
+      title.addEventListener('click', (event) => { handleScheduleControl(event); });
+    }
   }
 
   function renderWorkspaceHeader() {
@@ -2288,6 +2301,7 @@
   function setPane(pane) {
     const next = pane === 'attendance' ? 'attendance' : 'schedule';
     if (state.pane === next) return;
+    attendanceRegisterRuntime?.stopAttendanceEditing();
     state.pane = next;
     clearTimetableDrag();
     closeDialog();
