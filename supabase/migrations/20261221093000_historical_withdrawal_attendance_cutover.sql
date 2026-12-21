@@ -36,7 +36,7 @@ begin
   if v_status='paused' and v_paused is not null and p_date<(v_paused at time zone 'Asia/Seoul')::date then v_status:='active';v_paused:=null;end if;
   return jsonb_build_object('status',v_status,'paused_at',v_paused);
 end;
-$function$
+$function$;
 
 CREATE OR REPLACE FUNCTION public.olli_schedule_attendance_month(p_session_token text, p_academy_id uuid, p_month date)
  RETURNS jsonb
@@ -172,5 +172,5 @@ begin
     'attendance', v_rows
   );
 end;
-$function$
+$function$;
 

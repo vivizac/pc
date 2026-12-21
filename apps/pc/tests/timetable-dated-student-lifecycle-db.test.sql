@@ -38,6 +38,7 @@ create role authenticated;
 create role service_role;
 create function private.olli_schedule_bump_sync_revision() returns trigger language plpgsql as $$ begin return new; end $$;
 \ir ../../../supabase/migrations/20261204073246_dated_student_lifecycle.sql
+\ir ../../../supabase/migrations/20261221093000_historical_withdrawal_attendance_cutover.sql
 do $$
 declare
   a uuid:='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; s uuid:=gen_random_uuid(); s2 uuid:=gen_random_uuid(); e uuid:=gen_random_uuid(); e2 uuid:=gen_random_uuid();
@@ -92,7 +93,6 @@ begin
   if (select state from private.olli_student_lifecycle_requests where id=(r->>'id')::uuid)<>'blocked' then raise exception 'due conflict not blocked';end if;
 end $$;
 \ir timetable-session-order-week-db.test.sql
-\ir ../../../supabase/migrations/20261221093000_historical_withdrawal_attendance_cutover.sql
 
 do $test$
 declare
