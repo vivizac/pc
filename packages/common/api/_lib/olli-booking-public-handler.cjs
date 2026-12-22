@@ -14,8 +14,21 @@ function shortCodeToken(code){
 // Compact link: 11 independently uniform base62 characters (~65.5 bits).
 const COMPACT_CODE=/^[A-Za-z0-9]{11}$/;
 const COMPACT_ALPHABET='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-function newCompactCode(){
- return Array.from({length:11},()=>COMPACT_ALPHABET[crypto.randomInt(COMPACT_ALPHABET.length)]).join('');
+// The DB stores only a random seed and the existing token hash. The code is
+// reproducible by the server secret, never stored in plaintext. Rejection
+// sampling keeps each of the 11 characters uniformly distributed.
+function compactCodeFromSeed(seed,academyId,studentId,env){
+ if(typeof seed!=='string'||!/^[0-9a-f]{64}$/.test(seed))throw error('BOOKING_NOT_AVAILABLE',503);
+ let code='';
+ for(let block=0;code.length<11;block++){
+  const bytes=crypto.createHmac('sha256',authSecret(env))
+   .update('olli:guardian:compact-reuse:v1:'+academyId.toLowerCase()+':'+studentId.toLowerCase()+':'+seed+':'+block).digest();
+  for(const byte of bytes){
+   if(byte<248)code+=COMPACT_ALPHABET[byte%62];
+   if(code.length===11)break;
+  }
+ }
+ return code;
 }
 function compactCodeToken(code,env){
  return crypto.createHmac('sha256',authSecret(env)).update('olli:guardian:compact:v1:'+code).digest('base64url');
@@ -92,7 +105,7 @@ async function rpc(name,params,fetchFn,env){
  });
  if(!response.ok){
   // Only the unique token collision is retryable. Never return SQL details.
-  if(name==='olli_booking_staff_link_manage'&&response.status===409){
+  if(['olli_booking_staff_link_manage','olli_booking_staff_compact_link_get_or_issue'].includes(name)&&response.status===409){
    const detail=await response.json().catch(()=>null);
    if(detail?.code==='23505')throw error('TOKEN_COLLISION',409);
   }
@@ -193,23 +206,36 @@ function createHandler({fetchFn=fetch,env=process.env}={}){
     if(action!=='public-link'){
      const compact=action==='student-compact-link';
      const short=action==='student-short-link';
-     // Preserve historical link formats; only fresh compact links last 30 days.
+     // Compact links reuse an atomically selected live link; historical
+     // fragment formats retain their original issuance and 14-day expiry.
      for(let attempt=0;attempt<5;attempt++){
-      const code=compact?newCompactCode():short?crypto.randomBytes(16).toString('base64url'):null;
+      const seed=compact?crypto.randomBytes(32).toString('hex'):null;
+      const code=compact?compactCodeFromSeed(seed,body.academy_id,body.student_id,env):short?crypto.randomBytes(16).toString('base64url'):null;
       const raw=compact?compactCodeToken(code,env):short?shortCodeToken(code):crypto.randomBytes(32).toString('base64url');
+      const hash=crypto.createHash('sha256').update(raw).digest('hex');
+      let resolvedCode=code;
       try{
-       const issued=await rpc('olli_booking_staff_link_manage',{
+       const issued=compact?await rpc('olli_booking_staff_compact_link_get_or_issue',{
+        p_session_token:body.session_token,p_academy_id:body.academy_id,p_student_id:body.student_id,
+        p_seed:seed,p_token_hash:hash
+       },fetchFn,env):await rpc('olli_booking_staff_link_manage',{
         p_session_token:body.session_token,p_academy_id:body.academy_id,
         p_action:'issue',p_student_id:body.student_id,p_intake_id:null,
-        p_token_hash:crypto.createHash('sha256').update(raw).digest('hex'),
-        p_expires_at:new Date(Date.now()+(compact?30:14)*86400000).toISOString(),p_link_id:null
+        p_token_hash:hash,
+        p_expires_at:new Date(Date.now()+14*86400000).toISOString(),p_link_id:null
        },fetchFn,env);
        if(issued?.ok!==true)throw error('BOOKING_NOT_AVAILABLE',503);
+       if(compact){
+        resolvedCode=compactCodeFromSeed(issued.seed,body.academy_id,body.student_id,env);
+        const resolvedHash=crypto.createHash('sha256').update(compactCodeToken(resolvedCode,env)).digest('hex');
+        if(resolvedHash!==issued.token_hash||!Number.isFinite(Date.parse(issued.expires_at))||Date.parse(issued.expires_at)<=Date.now())
+         throw error('BOOKING_NOT_AVAILABLE',503);
+       }
       }catch(e){
        if(e.code==='TOKEN_COLLISION'&&attempt<4)continue;
        throw e;
       }
-      if(compact){url.pathname='/'+code;url.search='';url.hash='';}
+      if(compact){url.pathname='/'+resolvedCode;url.search='';url.hash='';}
       else if(short){url.pathname='/c';url.search='';url.hash=code;}
       else url.hash='token='+raw;
       break;
