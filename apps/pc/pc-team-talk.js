@@ -1509,6 +1509,17 @@
     bubbleRow.appendChild(meta);
     content.appendChild(bubbleRow);
     if (item?.action) content.appendChild(makeActionCard(item.action));
+    const enrollmentCard = global.OlliCommandRouter?.newEnrollmentConfirmation?.render(item,{
+      getContext:context,rpc,saveReply:saveAssistantReply,classPrefix:'olliPcTeamTalk',
+      onResult:async result=>{
+        if(result.ok){
+          try{global.dispatchEvent(new CustomEvent('olli:schedule-changed',{detail:{source:'team_talk_action',intent:'new_enrollment'}}));}catch(_){}
+          try{await global.olliTtRefreshSchedule?.();}catch(_){}
+        }
+        await loadMessages({showLoading:false,followBottom:true});
+      }
+    });
+    if(enrollmentCard) content.appendChild(enrollmentCard);
     if (shouldShowPendingTextInput(item)) content.appendChild(makePendingTextInputButton(null));
     if (global.OlliTeacherPayroll?.createTeamChatPayrollButton) {
       const payrollButton = global.OlliTeacherPayroll.createTeamChatPayrollButton(item, 'pc');
@@ -3760,13 +3771,7 @@
     const rawCommandText=clean(commandText);
     const enrollment=options.enrollment || router?.parseNewEnrollment?.(rawCommandText);
     if(enrollment){
-      let message;
-      try{
-        message=await router.runNewEnrollment(enrollment,current,replyToMessageId,rpc);
-      }catch(_){
-        message='서버에서 신규등록 완료 여부를 확인하지 못했어요. 같은 메시지에서 올리에게 다시 요청해 주세요.';
-      }
-      return { assistantMessage:await saveAssistantReply(current,message,replyToMessageId), replyText:message, recordAi:false };
+      return router.newEnrollmentConfirmation.prepare(enrollment,current,replyToMessageId,saveAssistantReply);
     }
 
 

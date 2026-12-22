@@ -49,11 +49,12 @@ function setup({registerFutureStudent=false}={}) {
 test('dated new enrolment starts the real 365-day calculation and distinguishes one-time fullness',async()=>{
   const {router,reads}=setup();
   const reply=await router.runQuery('1월 7일 유치부 5시 신규 등록할 자리 있어?');
-  assert.deepEqual(reads,[['horizon','2027-01-07','2028-01-07']]);
+  assert.deepEqual(reads,[['horizon','2027-01-07','2028-01-06']]);
   assert.equal(reply.payload.scope,'recurring');
   assert.equal(reply.payload.result.weekday,4);
-  assert.match(reply.message,/2027-01-07 ~ 2028-01-07/);
-  assert.match(reply.message,/정규수업 기준 1자리/);
+  assert.match(reply.message,/365일.*2027-01-07 ~ 2028-01-06/);
+  assert.equal((Date.parse(reads[0][2])-Date.parse(reads[0][1]))/86400000+1,365);
+  assert.match(reply.message,/확인 기간 중 최소 정규 잔여 자리 1자리/);
   assert.match(reply.message,/1월 14일은 보강.+해당 날짜의 수업만 마감/);
 });
 
@@ -69,7 +70,7 @@ test('weekday-only and week-only new enrolment use the Seoul date and a full hor
   await router.runQuery('유치부 목요일 5시 신규 자리 있어?');
   await router.runQuery('유치부 다음 주 5시 신규 자리 있어?');
   assert.deepEqual(reads,[
-    ['horizon','2026-12-10','2027-12-10'],['horizon','2026-12-14','2027-12-14'],
+    ['horizon','2026-12-10','2027-12-09'],['horizon','2026-12-14','2027-12-13'],
   ]);
 });
 
@@ -90,7 +91,7 @@ test('structured Team Chat reads use the same start-date and weekday policy',asy
     dateExpression:'2027-01-07',division:'kinder',timeSlot:5};
   const reply=await router.runStructuredQuery(command);
   assert.equal(reply.payload.result.weekday,4);
-  assert.deepEqual(reads,[['horizon','2027-01-07','2028-01-07']]);
+  assert.deepEqual(reads,[['horizon','2027-01-07','2028-01-06']]);
   const wrongDay=await router.runStructuredQuery({...command,weekday:5});
   assert.match(wrongDay.message,/날짜와 요일이 서로 맞지/);
   assert.equal(reads.length,1);

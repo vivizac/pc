@@ -2877,13 +2877,7 @@
     const rawCommandText=String(commandText || '').trim();
     const enrollment=options.enrollment || router?.parseNewEnrollment?.(rawCommandText);
     if(enrollment){
-      let message;
-      try{
-        message=await router.runNewEnrollment(enrollment,context,replyToMessageId,callOlliTalkRpc);
-      }catch(_){
-        message='서버에서 신규등록 완료 여부를 확인하지 못했어요. 같은 메시지에서 올리에게 다시 요청해 주세요.';
-      }
-      return { assistantMessage:await saveOlliTalkOlliReply(context,message,replyToMessageId), replyText:message, recordAi:false };
+      return router.newEnrollmentConfirmation.prepare(enrollment,context,replyToMessageId,saveOlliTalkOlliReply);
     }
 
 
@@ -7446,6 +7440,17 @@
         }
       }
     }
+    const enrollmentCard = window.OlliCommandRouter?.newEnrollmentConfirmation?.render(item,{
+      getContext:getOlliTalkBetaContext,rpc:callOlliTalkRpc,saveReply:saveOlliTalkOlliReply,classPrefix:'olliTalkBeta',
+      onResult:async result=>{
+        if(result.ok){
+          try{window.OlliPhoneStudentScheduleService?.clearWeekCache?.();}catch(_){}
+          try{window.dispatchEvent(new CustomEvent('olli:schedule-changed',{detail:{source:'team_talk_action',intent:'new_enrollment'}}));}catch(_){}
+        }
+        await loadOlliTalkBetaMessages({showLoading:false,scrollMode:'follow-if-near-bottom'});
+      }
+    });
+    if(enrollmentCard) flow.appendChild(enrollmentCard);
     if(shouldShowOlliTalkPendingTextInput(item)) flow.appendChild(createOlliTalkPendingTextInputButton());
     message.appendChild(flow);
 
