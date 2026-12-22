@@ -998,8 +998,14 @@
   }
 
   function isSecondWeeklySession(item, date) {
-    const second = secondWeeklySession(item && item.student_id, date);
-    return !!second && clean(second.id) === clean(item && item.id);
+    if (!item) return false;
+    // Week RPC has already resolved the saved order for the displayed week.
+    // A later-starting companion lesson must not hide an explicitly ranked card.
+    const order = Number(item.session_order);
+    if (order === 1 || order === 2) return order === 2;
+    // Preserve the historical fallback only for unranked legacy enrollments.
+    const second = secondWeeklySession(item.student_id, date);
+    return !!second && clean(second.id) === clean(item.id);
   }
 
   async function setWeeklySessionOrder(dialog, enrollmentId, order) {
