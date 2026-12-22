@@ -7,9 +7,11 @@
  if(!root)return;
  const KST='Asia/Seoul';
  const params=new URLSearchParams(global.location.search);
- const slug=String(params.get('academy')||'');
+ let slug=String(params.get('academy')||'');
  const fragment=String(global.location.hash||'');
- const dedicated=fragment.startsWith('#token');
+ const shortPage=String(global.location.pathname||'')==='/c';
+ const shortCode=/^#([A-Za-z0-9_-]{21}[AQgw])$/.exec(fragment)?.[1]||'';
+ const dedicated=shortPage||fragment.startsWith('#token');
  const dedicatedToken=/^#token=([A-Za-z0-9_-]{43})$/.exec(fragment)?.[1]||'';
  // An explicit opt-in shows safe status codes without exposing personal inputs.
  const diagnosticMode=params.get('booking_debug')==='1';
@@ -220,6 +222,14 @@
    state.academyStatus='loading';
    state.error='';render();
    try{
+    let shortIdentity=null;
+    if(shortPage){
+     if(!shortCode||params.has('academy'))throw new Error('LINK_INVALID');
+     shortIdentity=await api('/api/olli-booking-public',{action:'student-short-info',code:shortCode});
+     if(!/^[0-9a-f]{36}$/.test(shortIdentity.academy||'')||!/^[A-Za-z0-9_-]{43}$/.test(shortIdentity.token||'')||
+       typeof shortIdentity.student_name!=='string'||!shortIdentity.student_name.trim())throw new Error('LINK_INVALID');
+     slug=shortIdentity.academy;
+    }
     const r=await api('/api/olli-booking-public',{action:'info',academy:slug});
     const academyName=String(r.academy_name||'').trim();
     if(!academyName)throw new Error('ACADEMY_NOT_FOUND');
@@ -229,10 +239,10 @@
     state.demo=r.demo===true;
     if(!state.day&&!state.reservation)state.month=firstBookableMonth();
     if(dedicated){
-     if(!dedicatedToken)throw new Error('LINK_INVALID');
-     const identity=await api('/api/olli-booking-public',{action:'student-info',academy:slug,token:dedicatedToken});
+     if(!shortPage&&!dedicatedToken)throw new Error('LINK_INVALID');
+     const identity=shortPage?shortIdentity:await api('/api/olli-booking-public',{action:'student-info',academy:slug,token:dedicatedToken});
      if(typeof identity.student_name!=='string'||!identity.student_name.trim())throw new Error('LINK_INVALID');
-     state.session=dedicatedToken;
+     state.session=shortPage?shortIdentity.token:dedicatedToken;
      state.name=identity.student_name;
      await loadSnapshot();
      if(!state.reservation)state.month=firstBookableMonth();
@@ -441,7 +451,7 @@
    }
  });
  state.month=today().slice(0,7);
- if(!/^[0-9a-f]{36}$/.test(slug)){
+ if(!shortPage&&!/^[0-9a-f]{36}$/.test(slug)){
   state.phase='invalid';state.academyStatus='ready';
   state.error='올바른 학원 상담 예약 주소가 아닙니다.';
   render();
