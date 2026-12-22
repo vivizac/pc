@@ -11,6 +11,10 @@ const a=src.indexOf('  async function manualNoticeAcademyBookingUrl(ctx, student
 const b=src.indexOf('  function manualConsultationCopyIconSvg() {',a);
 assert.ok(a>=0&&b>a,'manual copy functions must remain together');
 const segment=src.slice(a,b);
+const identityStart=src.indexOf('  function manualNoticeStudent(card, requireExactId = false) {');
+const identityEnd=src.indexOf('  async function manualNoticeConfig()',identityStart);
+assert.ok(identityStart>=0&&identityEnd>identityStart);
+const identitySegment=src.slice(identityStart,identityEnd);
 const academy='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const slug='0123456789abcdef0123456789abcdef0123';
 const bookingUrl='https://booking.example.org/consultation-booking.html?academy='+slug;
@@ -21,14 +25,16 @@ function prepare(body,options={}){
  let copied=null,requests=[],account=academy;
  const context=()=>({academyId:account,sessionToken:'owner-session'});
  const button={dataset:{consultationCopyIcon:options.mobile?'true':'false'},textContent:'',isConnected:false};
- const fakeWindow={fetch:async(url,init)=>{
+ const secondId='22222222-2222-4222-8222-222222222222';
+ const students=options.students||[{id:options.studentId??studentId,name:'김하늘',type:'kinder'},{id:secondId,name:'김하늘',type:'kinder'}];
+ const card={dataset:{pcStudentRef:options.ref??('id:'+(options.studentId??studentId)),...(options.cardId?{studentId:options.cardId}:{})},querySelector:()=>({textContent:'김하늘'})};
+ const fakeWindow={getAllStudents:()=>students,OlliPcStudentManagement:{resolveStudent:options.resolveStudent||((ref)=>students.find(s=>ref==='id:'+s.id||ref==='name:'+s.name)||null)},fetch:async(url,init)=>{
    requests.push({url,payload:JSON.parse(init.body)});
    if(typeof options.beforeReturn==='function')options.beforeReturn(()=>{account='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';});
    return {ok:options.httpOk!==false,json:async()=>({ok:options.apiOk!==false,url:options.link||(options.mobile?bookingUrl:dedicatedUrl)})};
  }};
  const sandbox={
    global:fakeWindow, context, sameContext:ctx=>ctx.academyId===account&&ctx.sessionToken==='owner-session',
-   manualNoticeStudent:()=>({id:options.studentId??studentId,name:'김하늘',type:'kinder'}),
    manualNoticeStage:()=>'after_1',
    manualNoticeConfig:async()=>({academy_name:'비비작',booking_url:old}),
    loadManualNotices:async()=>({'kinder:after_1':body}),
@@ -38,11 +44,11 @@ function prepare(body,options={}){
    setTimeout:()=>{}, URL, document:{}, console
  };
  async function copy(){
-   await vm.runInNewContext('(async function(card,button){\n'+segment+'\nreturn copyManualConsultationNotice(card,button)\n})',
-     sandbox)({},button);
+   await vm.runInNewContext('(async function(card,button){\n'+identitySegment+'\n'+segment+'\nreturn copyManualConsultationNotice(card,button)\n})',
+     sandbox)(card,button);
    return {copied,requests,button};
  }
- return {copy,read:()=>copied};
+ return {copy,read:()=>copied,requests};
 }
 test('manual notice appends student-specific booking URL, not old Naver link',async()=>{
  const x=prepare('안녕하세요 #{학생명} 학부모님.\n상담예약은 #{예약링크}\n'+old);
@@ -124,4 +130,34 @@ test('mobile and PC load the same one-source copy functionality',()=>{
   assert.match(html,/olli-consultation-messages\.js/);
   assert.ok(require('../packages/common/'+app+'-runtime-manifest.json').files.includes('olli-consultation-messages.js'));
  }
+});
+
+test('same names on two PC cards always issue links using their respective card IDs',async()=>{
+ const other='22222222-2222-4222-8222-222222222222';
+ const first=await prepare('안내문',{ref:'id:'+studentId}).copy();
+ const second=await prepare('안내문',{ref:'id:'+other}).copy();
+ assert.equal(first.requests[0].payload.student_id,studentId);
+ assert.equal(second.requests[0].payload.student_id,other);
+});
+test('PC rejects name-only, stale, inconsistent and mismatched resolver identity without issuing a link',async()=>{
+ const other='22222222-2222-4222-8222-222222222222';
+ for(const options of [
+  {ref:'name:김하늘'},
+  {ref:''},
+  {ref:'id:33333333-3333-4333-8333-333333333333'},
+  {ref:'id:'+studentId,cardId:other},
+  {ref:'id:'+studentId,resolveStudent:()=>({id:other,name:'김하늘',type:'kinder'})}
+ ]){
+  const t=prepare('안내문',options);
+  await assert.rejects(t.copy(),/학생 식별 정보/);
+  assert.equal(t.requests.length,0);
+  assert.equal(t.read(),null);
+ }
+});
+
+test('PC refuses to copy a notice containing a competing academy booking link',async()=>{
+ const foreign='https://other.example.org/consultation-booking.html?academy='+'b'.repeat(36)+'#token='+'C'.repeat(43);
+ const t=prepare('신청: '+foreign);
+ await assert.rejects(t.copy(),/다른 상담 예약 링크/);
+ assert.equal(t.read(),null);
 });
