@@ -24,6 +24,8 @@
    weeks:[2,3],weekdays:[1,2,3,4,5],slotStatus:'idle',monthLoading:false,demo:false};
  const monthCache=new Map();
  const monthPending=new Map();
+ const monthFailures=new Set();
+ let monthGeneration=0;
  const MONTH_TTL_MS=30000;
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  function koreaDate(date=new Date()){
@@ -247,14 +249,24 @@
      if(typeof identity.student_name!=='string'||!identity.student_name.trim())throw new Error('LINK_INVALID');
      state.session=shortPage?shortIdentity.token:dedicatedToken;
      state.name=identity.student_name;
-     await loadSnapshot();
-     if(!state.reservation)state.month=firstBookableMonth();
+     // Start loading the visible month's slots as soon as the student is
+     // authenticated. The reservation snapshot and month request run together.
+     const initialMonth=firstBookableMonth();
+     state.month=initialMonth;
+     const snapshot=loadSnapshot();
+     void loadMonth(initialMonth);
+     await snapshot;
+     if(!state.reservation)state.month=initialMonth;
+    }else{
+     // The academy-wide entry page can prefetch even before the parent
+     // chooses new booking; the calendar will already have its month data.
+     void loadMonth(state.month);
     }
+    state.monthLoading=monthPending.has(monthKey());
     state.academyStatus='ready';
     render();
-    if(dedicated&&!state.reservation)void loadMonth();
    }catch(e){
-    if(dedicated){state.session='';state.name='';state.reservation=null;}
+    if(dedicated){state.session='';state.name='';state.reservation=null;invalidateMonths();}
     state.academyStatus='error';
     state.error=errorMessage(e);
     render();
@@ -263,7 +275,7 @@
  function reset(){
    state.session='';state.name='';state.phone='';state.reservation=null;state.slots=[];
    state.start='';state.day='';state.month=firstBookableMonth();state.phase='choice';state.slotStatus='idle';
-   state.error='';state.message='';state.monthLoading=false;monthCache.clear();render();
+   state.error='';state.message='';invalidateMonths();render();
  }
  async function loadSnapshot(){
    const r=await api('/api/olli-booking',{action:'snapshot',token:state.session});
@@ -274,13 +286,22 @@
  }
  function monthKey(month=state.month){
    // Cache remains only in memory, scoped to the current public or guardian session.
-   return (state.session?'session:'+state.session:'public')+':'+month;
+   return monthGeneration+':'+slug+':'+(state.session?'session:'+state.session:'public')+':'+month;
  }
+ function invalidateMonths(){
+   // No browser storage writes. In-flight responses from a previous booking
+   // context cannot repopulate this generation after a reset or mutation.
+   monthGeneration++;
+   monthCache.clear();
+   monthFailures.clear();
+   state.monthLoading=false;
+ }
+ function calendarVisible(){return state.academyStatus==='ready'&&(state.phase==='change'||(state.phase==='booking'&&!state.reservation));}
  function useMonthSlots(){
    if(!state.day){state.slots=[];state.slotStatus='idle';return;}
    const cached=monthCache.get(monthKey());
    if(!cached){
-    state.slots=[];state.slotStatus=state.monthLoading?'loading':'idle';
+    state.slots=[];state.slotStatus=state.monthLoading?'loading':monthFailures.has(monthKey())?'error':'idle';
     return;
    }
    const slots=cached.slotsByDate[state.day];
@@ -288,20 +309,24 @@
    state.slotStatus='loaded';
    if(state.start&&!state.slots.some(slot=>slot.start_at===state.start))state.start='';
  }
- async function loadMonth(month=state.month,force=false){
-   const key=monthKey(month),saved=monthCache.get(key);
-   if(saved&&Date.now()-saved.fetchedAt<MONTH_TTL_MS&&!force)return;
+ async function loadMonth(month=state.month,force=false,refresh=false){
+   const key=monthKey(month),saved=monthCache.get(key),generation=monthGeneration;
+   if(saved&&Date.now()-saved.fetchedAt<MONTH_TTL_MS&&!force&&!refresh){
+    if(state.month===month&&monthKey()===key){state.monthLoading=monthPending.has(key);useMonthSlots();}
+    return;
+   }
    if(monthPending.has(key)){
     // A failed reservation must request a fresh snapshot even if an older
     // background refresh was in flight before the conflicting booking.
-    if(force){await monthPending.get(key);return loadMonth(month,true);}
+    if(force){await monthPending.get(key);if(monthKey(month)===key)return loadMonth(month,true);return;}
     if(state.month===month&&monthKey()===key){
-     state.monthLoading=true;useMonthSlots();render();
+     state.monthLoading=true;useMonthSlots();if(calendarVisible())render();
     }
     return monthPending.get(key);
    }
+   monthFailures.delete(key);
    if(state.month===month&&monthKey()===key){
-    state.monthLoading=true;useMonthSlots();render();
+    state.monthLoading=true;useMonthSlots();if(calendarVisible())render();
    }
    const endpoint=state.session?'/api/olli-booking':'/api/olli-booking-public';
    const payload=state.session?
@@ -311,17 +336,21 @@
     if(result.month!==month||!result.slots_by_date||
        typeof result.slots_by_date!=='object'||Array.isArray(result.slots_by_date))
       throw new Error('SERVICE_RESPONSE_INVALID');
+    if(generation!==monthGeneration)return;
     monthCache.set(key,{slotsByDate:result.slots_by_date,fetchedAt:Date.now()});
+    monthFailures.delete(key);
     if(state.month===month&&monthKey()===key)useMonthSlots();
    }).catch(err=>{
+    if(generation!==monthGeneration)return;
+    monthFailures.add(key);
     if(state.month===month&&monthKey()===key){
-     state.error=errorMessage(err);
+     if(calendarVisible())state.error=errorMessage(err);
      if(!monthCache.has(key)){state.slots=[];state.slotStatus='error';}
     }
    }).finally(()=>{
     monthPending.delete(key);
     if(state.month===month&&monthKey()===key){
-     state.monthLoading=false;render();
+     state.monthLoading=false;if(calendarVisible())render();
     }
    });
    monthPending.set(key,request);
@@ -330,13 +359,15 @@
  function available(date){
    state.day=date;state.start='';state.error='';state.message='';
    useMonthSlots();render();
-   // Revalidate the entire month only when its short cache TTL has expired.
-   void loadMonth();
+   // A date click is a pure cache read, even after the TTL. Month entry,
+   // explicit retry, and booking-conflict recovery own network requests.
  }
  function openMonth(month){
    state.month=month;state.day='';state.start='';state.slots=[];
    state.error='';state.slotStatus='idle';state.monthLoading=false;render();
-   void loadMonth(month);
+   // A month turn immediately refreshes that month. Coalesce any existing
+   // in-flight request; a previously loaded month can display cached slots.
+   void loadMonth(month,false,true);
  }
  async function mutate(){
    const editing=state.phase==='change';
@@ -357,6 +388,7 @@
        const r=await api('/api/olli-booking-public',{
          ...payload,academy:slug,student_name:state.name,guardian_phone:state.phone});
        state.session=r.session_token;
+       invalidateMonths();
        await loadSnapshot();
        state.message=r.existing?'이미 예약된 상담이 있습니다. 예약 내용을 확인해 주세요.':
          '상담 예약이 완료되었습니다.';
@@ -364,6 +396,7 @@
        payload.token=state.session;
        if(editing)payload.reservation_id=state.reservation?.id;
        await api('/api/olli-booking',payload);
+       invalidateMonths();
        await loadSnapshot();
        state.message=editing?'예약 시간을 변경했습니다.':'상담 예약이 완료되었습니다.';
      }
@@ -419,7 +452,7 @@
      await api('/api/olli-booking',{action:'cancel',token:state.session,
        reservation_id:state.reservation.id,request_key:global.crypto.randomUUID()});
      await loadSnapshot();
-     monthCache.clear();
+     invalidateMonths();
      // A fresh booking after cancellation must match name and phone again.
      state.month=firstBookableMonth();
      if(dedicated){state.phase='booking';void loadMonth();}
