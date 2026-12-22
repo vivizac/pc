@@ -19,7 +19,7 @@ const academy='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const slug='0123456789abcdef0123456789abcdef0123';
 const bookingUrl='https://booking.example.org/consultation-booking.html?academy='+slug;
 const studentId='11111111-1111-4111-8111-111111111111';
-const dedicatedUrl=bookingUrl+'#token='+'A'.repeat(43);
+const dedicatedUrl='https://booking.example.org/c#'+'A'.repeat(22);
 const old='https://booking.naver.com/booking/13/bizes/987';
 function prepare(body,options={}){
  let copied=null,requests=[],account=academy;
@@ -62,7 +62,7 @@ test('manual notice appends student-specific booking URL, not old Naver link',as
  assert.equal(r.requests[0].url,'/api/olli-booking-public');
  assert.deepEqual(Object.keys(r.requests[0].payload).sort(),
    ['action','academy_id','session_token','student_id'].sort());
- assert.equal(r.requests[0].payload.action,'student-link');
+ assert.equal(r.requests[0].payload.action,'student-short-link');
  assert.equal(r.requests[0].payload.academy_id,academy);
  assert.equal(r.requests[0].payload.student_id,studentId);
  assert.equal(r.button.textContent,'복사 완료');
@@ -101,6 +101,7 @@ test('mobile manual copy retains academy-only link and existing request',async()
  assert.equal('student_id' in r.requests[0].payload,false);
  assert.ok(r.copied.endsWith(bookingUrl));
  assert.ok(!r.copied.includes('#token='));
+ assert.ok(!r.copied.includes('/c#'));
 });
 test('PC must have a valid student ID and must never accept a generic link',async()=>{
  const bad=prepare('안내문',{studentId:'bad'});
@@ -110,8 +111,10 @@ test('PC must have a valid student ID and must never accept a generic link',asyn
 });
 test('previous dedicated URL is replaced rather than copied twice',async()=>{
  const prior=bookingUrl+'#token='+'B'.repeat(43);
- const r=await prepare('신청: '+prior).copy();
+ const shortPrior='https://booking.example.org/c#'+'B'.repeat(21)+'Q';
+ const r=await prepare('신청: '+prior+' '+shortPrior).copy();
  assert.ok(!r.copied.includes(prior));
+ assert.ok(!r.copied.includes(shortPrior));
  assert.ok(r.copied.endsWith(dedicatedUrl));
 });
 test('Solapi approved template body is separate; no direct URL in new default',()=>{
@@ -160,4 +163,12 @@ test('PC refuses to copy a notice containing a competing academy booking link',a
  const t=prepare('신청: '+foreign);
  await assert.rejects(t.copy(),/다른 상담 예약 링크/);
  assert.equal(t.read(),null);
+});
+
+test('PC short link contains no academy data or long token and rejects a competing short URL',async()=>{
+ const a=await prepare('안내문').copy();
+ const u=new URL(a.copied.split('\n').at(-1));
+ assert.equal(u.pathname,'/c');assert.equal(u.search,'');assert.match(u.hash,/^#[A-Za-z0-9_-]{21}[AQgw]$/);
+ const bad=prepare('신청: https://other.example.org/c#'+'B'.repeat(21)+'Q');
+ await assert.rejects(bad.copy(),/다른 상담 예약 링크/);
 });

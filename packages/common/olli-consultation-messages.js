@@ -445,7 +445,7 @@
       method:'POST', cache:'no-store', credentials:'omit',
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify({
-        action:studentId?'student-link':'public-link',academy_id:ctx.academyId,session_token:ctx.sessionToken,
+        action:studentId?'student-short-link':'public-link',academy_id:ctx.academyId,session_token:ctx.sessionToken,
         ...(studentId?{student_id:studentId}:{})
       })
     });
@@ -455,10 +455,11 @@
     if (!sameContext(ctx)) throw new Error('로그인 학원이 변경되었습니다. 다시 시도해 주세요.');
     let url;
     try { url = new URL(payload.url); } catch (_) { throw new Error('학원 예약 링크 형식이 올바르지 않습니다.'); }
-    if (url.protocol !== 'https:' || url.username || url.password ||
-        url.pathname !== '/consultation-booking.html' ||
-        !/^[0-9a-f]{36}$/.test(url.searchParams.get('academy') || '') ||
-        (studentId?!/^#token=[A-Za-z0-9_-]{43}$/.test(url.hash):!!url.hash) || url.searchParams.size !== 1)
+    const valid = studentId
+      ? url.pathname === '/c' && !url.search && /^#[A-Za-z0-9_-]{21}[AQgw]$/.test(url.hash)
+      : url.pathname === '/consultation-booking.html' && /^[0-9a-f]{36}$/.test(url.searchParams.get('academy') || '') &&
+        !url.hash && url.searchParams.size === 1;
+    if (url.protocol !== 'https:' || url.username || url.password || !valid)
       throw new Error('학원 예약 링크 형식이 올바르지 않습니다.');
     return url.toString();
   }
@@ -470,13 +471,19 @@
     cleanBody = cleanBody.replace(/#\{예약링크\}/g, '');
     const sharedUrl = new URL(academyUrl); sharedUrl.hash = '';
     cleanBody = cleanBody.split(academyUrl).join('');
-    // Remove a previously embedded shared or student URL for this academy.
-    const escaped = sharedUrl.toString().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    cleanBody = cleanBody.replace(new RegExp(escaped + '(?:#token=[A-Za-z0-9_-]{43})?', 'g'), '').trimEnd();
-    // A copied notice must not offer a second, competing Olli booking URL.
-    // Unknown/old academy URLs need manual template correction, not a guessed replacement.
-    if (new URL(academyUrl).hash && /consultation-booking\.html\?academy=/i.test(cleanBody))
-      throw new Error('안내문에 다른 상담 예약 링크가 포함되어 있습니다. 기존 링크를 삭제하고 다시 시도해 주세요.');
+    const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (sharedUrl.pathname === '/c') {
+      // Remove older booking URLs from this same trusted booking host, not
+      // unrelated URLs. The new token is the sole student link in the notice.
+      const origin = escapeRegExp(sharedUrl.origin);
+      cleanBody = cleanBody.replace(new RegExp(origin + '/consultation-booking\\.html\\?academy=[0-9a-f]{36}(?:#token=[A-Za-z0-9_-]{43})?', 'g'), '');
+      cleanBody = cleanBody.replace(new RegExp(origin + '/c#[A-Za-z0-9_-]{21}[AQgw]', 'g'), '');
+      if (/consultation-booking\.html\?academy=|https?:\/\/[^\s]+\/c#[A-Za-z0-9_-]{21}[AQgw]/i.test(cleanBody))
+        throw new Error('안내문에 다른 상담 예약 링크가 포함되어 있습니다. 기존 링크를 삭제하고 다시 시도해 주세요.');
+    } else {
+      cleanBody = cleanBody.replace(new RegExp(escapeRegExp(sharedUrl.toString()) + '(?:#token=[A-Za-z0-9_-]{43})?', 'g'), '');
+    }
+    cleanBody = cleanBody.trimEnd();
     return cleanBody + '\n\n상담 예약 링크\n' + academyUrl;
   }
   async function copyManualConsultationNotice(card, button) {

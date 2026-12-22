@@ -22,7 +22,7 @@ test('PC notice copy height matches status badge and retains horizontal appearan
 });
 test('PC copies sit immediately left of status badge; mobile icon appearance is retained',()=>{
   assert.match(mobile,/src="olli-consultation-messages\.js\?v=20261027-mobile-instant-copy-icon-1"/);
-  assert.match(desktop,/src="olli-consultation-messages\.js\?v=20261222-pc-student-link-2"/);
+  assert.match(desktop,/src="olli-consultation-messages\.js\?v=20261222-pc-short-link-1"/);
   assert.match(messages,/const actions = card\.querySelector\('\.recordAcademyConsultActions'\)/);
   assert.match(messages,/if \(statusChip\) actions\.insertBefore\(button, statusChip\)/);
   assert.match(messages,/else card\.insertBefore\(button, card\.firstChild\)/);

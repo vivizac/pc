@@ -176,9 +176,9 @@ for(const {width,app,academyName} of [
 }
 
 
-for(const width of [390,1280]){
- test('dedicated link skips lookup and books the one student at '+width+'px',async()=>{
-  const token='Z'.repeat(43),date=validFutureDates()[0];
+for(const [width,short] of [[390,false],[1280,false],[390,true],[1280,true]]){
+ test((short?'short':'dedicated')+' link skips lookup and books the one student at '+width+'px',async()=>{
+  const token='Z'.repeat(43),code='B'.repeat(21)+'Q',date=validFutureDates()[0];
   const start=date+'T11:00:00+09:00',id='22222222-2222-4222-8222-222222222222';
   const html=fs.readFileSync(path.join(root,'apps/pc/consultation-booking.html'),'utf8');
   const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
@@ -188,11 +188,12 @@ for(const width of [390,1280]){
    page.on('dialog',d=>d.accept());
    await page.route('https://olli-booking.test/**',async route=>{
     const req=route.request(),url=new URL(req.url());
-    if(url.pathname==='/consultation-booking.html')return route.fulfill({contentType:'text/html',body:html});
+    if(url.pathname==='/consultation-booking.html'||url.pathname==='/c')return route.fulfill({contentType:'text/html',body:html});
     if(url.pathname==='/olli-booking-guardian.js')return route.fulfill({contentType:'application/javascript',body:js});
     if(url.pathname==='/olli-booking-guardian.css')return route.fulfill({contentType:'text/css',body:css});
     const body=req.postDataJSON();requests.push({endpoint:url.pathname,...body});
     if(body.action==='info')return route.fulfill({json:{ok:true,academy_name:'비비작',weeks:[2,3],weekdays:[1,2,3,4,5]}});
+    if(body.action==='student-short-info')return route.fulfill({json:body.code===code?{ok:true,academy:slug,token,student_name:'김시안'}:{ok:false,code:'LINK_INVALID'}});
     if(body.token!==token)return route.fulfill({status:403,json:{ok:false,code:'LINK_INVALID'}});
     if(body.action==='student-info')return route.fulfill({json:{ok:true,student_name:'김시안'}});
     if(body.action==='snapshot')return route.fulfill({json:{ok:true,reservation:current,can_cancel:true,can_reschedule:true}});
@@ -200,10 +201,11 @@ for(const width of [390,1280]){
     if(body.action==='reserve'){current={id,start_at:body.start_at};return route.fulfill({json:{ok:true,reservation_id:id}});}
     return route.fulfill({status:400,json:{ok:false,code:'INVALID_ACTION'}});
    });
-   const url='https://olli-booking.test/consultation-booking.html?academy='+slug+'#token='+token;
+   const url=short?'https://olli-booking.test/c#'+code:'https://olli-booking.test/consultation-booking.html?academy='+slug+'#token='+token;
    await page.goto(url);
    await page.getByText('김시안',{exact:true}).waitFor();
    assert.equal(await page.locator('[name="student_name"],[name="guardian_phone"],[data-action="choose-book"]').count(),0);
+   if(short){assert.equal(page.url(),url);assert.ok(requests.some(r=>r.action==='student-short-info'&&r.code===code));}
    for(let i=0;i<2&&!await page.locator('[data-date="'+date+'"]').count();i++)await page.locator('[data-action="next"]').click();
    assert.ok(await page.locator('[data-date="'+date+'"]').isVisible());
    await page.locator('[data-date="'+date+'"]').click();

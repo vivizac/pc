@@ -43,7 +43,7 @@ test('successful info response and both page entry points remain unchanged',asyn
  assert.doesNotMatch(ok,/진단:|학원명 확인 중|ogbBoot/);
  for(const page of ['apps/pc/consultation-booking.html','apps/mobile/consultation-booking.html']){
   const html=fs.readFileSync(path.join(base,page),'utf8');
-  assert.match(html,/olli-booking-guardian\.js\?v=20261222-student-link-1/);
+  assert.match(html,/olli-booking-guardian\.js\?v=20261222-short-link-1/);
  }
  assert.doesNotMatch(source,/localStorage\.|sessionStorage\./);
 });
@@ -152,7 +152,7 @@ test('guardian POST preserves browser Origin under no-referrer policy without re
   const sourceHtml=fs.readFileSync(path.join(base,page),'utf8');
   assert.match(sourceHtml,/meta name="referrer" content="no-referrer"/);
   assert.match(sourceHtml,/connect-src 'self'/);
-  assert.match(sourceHtml,/olli-booking-guardian\.js\?v=20261222-student-link-1/);
+  assert.match(sourceHtml,/olli-booking-guardian\.js\?v=20261222-short-link-1/);
  }
  assert.doesNotMatch(source,/localStorage\.|sessionStorage\./);
 });
@@ -217,7 +217,7 @@ test('HTML entrypoints use same initial splash and shared CSS',()=>{
   assert.match(h,/aria-busy="true"/);
   assert.doesNotMatch(h,/학원명 확인 중/);
   assert.match(h,/olli-booking-guardian\.css\?v=20261027-spinner-only-1/);
-  assert.match(h,/olli-booking-guardian\.js\?v=20261222-student-link-1/);
+  assert.match(h,/olli-booking-guardian\.js\?v=20261222-short-link-1/);
  }
  const sheet=fs.readFileSync(path.join(base,'packages/common/olli-booking-guardian.css'),'utf8');
  assert.match(sheet,/\.ogbBootSpinner/);
@@ -230,7 +230,7 @@ test('guardian ready-phase UI never includes the removed brand header',()=>{
  assert.match(source,/ogbTitleBand/,'booking title band still exists');
  for(const page of ['apps/pc/consultation-booking.html','apps/mobile/consultation-booking.html']){
   const entry=fs.readFileSync(path.join(base,page),'utf8');
-  assert.match(entry,/olli-booking-guardian\.js\?v=20261222-student-link-1/);
+  assert.match(entry,/olli-booking-guardian\.js\?v=20261222-short-link-1/);
   assert.doesNotMatch(entry,/class="ogbBrand"/);
  }
 });

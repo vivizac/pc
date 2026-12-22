@@ -6,6 +6,11 @@ const SUPABASE_URL=process.env.SUPABASE_URL||'https://fvkxipjwgeyosgnfhdnx.supab
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SLUG=/^[0-9a-f]{36}$/;
 const TOKEN=/^[A-Za-z0-9_-]{43}$/;
+// 16 cryptographically random bytes, canonical unpadded base64url (128 bits).
+const SHORT_CODE=/^[A-Za-z0-9_-]{21}[AQgw]$/;
+function shortCodeToken(code){
+ return crypto.createHash('sha256').update('olli:guardian:short:v1:'+code).digest('base64url');
+}
 const DIGITS=/^01[016789][0-9]{7,8}$/;
 const ISO=/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{1,3})?)?(?:Z|[+-]\d\d:\d\d)$/;
 function error(code,status=400){const e=new Error(code);e.code=code;e.status=status;return e;}
@@ -94,6 +99,20 @@ async function selectOne(table,filters,fetchFn,env){
  const rows=await response.json();
  return Array.isArray(rows)&&rows.length===1?rows[0]:null;
 }
+async function validateStudentLink(tokenHash,link,academyId,fetchFn,env){
+ if(!UUID.test(link?.student_id||''))throw error('LINK_INVALID',401);
+ const snapshot=await rpc('olli_booking_parent_request',{
+  p_token_hash:tokenHash,p_action:'snapshot',p_date:null,p_start_at:null,
+  p_request_key:null,p_reservation_id:null
+ },fetchFn,env);
+ if(snapshot?.ok!==true)throw error('LINK_INVALID',401);
+ const student=await selectOne('students',{
+  select:'name',id:'eq.'+link.student_id,academy_id:'eq.'+academyId,
+  status:'eq.active',is_deleted:'eq.false'
+ },fetchFn,env);
+ if(typeof student?.name!=='string'||!student.name.trim())throw error('LINK_INVALID',401);
+ return student.name;
+}
 function parseDate(s){
  if(typeof s!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(s)||Number.isNaN(Date.parse(s+'T00:00:00Z')))
   throw error('DATE_INVALID');return s;
@@ -146,17 +165,19 @@ function createHandler({fetchFn=fetch,env=process.env}={}){
    const body=await readBody(req);
    if(!body||typeof body!=='object'||Array.isArray(body))throw error('INVALID_BODY');
    const action=String(body.action||'');
-   if(action==='public-link'||action==='student-link'){
+   if(['public-link','student-link','student-short-link'].includes(action)){
     if(!UUID.test(body.academy_id||'')||typeof body.session_token!=='string'||!body.session_token)
      throw error('OWNER_SESSION_REQUIRED',401);
-    if(action==='student-link'&&!UUID.test(body.student_id||''))throw error('FORM_INVALID');
+    if(action!=='public-link'&&!UUID.test(body.student_id||''))throw error('FORM_INVALID');
     const d=await rpc('olli_booking_public_link_manage',{
      p_session_token:body.session_token,p_academy_id:body.academy_id
     },fetchFn,env);
     if(!d.ok)throw error('OWNER_SESSION_REQUIRED',403);
     const url=new URL(fixedUrl(env,d.slug));
-    if(action==='student-link'){
-     const raw=crypto.randomBytes(32).toString('base64url');
+    if(action!=='public-link'){
+     const short=action==='student-short-link';
+     const code=short?crypto.randomBytes(16).toString('base64url'):null;
+     const raw=short?shortCodeToken(code):crypto.randomBytes(32).toString('base64url');
      const issued=await rpc('olli_booking_staff_link_manage',{
       p_session_token:body.session_token,p_academy_id:body.academy_id,
       p_action:'issue',p_student_id:body.student_id,p_intake_id:null,
@@ -164,9 +185,30 @@ function createHandler({fetchFn=fetch,env=process.env}={}){
       p_expires_at:new Date(Date.now()+14*86400000).toISOString(),p_link_id:null
      },fetchFn,env);
      if(issued?.ok!==true)throw error('BOOKING_NOT_AVAILABLE',503);
-     url.hash='token='+raw;
+     if(short){url.pathname='/c';url.search='';url.hash=code;}
+     else url.hash='token='+raw;
     }
     return out(res,200,{ok:true,url:url.toString()});
+   }
+   if(action==='student-short-info'){
+    if(typeof body.code!=='string'||!SHORT_CODE.test(body.code))throw error('LINK_INVALID',401);
+    const token=shortCodeToken(body.code);
+    const tokenHash=crypto.createHash('sha256').update(token).digest('hex');
+    // The short URL contains no academy/student ID; infer both only from
+    // the unique hash stored by the existing owner-authorized issuance RPC.
+    const link=await selectOne('olli_booking_links',{
+     select:'academy_id,student_id',token_hash:'eq.'+tokenHash,
+     revoked_at:'is.null',expires_at:'gt.'+new Date().toISOString()
+    },fetchFn,env);
+    if(!UUID.test(link?.academy_id||'')||!UUID.test(link?.student_id||''))throw error('LINK_INVALID',401);
+    const academy=await selectOne('olli_booking_public_academies',{
+     select:'slug',academy_id:'eq.'+link.academy_id
+    },fetchFn,env);
+    if(!SLUG.test(academy?.slug||'')||qaPreview(env,academy.slug))throw error('LINK_INVALID',401);
+    const name=await validateStudentLink(tokenHash,link,link.academy_id,fetchFn,env);
+    // Token is conveyed in a no-store POST response and kept in memory;
+    // the existing parent RPC still scopes every reservation mutation.
+    return out(res,200,{ok:true,academy:academy.slug,token,student_name:name});
    }
    const slug=String(body.academy||'');
    if(!SLUG.test(slug))throw error('FORM_INVALID');
@@ -184,18 +226,8 @@ function createHandler({fetchFn=fetch,env=process.env}={}){
      select:'student_id',academy_id:'eq.'+academy.academy_id,
      token_hash:'eq.'+tokenHash,revoked_at:'is.null',expires_at:'gt.'+new Date().toISOString()
     },fetchFn,env);
-    if(!UUID.test(link?.student_id||''))throw error('LINK_INVALID',401);
-    const snapshot=await rpc('olli_booking_parent_request',{
-     p_token_hash:tokenHash,p_action:'snapshot',p_date:null,p_start_at:null,
-     p_request_key:null,p_reservation_id:null
-    },fetchFn,env);
-    if(snapshot?.ok!==true)throw error('LINK_INVALID',401);
-    const student=await selectOne('students',{
-     select:'name',id:'eq.'+link.student_id,academy_id:'eq.'+academy.academy_id,
-     status:'eq.active',is_deleted:'eq.false'
-    },fetchFn,env);
-    if(typeof student?.name!=='string'||!student.name.trim())throw error('LINK_INVALID',401);
-    return out(res,200,{ok:true,student_name:student.name});
+    const name=await validateStudentLink(tokenHash,link,academy.academy_id,fetchFn,env);
+    return out(res,200,{ok:true,student_name:name});
    }
    if(action==='info'){
     if(qaPreview(env,slug))return out(res,200,{ok:true,

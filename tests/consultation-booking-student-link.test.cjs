@@ -80,15 +80,16 @@ test('expired, revoked, wrong academy, or unavailable student returns no name',a
  assert.equal((await t.send({action:'student-info',academy:slug,token:'bad'})).statusCode,401);
  assert.equal(t.calls.length,0);
 });
-async function render({fragment='#token='+token,identity=true,existing=false}={}){
+async function render({fragment='#token='+token,identity=true,existing=false,short=false,search}={}){
  const listeners={},calls=[];
  const root={innerHTML:'',addEventListener:(type,fn)=>{listeners[type]=fn;}};
  let reserved=existing;
  const start='2027-01-12T12:00:00+09:00';
- const win={document:{getElementById:()=>root},location:{search:'?academy='+slug,hash:fragment},
+ const win={document:{getElementById:()=>root},location:{search:search??(short?'':'?academy='+slug),hash:fragment,pathname:short?'/c':'/consultation-booking.html'},
   confirm:()=>true,crypto:{randomUUID:()=>student},fetch:async(url,opt)=>{
    const body=JSON.parse(opt.body);calls.push({url,body});
    const data=body.action==='info'?{ok:true,academy_name:'비비작',weeks:[1,2,3,4,5,6],weekdays:[1,2,3,4,5,6,7]}:
+   body.action==='student-short-info'?identity?{ok:true,student_name:'김시안',academy:slug,token}:{ok:false,code:'LINK_INVALID'}:
    body.action==='student-info'?identity?{ok:true,student_name:'김시안'}:{ok:false,code:'LINK_INVALID'}:
    body.action==='snapshot'?{ok:true,reservation:reserved?{id:student,start_at:start}:null,can_cancel:true,can_reschedule:true}:
    body.action==='month-slots'?{ok:true,month:body.month,slots_by_date:{'2027-01-12':[{start_at:start}]}}:
@@ -137,4 +138,68 @@ test('invalid personal link fails closed; generic academy link still displays or
  await generic.click({action:'choose-book'});
  assert.match(generic.root.innerHTML,/name="student_name"/);assert.match(generic.root.innerHTML,/name="guardian_phone"/);
  assert.ok(!generic.calls.some(c=>c.body.action==='student-info'));
+});
+
+const shortCode='C'.repeat(21)+'A';
+const derivedToken=code=>crypto.createHash('sha256').update('olli:guardian:short:v1:'+code).digest('base64url');
+const shortHash=code=>crypto.createHash('sha256').update(derivedToken(code)).digest('hex');
+test('short link issuance uses 128-bit random code and exact existing owner student scope',async()=>{
+ const t=makeApi(c=>c.path.endsWith('public_link_manage')?{ok:true,slug}:{ok:true});
+ const req={action:'student-short-link',academy_id:academy,session_token:'owner-session',student_id:student};
+ const a=await t.send(req),b=await t.send(req);
+ assert.equal(a.statusCode,200);assert.equal(b.statusCode,200);assert.notEqual(a.body.url,b.body.url);
+ const u=new URL(a.body.url),code=u.hash.slice(1);
+ assert.equal(u.pathname,'/c');assert.equal(u.search,'');assert.match(code,/^[A-Za-z0-9_-]{21}[AQgw]$/);
+ assert.equal(Buffer.from(code,'base64url').length,16);
+ assert.ok(!JSON.stringify(t.calls).includes(code));
+ assert.equal(t.calls[1].body.p_token_hash,shortHash(code));
+ assert.equal(t.calls[1].body.p_student_id,student);
+ assert.equal(t.calls[1].body.p_academy_id,academy);
+ assert.ok(!a.body.url.includes(academy)&&!a.body.url.includes(student)&&!a.body.url.includes(slug));
+});
+function shortMock(c){
+ if(c.path.endsWith('/olli_booking_links'))return [{academy_id:academy,student_id:student}];
+ if(c.path.endsWith('/olli_booking_public_academies'))return [{slug}];
+ return identityMock(c);
+}
+test('short code resolves unique token hash, exact academy and student instead of browser-provided IDs',async()=>{
+ const t=makeApi(shortMock);
+ const r=await t.send({action:'student-short-info',code:shortCode,academy:'other',student_id:academy});
+ assert.equal(r.statusCode,200);assert.deepEqual(r.body,{ok:true,academy:slug,token:derivedToken(shortCode),student_name:'김시안'});
+ assert.equal(t.calls[0].query.token_hash,'eq.'+shortHash(shortCode));
+ assert.equal(t.calls[0].query.revoked_at,'is.null');assert.match(t.calls[0].query.expires_at,/^gt\./);
+ assert.equal(t.calls[1].query.academy_id,'eq.'+academy);
+ assert.equal(t.calls[2].body.p_token_hash,shortHash(shortCode));
+ assert.equal(t.calls[3].query.id,'eq.'+student);assert.equal(t.calls[3].query.academy_id,'eq.'+academy);
+ assert.ok(!JSON.stringify(t.calls).includes(shortCode));
+});
+test('short-code unknown, expired, revoked, inactive, malformed and ambiguous results fail closed',async()=>{
+ for(const endpoint of ['olli_booking_links','olli_booking_public_academies','students']){
+  const t=makeApi(c=>c.path.endsWith('/'+endpoint)?[]:shortMock(c));
+  const r=await t.send({action:'student-short-info',code:shortCode});
+  assert.equal(r.statusCode,401);assert.ok(!r.body.token&&!r.body.student_name);
+ }
+ const t=makeApi(shortMock);
+ for(const code of ['bad','C'.repeat(22),'C'.repeat(23)]){
+  const r=await t.send({action:'student-short-info',code});assert.equal(r.statusCode,401);
+ }
+ assert.equal(t.calls.length,0);
+});
+test('short URL opens same calendar, books with scoped token, and never falls back to name matching',async()=>{
+ const t=await render({fragment:'#'+shortCode,short:true});
+ assert.match(t.root.innerHTML,/김시안/);assert.match(t.root.innerHTML,/날짜 선택/);
+ assert.doesNotMatch(t.root.innerHTML,/name="student_name"|name="guardian_phone"|choose-book/);
+ assert.equal(t.calls[0].body.action,'student-short-info');
+ assert.equal(t.calls[0].body.code,shortCode);
+ assert.ok(t.calls.some(c=>c.body.action==='snapshot'&&c.body.token===token));
+ await t.click({date:'2027-01-12'});await t.click({start:t.start});await t.click({action:'commit'});
+ assert.equal(t.calls.find(c=>c.body.action==='reserve').body.token,token);
+ const invalid=await render({fragment:'#bad',short:true});
+ assert.match(invalid.root.innerHTML,/상담 예약 페이지를 열 수 없습니다/);assert.equal(invalid.calls.length,0);
+ const supplied=await render({fragment:'#'+shortCode,short:true,search:'?academy='+slug});
+ assert.equal(supplied.calls.length,0);assert.match(supplied.root.innerHTML,/상담 예약 페이지를 열 수 없습니다/);
+});
+test('PC short path is a rewrite to the existing single-source guardian page',()=>{
+ const config=require('../apps/pc/vercel.json');
+ assert.ok(config.rewrites.some(r=>r.source==='/c'&&r.destination==='/consultation-booking.html'));
 });
