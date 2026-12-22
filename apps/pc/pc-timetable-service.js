@@ -149,6 +149,14 @@
     if (typeof global.supabase !== 'function') throw new Error('시간표 서버 연결을 찾지 못했습니다.');
     const result = await global.supabase('POST', `rpc/${name}`, payload || {});
     const data = Array.isArray(result) && result.length === 1 ? result[0] : result;
+    if (data && data.ok === false && data.full === true) {
+      const error = new Error(data.message || '수업 정원이 가득 찼습니다.');
+      error.capacityFull = true;
+      error.canOverride = data.can_override === true;
+      error.capacity = data.capacity;
+      error.occupied = data.occupied;
+      throw error;
+    }
     if (data && data.ok === false) throw new Error(data.message || '시간표 요청을 처리하지 못했습니다.');
     return data || {};
   }
@@ -345,11 +353,16 @@
     return result;
   }
 
-  async function executeScheduleAction(action, params) {
-    const result = await rpc('olli_schedule_execute', contextPayload({
-      p_action: action,
-      p_params: params || {}
-    }));
+  async function executeScheduleAction(action, params, capacityOverride = null) {
+    const result = capacityOverride
+      ? await rpc('olli_schedule_register_over_capacity', contextPayload({
+        p_action: action, p_params: params || {},
+        p_expected_capacity: capacityOverride.capacity, p_expected_occupancy: capacityOverride.occupied
+      }))
+      : await rpc('olli_schedule_execute', contextPayload({
+        p_action: action,
+        p_params: params || {}
+      }));
     if (params?.student_id && ['change','remove_enrollment','add_enrollment'].includes(action)) {
       try { global.dispatchEvent(new CustomEvent('olli:schedule-changed', { detail: {
         studentId: params.student_id, effectiveDate: clean(result && result.effective_date) || params.effective_date, source: 'pc_timetable'
@@ -426,7 +439,7 @@
       effective_date: options.effectiveDate,
       change_type: options.changeType,
       allow_wait: options.allowWait !== false
-    });
+    }, options.capacityOverride || null);
   }
 
   async function postponeFirstClass(enrollmentId, newStartDate) {
@@ -456,14 +469,14 @@
     });
   }
 
-  async function addMakeup(studentId, sessionDate, timeSlot, note, classGroup) {
+  async function addMakeup(studentId, sessionDate, timeSlot, note, classGroup, capacityOverride = null) {
     return executeScheduleAction('add_one_time', {
       student_id: studentId,
       session_date: sessionDate,
       time_slot: Number(timeSlot),
       class_group: classGroup || 'A',
       note: note || ''
-    });
+    }, capacityOverride);
   }
 
   async function temporaryMove(options) {
@@ -509,6 +522,13 @@
   }
 
   async function addGuestEntry(options) {
+    if (options.capacityOverride && options.entryType === 'trial') {
+      return executeScheduleAction('guest_trial', {
+        guest_name: clean(options.guestName), division: clean(options.division),
+        session_date: clean(options.sessionDate), time_slot: Number(options.timeSlot),
+        class_group: options.classGroup || 'A'
+      }, options.capacityOverride);
+    }
     return rpc('olli_schedule_add_guest_entry', contextPayload({
       p_guest_name: clean(options.guestName),
       p_division: clean(options.division),
