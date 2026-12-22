@@ -121,5 +121,5 @@ test('unranked legacy rows preserve the existing two-row fallback and never outr
 test('card badge uses the same order helper and the asset version changes', () => {
   assert.match(timetable, /const secondSessionMark = isSecondWeeklySession\(item, date\) \? '<strong class="olliTtSecondSessionMark" aria-label="주 2회차">▲<\/strong>'/);
   const index = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
-  assert.match(index, /pc-timetable\.js\?v=[^"]*session-order-card-20261222"/);
+  assert.match(index, /pc-timetable\.js\?v=[^"]*session-order-card-20261222[^"]*"/);
 });

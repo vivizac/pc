@@ -1159,6 +1159,20 @@
 .olliTtDialogPrimary.danger { background: #e15e67; box-shadow: 0 8px 19px rgba(225,94,103,.17); }
 .olliTtDialogPrimary:disabled { box-shadow: none; opacity: .45; cursor: default; }
 
+/* Server-confirmed full class: modal approval is deliberately separate from the add form. */
+.olliTtCapacityPrompt { border:0; border-radius:18px; padding:26px; width:min(440px,calc(100vw - 40px)); box-sizing:border-box; background:#fff; color:#171b21; font-family:'Pretendard',sans-serif; box-shadow:0 12px 40px #0003; }
+.olliTtCapacityPrompt::backdrop { background:#0006; }
+.olliTtCapacityPrompt h2 { margin:0 0 16px; font-size:20px; color:#d83c46; font-weight:800; }
+.olliTtCapacityPrompt p { margin:12px 0; line-height:1.55; font-size:14px; }
+.olliTtCapacityCount { display:flex; justify-content:space-between; align-items:center; background:#f5f6f7; padding:14px; border-radius:10px; font-size:14px; }
+.olliTtCapacityActions { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:22px; }
+.olliTtCapacityActions button { border:1px solid transparent; border-radius:10px; padding:12px; font:700 14px 'Pretendard',sans-serif; cursor:pointer; }
+.olliTtCapacityActions [data-capacity-cancel] { color:#545b63; background:#f0f2f4; }
+.olliTtCapacityActions [data-capacity-approve] { color:#d83c46; background:#fff; border-color:#d83c46; }
+.olliTtCapacityActions [data-capacity-approve]:hover { background:#fff2f3; }
+.olliTtCapacityActions button:focus-visible { outline:2px solid #171b21; outline-offset:2px; }
+
+
 /* 수업 이동은 어떤 설정 방식을 선택해도 카드·창·하단 버튼 위치를 유지한다. */
 #olliTtDialog.olliTtMoveDialog {
   height:min(760px,calc(100vh - 48px));

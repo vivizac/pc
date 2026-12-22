@@ -7,6 +7,8 @@ on:
       - 'apps/pc/index.html'
       - 'apps/pc/pc-timetable.css'
       - 'apps/pc/tests/timetable-drag-drop.test.cjs'
+      - 'apps/pc/tests/timetable-capacity-exception.test.cjs'
+      - 'supabase/migrations/*pc_capacity_exception.sql'
       - 'apps/pc/tests/timetable-card-hold.test.cjs'
       - 'apps/pc/tests/timetable-student-selection.test.cjs'
       - 'apps/pc/tests/timetable-makeup-class-change.test.cjs'
@@ -55,6 +57,7 @@ jobs:
       - name: Drag and existing schedule contracts
         run: |
           node --test tests/timetable-drag-drop.test.cjs
+          node --test tests/timetable-capacity-exception.test.cjs
           node --test tests/timetable-card-hold.test.cjs
           node --test tests/timetable-same-week-immediate-move.test.cjs
           node --test tests/timetable-move-week-visual.test.cjs
@@ -109,3 +112,4 @@ jobs:
           docker cp apps/pc/tests/timetable-temporary-vacancy-db.test.sql "$DB_CONTAINER:/tmp/olli/apps/pc/tests/"
           docker cp "$(find supabase/migrations -name '*_pc_temporary_move_vacancy.sql' -print -quit)" "$DB_CONTAINER:/tmp/olli/supabase/migrations/pc_temporary_move_vacancy.sql"
           docker exec "$DB_CONTAINER" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f /tmp/olli/apps/pc/tests/timetable-temporary-vacancy-db.test.sql
+

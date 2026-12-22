@@ -3996,6 +3996,10 @@
         console.warn('시간표 저장 실패 후 서버 재조회 실패:', refreshError);
       }
       if (state.dialog) renderDialog();
+      if (error?.capacityCancelled) {
+        if (error.settingsAlreadySaved) alert('학생 등록은 취소했지만 함께 변경한 반 또는 담당 선생님 설정은 이미 저장되었습니다.');
+        return null;
+      }
       alert((error && (error.message || error) || '시간표 저장에 실패했습니다.')
         + '\n일부 변경은 저장되었을 수 있습니다. 새로고침된 시간표를 확인해 주세요.');
       return null;
@@ -4130,6 +4134,52 @@
     if (result) notify('시간표 메모를 삭제했어요.');
   }
 
+  function confirmCapacityException(dialog, capacity, occupied) {
+    return new Promise((resolve) => {
+      const prompt = document.createElement('dialog');
+      prompt.className = 'olliTtCapacityPrompt';
+      prompt.setAttribute('aria-labelledby', 'olliTtCapacityPromptTitle');
+      const scope = dialog.addType === 'regular' ? '이 정규수업에 계속 등록됩니다.' : '해당 날짜의 수업에만 등록됩니다.';
+      prompt.innerHTML = '<h2 id="olliTtCapacityPromptTitle">정원 초과 등록</h2>'
+        + '<p>현재 수업 정원이 가득 찼습니다.</p>'
+        + '<div class="olliTtCapacityCount"><span>현재 인원 / 정원</span><strong>' + occupied + ' / ' + capacity + '명</strong></div>'
+        + '<p>예외 등록 시 ' + (occupied + 1) + '명이 수업에 참여하게 됩니다. ' + scope + '</p>'
+        + '<div class="olliTtCapacityActions"><button type="button" data-capacity-cancel>취소</button><button type="button" data-capacity-approve>예외 등록</button></div>';
+      const finish = (approved) => { prompt.remove(); resolve(approved); };
+      prompt.querySelector('[data-capacity-cancel]').addEventListener('click', () => finish(false), { once:true });
+      prompt.querySelector('[data-capacity-approve]').addEventListener('click', () => finish(true), { once:true });
+      prompt.addEventListener('cancel', (event) => { event.preventDefault(); finish(false); }, { once:true });
+      document.body.appendChild(prompt);
+      try { prompt.showModal(); prompt.querySelector('[data-capacity-cancel]').focus(); }
+      catch (_) { finish(false); }
+    });
+  }
+
+  async function registerWithCapacityConfirmation(dialog, register) {
+    const academyId = currentSyncAcademyId();
+    try { return await register(null); }
+    catch (error) {
+      if (error?.capacityFull !== true || error.canOverride !== true
+          || !Number.isInteger(error.capacity) || !Number.isInteger(error.occupied)
+          || error.capacity < 1 || error.occupied < error.capacity
+          || !['regular','makeup','trial'].includes(dialog.addType)) throw error;
+      if (state.dialog !== dialog || currentSyncAcademyId() !== academyId) throw error;
+      const approved = await confirmCapacityException(dialog, error.capacity, error.occupied);
+      if (!approved) {
+        const cancelled = new Error('예외 등록을 취소했습니다.');
+        cancelled.capacityCancelled = true;
+        cancelled.settingsAlreadySaved = Boolean(dialog.pendingKinderMerge || dialog.pendingKinderSplit
+          || clean(dialog.teacherMemberId) !== clean(dialog.originalTeacherMemberId)
+          || clean(dialog.overrideTeacherMemberId) !== clean(dialog.originalOverrideTeacherMemberId));
+        throw cancelled;
+      }
+      if (state.dialog !== dialog || currentSyncAcademyId() !== academyId)
+        throw new Error('등록 대상 또는 학원이 변경되었습니다. 다시 시도해 주세요.');
+      // Exact count approved by the user. Server rechecks under the existing lock.
+      return register({ capacity: error.capacity, occupied: error.occupied });
+    }
+  }
+
   async function saveAdd() {
     const dialog = state.dialog;
     if (!dialog || dialog.kind !== 'add') return;
@@ -4176,24 +4226,8 @@
       return;
     }
 
-    if (dialog.addType === 'regular') {
-      const capacity = capacityFor(dialog.division);
-      const occupied = countAt(
-        dialog.division,
-        dialog.weekday,
-        dialog.time,
-        dialog.date,
-        dialog.targetClassGroup,
-        false
-      );
-      // If the target week has not been loaded, the server remains the
-      // authoritative capacity validator; never treat unknown as zero.
-      if (capacity && occupied !== null && occupied >= capacity) {
-        alert('이 수업은 정원이 가득 찼습니다. 대기 등록을 선택해 주세요.');
-        return;
-      }
-    }
-
+    // The server's locked capacity calculation is authoritative for regular,
+    // makeup and trial registrations, including future weeks and vacancies.
     const combined = await withSaving(async () => {
       if (pendingKinderMerge) await service.mergeKinderClass(dialog.weekday, dialog.time);
       if (pendingKinderSplit) await service.splitKinderClass(dialog.weekday, dialog.time);
@@ -4202,14 +4236,18 @@
       let actionResult;
       let changedMakeupGroup = false;
       if (guestMode) {
-        actionResult = await service.addGuestEntry({
+        const registerGuest = (capacityOverride) => service.addGuestEntry({
           guestName,
           division: dialog.division,
           entryType: dialog.addType === 'trial' ? 'trial' : 'wait',
           sessionDate: dialog.date,
           timeSlot: dialog.time,
-          classGroup: dialog.targetClassGroup
+          classGroup: dialog.targetClassGroup,
+          ...(capacityOverride ? {capacityOverride} : {})
         });
+        actionResult = dialog.addType === 'trial'
+          ? await registerWithCapacityConfirmation(dialog, registerGuest)
+          : await registerGuest(null);
       } else if (dialog.addType === 'makeup') {
         const existing = existingMakeupForGroupChange(dialog);
         if (existing) {
@@ -4218,10 +4256,10 @@
             sessionDate: dialog.date, timeSlot: dialog.time, classGroup: dialog.targetClassGroup
           });
         } else {
-          actionResult = await service.addMakeup(dialog.studentId, dialog.date, dialog.time, note, dialog.targetClassGroup);
+          actionResult = await registerWithCapacityConfirmation(dialog, (capacityOverride) => service.addMakeup(dialog.studentId, dialog.date, dialog.time, note, dialog.targetClassGroup, capacityOverride));
         }
       } else if (dialog.addType === 'regular') {
-        actionResult = await service.changeSchedule({
+        actionResult = await registerWithCapacityConfirmation(dialog, (capacityOverride) => service.changeSchedule({
           studentId: dialog.studentId,
           sourceEnrollmentId: null,
           targetWeekday: dialog.weekday,
@@ -4229,8 +4267,9 @@
           targetClassGroup: dialog.targetClassGroup,
           effectiveDate: dialog.date,
           changeType: 'add',
-          allowWait: false
-        });
+          allowWait: false,
+          ...(capacityOverride ? {capacityOverride} : {})
+        }));
         if (actionResult && actionResult.result !== 'scheduled') await refreshStudentsFromServer();
       } else {
         actionResult = await service.addWaitlist({
