@@ -202,4 +202,8 @@ test('short URL opens same calendar, books with scoped token, and never falls ba
 test('PC short path is a rewrite to the existing single-source guardian page',()=>{
  const config=require('../apps/pc/vercel.json');
  assert.ok(config.rewrites.some(r=>r.source==='/c'&&r.destination==='/consultation-booking.html'));
+ for(const entry of config.headers){
+  assert.deepEqual(Object.keys(entry).sort(),['headers','source']);
+  assert.ok(Array.isArray(entry.headers)&&entry.headers.length>0);
+ }
 });
