@@ -11,6 +11,15 @@ const SHORT_CODE=/^[A-Za-z0-9_-]{21}[AQgw]$/;
 function shortCodeToken(code){
  return crypto.createHash('sha256').update('olli:guardian:short:v1:'+code).digest('base64url');
 }
+// Compact link: 11 independently uniform base62 characters (~65.5 bits).
+const COMPACT_CODE=/^[A-Za-z0-9]{11}$/;
+const COMPACT_ALPHABET='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+function newCompactCode(){
+ return Array.from({length:11},()=>COMPACT_ALPHABET[crypto.randomInt(COMPACT_ALPHABET.length)]).join('');
+}
+function compactCodeToken(code,env){
+ return crypto.createHmac('sha256',authSecret(env)).update('olli:guardian:compact:v1:'+code).digest('base64url');
+}
 const DIGITS=/^01[016789][0-9]{7,8}$/;
 const ISO=/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{1,3})?)?(?:Z|[+-]\d\d:\d\d)$/;
 function error(code,status=400){const e=new Error(code);e.code=code;e.status=status;return e;}
@@ -81,7 +90,14 @@ async function rpc(name,params,fetchFn,env){
   method:'POST',headers:{apikey:key,Authorization:'Bearer '+key,'Content-Type':'application/json'},
   body:JSON.stringify(params),redirect:'error',signal:AbortSignal.timeout(12000)
  });
- if(!response.ok)throw error('BOOKING_NOT_AVAILABLE',503);
+ if(!response.ok){
+  // Only the unique token collision is retryable. Never return SQL details.
+  if(name==='olli_booking_staff_link_manage'&&response.status===409){
+   const detail=await response.json().catch(()=>null);
+   if(detail?.code==='23505')throw error('TOKEN_COLLISION',409);
+  }
+  throw error('BOOKING_NOT_AVAILABLE',503);
+ }
  return response.json();
 }
 // Read only the exact scoped row with server credentials. No schema changes or
@@ -165,7 +181,7 @@ function createHandler({fetchFn=fetch,env=process.env}={}){
    const body=await readBody(req);
    if(!body||typeof body!=='object'||Array.isArray(body))throw error('INVALID_BODY');
    const action=String(body.action||'');
-   if(['public-link','student-link','student-short-link'].includes(action)){
+   if(['public-link','student-link','student-short-link','student-compact-link'].includes(action)){
     if(!UUID.test(body.academy_id||'')||typeof body.session_token!=='string'||!body.session_token)
      throw error('OWNER_SESSION_REQUIRED',401);
     if(action!=='public-link'&&!UUID.test(body.student_id||''))throw error('FORM_INVALID');
@@ -175,24 +191,42 @@ function createHandler({fetchFn=fetch,env=process.env}={}){
     if(!d.ok)throw error('OWNER_SESSION_REQUIRED',403);
     const url=new URL(fixedUrl(env,d.slug));
     if(action!=='public-link'){
+     const compact=action==='student-compact-link';
      const short=action==='student-short-link';
-     const code=short?crypto.randomBytes(16).toString('base64url'):null;
-     const raw=short?shortCodeToken(code):crypto.randomBytes(32).toString('base64url');
-     const issued=await rpc('olli_booking_staff_link_manage',{
-      p_session_token:body.session_token,p_academy_id:body.academy_id,
-      p_action:'issue',p_student_id:body.student_id,p_intake_id:null,
-      p_token_hash:crypto.createHash('sha256').update(raw).digest('hex'),
-      p_expires_at:new Date(Date.now()+14*86400000).toISOString(),p_link_id:null
-     },fetchFn,env);
-     if(issued?.ok!==true)throw error('BOOKING_NOT_AVAILABLE',503);
-     if(short){url.pathname='/c';url.search='';url.hash=code;}
-     else url.hash='token='+raw;
+     // Preserve historical link formats; only fresh compact links last 30 days.
+     for(let attempt=0;attempt<5;attempt++){
+      const code=compact?newCompactCode():short?crypto.randomBytes(16).toString('base64url'):null;
+      const raw=compact?compactCodeToken(code,env):short?shortCodeToken(code):crypto.randomBytes(32).toString('base64url');
+      try{
+       const issued=await rpc('olli_booking_staff_link_manage',{
+        p_session_token:body.session_token,p_academy_id:body.academy_id,
+        p_action:'issue',p_student_id:body.student_id,p_intake_id:null,
+        p_token_hash:crypto.createHash('sha256').update(raw).digest('hex'),
+        p_expires_at:new Date(Date.now()+(compact?30:14)*86400000).toISOString(),p_link_id:null
+       },fetchFn,env);
+       if(issued?.ok!==true)throw error('BOOKING_NOT_AVAILABLE',503);
+      }catch(e){
+       if(e.code==='TOKEN_COLLISION'&&attempt<4)continue;
+       throw e;
+      }
+      if(compact){url.pathname='/'+code;url.search='';url.hash='';}
+      else if(short){url.pathname='/c';url.search='';url.hash=code;}
+      else url.hash='token='+raw;
+      break;
+     }
     }
     return out(res,200,{ok:true,url:url.toString()});
    }
-   if(action==='student-short-info'){
-    if(typeof body.code!=='string'||!SHORT_CODE.test(body.code))throw error('LINK_INVALID',401);
-    const token=shortCodeToken(body.code);
+   if(action==='student-short-info'||action==='student-compact-info'){
+    const compact=action==='student-compact-info';
+    if(typeof body.code!=='string'||!(compact?COMPACT_CODE:SHORT_CODE).test(body.code))throw error('LINK_INVALID',401);
+    if(compact){
+     const limit=await rpc('olli_booking_compact_attempt',{
+      p_ip_digest:ipDigest(req,authSecret(env),env)
+     },fetchFn,env);
+     if(limit?.ok!==true)throw error('TOO_MANY_ATTEMPTS',429);
+    }
+    const token=compact?compactCodeToken(body.code,env):shortCodeToken(body.code);
     const tokenHash=crypto.createHash('sha256').update(token).digest('hex');
     // The short URL contains no academy/student ID; infer both only from
     // the unique hash stored by the existing owner-authorized issuance RPC.

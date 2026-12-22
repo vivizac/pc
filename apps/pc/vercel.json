@@ -23,6 +23,10 @@
     {
       "source": "/c",
       "destination": "/consultation-booking.html"
+    },
+    {
+      "source": "/([A-Za-z0-9]{11})",
+      "destination": "/consultation-booking.html"
     }
   ],
   "headers": [
@@ -41,6 +45,19 @@
         {
           "key": "Cache-Control",
           "value": "no-store, max-age=0, must-revalidate"
+        }
+      ]
+    },
+    {
+      "source": "/([A-Za-z0-9]{11})",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "private, no-store, max-age=0"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
         }
       ]
     }

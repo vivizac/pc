@@ -7,7 +7,7 @@ const vm=require('node:vm');
 
 const root=path.join(__dirname,'..');
 const src=fs.readFileSync(path.join(root,'packages/common/olli-consultation-messages.js'),'utf8');
-const a=src.indexOf('  async function manualNoticeAcademyBookingUrl(ctx, studentId = null) {');
+const a=src.indexOf('  async function manualNoticeAcademyBookingUrl(ctx, studentId = null, compact = true) {');
 const b=src.indexOf('  function manualConsultationCopyIconSvg() {',a);
 assert.ok(a>=0&&b>a,'manual copy functions must remain together');
 const segment=src.slice(a,b);
@@ -19,7 +19,7 @@ const academy='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const slug='0123456789abcdef0123456789abcdef0123';
 const bookingUrl='https://booking.example.org/consultation-booking.html?academy='+slug;
 const studentId='11111111-1111-4111-8111-111111111111';
-const dedicatedUrl='https://booking.example.org/c#'+'A'.repeat(22);
+const dedicatedUrl='https://booking.example.org/a7K9m2Q4x8P';
 const old='https://booking.naver.com/booking/13/bizes/987';
 function prepare(body,options={}){
  let copied=null,requests=[],account=academy;
@@ -27,7 +27,7 @@ function prepare(body,options={}){
  const button={dataset:{consultationCopyIcon:options.mobile?'true':'false'},textContent:'',isConnected:false};
  const secondId='22222222-2222-4222-8222-222222222222';
  const students=options.students||[{id:options.studentId??studentId,name:'김하늘',type:'kinder'},{id:secondId,name:'김하늘',type:'kinder'}];
- const card={dataset:{pcStudentRef:options.ref??('id:'+(options.studentId??studentId)),...(options.cardId?{studentId:options.cardId}:{})},querySelector:()=>({textContent:'김하늘'})};
+ const card={dataset:{pcConsultationMonth:options.month||'',pcStudentRef:options.ref??('id:'+(options.studentId??studentId)),...(options.cardId?{studentId:options.cardId}:{})},querySelector:()=>({textContent:'김하늘'})};
  const fakeWindow={getAllStudents:()=>students,OlliPcStudentManagement:{resolveStudent:options.resolveStudent||((ref)=>students.find(s=>ref==='id:'+s.id||ref==='name:'+s.name)||null)},fetch:async(url,init)=>{
    requests.push({url,payload:JSON.parse(init.body)});
    if(typeof options.beforeReturn==='function')options.beforeReturn(()=>{account='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';});
@@ -62,7 +62,7 @@ test('manual notice appends student-specific booking URL, not old Naver link',as
  assert.equal(r.requests[0].url,'/api/olli-booking-public');
  assert.deepEqual(Object.keys(r.requests[0].payload).sort(),
    ['action','academy_id','session_token','student_id'].sort());
- assert.equal(r.requests[0].payload.action,'student-short-link');
+ assert.equal(r.requests[0].payload.action,'student-compact-link');
  assert.equal(r.requests[0].payload.academy_id,academy);
  assert.equal(r.requests[0].payload.student_id,studentId);
  assert.equal(r.button.textContent,'복사 완료');
@@ -112,7 +112,9 @@ test('PC must have a valid student ID and must never accept a generic link',asyn
 test('previous dedicated URL is replaced rather than copied twice',async()=>{
  const prior=bookingUrl+'#token='+'B'.repeat(43);
  const shortPrior='https://booking.example.org/c#'+'B'.repeat(21)+'Q';
- const r=await prepare('신청: '+prior+' '+shortPrior).copy();
+ const compactPrior='https://booking.example.org/Q7K9m2Q4x8P';
+ const r=await prepare('신청: '+prior+' '+shortPrior+' '+compactPrior).copy();
+ assert.ok(!r.copied.includes(compactPrior));
  assert.ok(!r.copied.includes(prior));
  assert.ok(!r.copied.includes(shortPrior));
  assert.ok(r.copied.endsWith(dedicatedUrl));
@@ -168,7 +170,16 @@ test('PC refuses to copy a notice containing a competing academy booking link',a
 test('PC short link contains no academy data or long token and rejects a competing short URL',async()=>{
  const a=await prepare('안내문').copy();
  const u=new URL(a.copied.split('\n').at(-1));
- assert.equal(u.pathname,'/c');assert.equal(u.search,'');assert.match(u.hash,/^#[A-Za-z0-9_-]{21}[AQgw]$/);
+ assert.match(u.pathname,/^\/[A-Za-z0-9]{11}$/);assert.equal(u.search,'');assert.equal(u.hash,'');
  const bad=prepare('신청: https://other.example.org/c#'+'B'.repeat(21)+'Q');
  await assert.rejects(bad.copy(),/다른 상담 예약 링크/);
+});
+
+test('November 2026 and later historical cards get compact links; October stays compatible',async()=>{
+ for(const month of ['2026-11','2026-12','2027-01']){
+  const r=await prepare('안내문',{month}).copy();assert.equal(r.requests[0].payload.action,'student-compact-link');assert.ok(r.copied.endsWith(dedicatedUrl));
+ }
+ const oldLink='https://booking.example.org/c#'+'A'.repeat(22);
+ const r=await prepare('안내문',{month:'2026-10',link:oldLink}).copy();
+ assert.equal(r.requests[0].payload.action,'student-short-link');assert.ok(r.copied.endsWith(oldLink));
 });
