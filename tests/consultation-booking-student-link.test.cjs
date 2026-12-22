@@ -208,18 +208,39 @@ test('PC short path is a rewrite to the existing single-source guardian page',()
  }
 });
 
-test('compact link: 11 character URL, 30 days, owner verified exact student, keyed token',async()=>{
- const t=makeApi(c=>c.path.endsWith('public_link_manage')?{ok:true,slug}:{ok:true});
+test('compact link: same student reuses 11 character URL without extending expiry',async()=>{
+ const active=new Map();
+ const t=makeApi(c=>{
+  if(c.path.endsWith('public_link_manage'))return {ok:true,slug};
+  assert.ok(c.path.endsWith('staff_compact_link_get_or_issue'));
+  const p=c.body,key=p.p_academy_id+':'+p.p_student_id;
+  if(active.has(key))return {...active.get(key),reused:true};
+  const row={ok:true,seed:p.p_seed,token_hash:p.p_token_hash,expires_at:new Date(Date.now()+30*86400000).toISOString(),reused:false};
+  active.set(key,row);return row;
+ });
  const req={action:'student-compact-link',academy_id:academy,session_token:'owner-session',student_id:student};
- const a=await t.send(req),b=await t.send(req);
- assert.equal(a.statusCode,200);assert.equal(b.statusCode,200);assert.notEqual(a.body.url,b.body.url);
+ const [a,b]=await Promise.all([t.send(req),t.send(req)]);
+ assert.equal(a.statusCode,200);assert.equal(b.statusCode,200);assert.equal(a.body.url,b.body.url);
  const u=new URL(a.body.url),code=u.pathname.slice(1);
  assert.match(code,/^[A-Za-z0-9]{11}$/);assert.equal(u.search,'');assert.equal(u.hash,'');
  const derived=crypto.createHmac('sha256',env.OLLI_BOOKING_AUTH_SECRET).update('olli:guardian:compact:v1:'+code).digest('base64url');
- assert.equal(t.calls[1].body.p_token_hash,crypto.createHash('sha256').update(derived).digest('hex'));
- assert.equal(t.calls[1].body.p_student_id,student);
- assert.ok(Math.abs(Date.parse(t.calls[1].body.p_expires_at)-Date.now()-30*86400000)<10000);
- assert.ok(!JSON.stringify(t.calls).includes(code));
+ const row=active.get(academy+':'+student);
+ assert.equal(row.token_hash,crypto.createHash('sha256').update(derived).digest('hex'));
+ const issued=t.calls.filter(c=>c.path.endsWith('staff_compact_link_get_or_issue'));
+ assert.equal(issued.length,2);assert.equal(issued[0].body.p_student_id,student);
+ assert.notEqual(issued[0].body.p_seed,issued[1].body.p_seed);
+ assert.ok(!JSON.stringify(t.calls).includes(code));assert.ok(!JSON.stringify(t.calls).includes(derived));
+ const other=await t.send({...req,student_id:'22222222-2222-4222-8222-222222222222'});
+ assert.notEqual(other.body.url,a.body.url);
+ active.delete(academy+':'+student); // DB replaces expired/revoked mapping.
+ const next=await t.send(req);assert.notEqual(next.body.url,a.body.url);
+});
+test('compact issuance rejects tampered stored seed/hash and expired responses',async()=>{
+ const req={action:'student-compact-link',academy_id:academy,session_token:'owner-session',student_id:student};
+ for(const malformed of [{seed:'bad'},{token_hash:'0'.repeat(64)},{expires_at:'2000-01-01T00:00:00Z'}]){
+  const t=makeApi(c=>c.path.endsWith('public_link_manage')?{ok:true,slug}:{ok:true,seed:c.body.p_seed,token_hash:c.body.p_token_hash,expires_at:new Date(Date.now()+86400000).toISOString(),...malformed});
+  const response=await t.send(req);assert.equal(response.statusCode,503);assert.ok(!response.body.url);
+ }
 });
 test('compact exchange throttles before lookup, returns no identity if denied',async()=>{
  const code='a7K9m2Q4x8P';
