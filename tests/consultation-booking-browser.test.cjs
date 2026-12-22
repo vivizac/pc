@@ -174,3 +174,50 @@ for(const {width,app,academyName} of [
   }finally{await browser.close();}
  });
 }
+
+
+for(const width of [390,1280]){
+ test('dedicated link skips lookup and books the one student at '+width+'px',async()=>{
+  const token='Z'.repeat(43),date=validFutureDates()[0];
+  const start=date+'T11:00:00+09:00',id='22222222-2222-4222-8222-222222222222';
+  const html=fs.readFileSync(path.join(root,'apps/pc/consultation-booking.html'),'utf8');
+  const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
+  let current=null;const requests=[];
+  try{
+   const page=await browser.newPage({viewport:{width,height:850}});
+   page.on('dialog',d=>d.accept());
+   await page.route('https://olli-booking.test/**',async route=>{
+    const req=route.request(),url=new URL(req.url());
+    if(url.pathname==='/consultation-booking.html')return route.fulfill({contentType:'text/html',body:html});
+    if(url.pathname==='/olli-booking-guardian.js')return route.fulfill({contentType:'application/javascript',body:js});
+    if(url.pathname==='/olli-booking-guardian.css')return route.fulfill({contentType:'text/css',body:css});
+    const body=req.postDataJSON();requests.push({endpoint:url.pathname,...body});
+    if(body.action==='info')return route.fulfill({json:{ok:true,academy_name:'비비작',weeks:[2,3],weekdays:[1,2,3,4,5]}});
+    if(body.token!==token)return route.fulfill({status:403,json:{ok:false,code:'LINK_INVALID'}});
+    if(body.action==='student-info')return route.fulfill({json:{ok:true,student_name:'김시안'}});
+    if(body.action==='snapshot')return route.fulfill({json:{ok:true,reservation:current,can_cancel:true,can_reschedule:true}});
+    if(body.action==='month-slots')return route.fulfill({json:{ok:true,month:body.month,slots_by_date:{[date]:[{start_at:start}]}}});
+    if(body.action==='reserve'){current={id,start_at:body.start_at};return route.fulfill({json:{ok:true,reservation_id:id}});}
+    return route.fulfill({status:400,json:{ok:false,code:'INVALID_ACTION'}});
+   });
+   const url='https://olli-booking.test/consultation-booking.html?academy='+slug+'#token='+token;
+   await page.goto(url);
+   await page.getByText('김시안',{exact:true}).waitFor();
+   assert.equal(await page.locator('[name="student_name"],[name="guardian_phone"],[data-action="choose-book"]').count(),0);
+   for(let i=0;i<2&&!await page.locator('[data-date="'+date+'"]').count();i++)await page.locator('[data-action="next"]').click();
+   assert.ok(await page.locator('[data-date="'+date+'"]').isVisible());
+   await page.locator('[data-date="'+date+'"]').click();
+   await page.locator('[data-start="'+start+'"]').click();
+   await page.locator('[data-action="commit"]').click();
+   await page.getByText('예약이 완료되었습니다',{exact:true}).waitFor();
+   const reserve=requests.find(r=>r.action==='reserve');
+   assert.equal(reserve.endpoint,'/api/olli-booking');
+   assert.equal(reserve.token,token);
+   assert.ok(!('student_name' in reserve)&&!('guardian_phone' in reserve));
+   await page.reload();
+   await page.getByText('현재 예약',{exact:true}).waitFor();
+   assert.equal(await page.locator('[data-action="restart"]').count(),0);
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  }finally{await browser.close();}
+ });
+}

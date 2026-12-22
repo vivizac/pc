@@ -403,7 +403,18 @@
     if (months >= 3) return 'after_3';
     return 'after_1';
   }
-  function manualNoticeStudent(card) {
+  function manualNoticeStudent(card, requireExactId = false) {
+    if (requireExactId) {
+      // Dedicated links must be tied to the exact rendered PC card ID.
+      // Never resolve a legacy name-only card or fall back to a same-name student.
+      const ref = String(card.dataset.pcStudentRef || '');
+      const match = /^id:([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i.exec(ref);
+      if (!match || typeof global.OlliPcStudentManagement?.resolveStudent !== 'function') return null;
+      const id = match[1];
+      if (card.dataset.studentId && String(card.dataset.studentId) !== id) return null;
+      const student = global.OlliPcStudentManagement.resolveStudent(ref);
+      return student && String(student.id || '') === id ? student : null;
+    }
     const ref = card.dataset.pcStudentRef || card.dataset.studentRef || '';
     if (ref && global.OlliPcStudentManagement?.resolveStudent) {
       const matched = global.OlliPcStudentManagement.resolveStudent(ref);
@@ -425,28 +436,29 @@
     if (result?.ok !== true || !sameContext(ctx)) throw new Error('상담 안내 설정을 조회할 수 없습니다.');
     return result.settings || {};
   }
-  // Academy-wide public URL only. Do not reuse the legacy Naver/Solapi booking_url.
+  // PC manual copy issues a student-scoped URL. Mobile keeps its existing academy URL.
   // The public-link endpoint enforces current Olli owner session + academy membership.
-  async function manualNoticeAcademyBookingUrl(ctx) {
+  async function manualNoticeAcademyBookingUrl(ctx, studentId = null) {
     if (!ctx.academyId || !ctx.sessionToken || typeof global.fetch !== 'function')
       throw new Error('학원 로그인 정보를 확인할 수 없습니다.');
     const response = await global.fetch('/api/olli-booking-public', {
       method:'POST', cache:'no-store', credentials:'omit',
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify({
-        action:'public-link',academy_id:ctx.academyId,session_token:ctx.sessionToken
+        action:studentId?'student-link':'public-link',academy_id:ctx.academyId,session_token:ctx.sessionToken,
+        ...(studentId?{student_id:studentId}:{})
       })
     });
     const payload = await response.json().catch(()=>null);
     if (!response.ok || payload?.ok !== true || typeof payload.url !== 'string')
-      throw new Error('학원 통합 예약 링크를 가져오지 못했습니다. 학원 예약 설정을 확인해 주세요.');
+      throw new Error(studentId?'학생 전용 예약 링크를 가져오지 못했습니다. 학생 정보와 예약 설정을 확인해 주세요.':'학원 통합 예약 링크를 가져오지 못했습니다. 학원 예약 설정을 확인해 주세요.');
     if (!sameContext(ctx)) throw new Error('로그인 학원이 변경되었습니다. 다시 시도해 주세요.');
     let url;
     try { url = new URL(payload.url); } catch (_) { throw new Error('학원 예약 링크 형식이 올바르지 않습니다.'); }
     if (url.protocol !== 'https:' || url.username || url.password ||
         url.pathname !== '/consultation-booking.html' ||
         !/^[0-9a-f]{36}$/.test(url.searchParams.get('academy') || '') ||
-        url.hash || url.searchParams.size !== 1)
+        (studentId?!/^#token=[A-Za-z0-9_-]{43}$/.test(url.hash):!!url.hash) || url.searchParams.size !== 1)
       throw new Error('학원 예약 링크 형식이 올바르지 않습니다.');
     return url.toString();
   }
@@ -456,18 +468,30 @@
     // Older saved notices may contain the former Naver URL or #{예약링크}.
     if (previous && previous !== academyUrl) cleanBody = cleanBody.split(previous).join('');
     cleanBody = cleanBody.replace(/#\{예약링크\}/g, '');
-    cleanBody = cleanBody.split(academyUrl).join('').trimEnd();
+    const sharedUrl = new URL(academyUrl); sharedUrl.hash = '';
+    cleanBody = cleanBody.split(academyUrl).join('');
+    // Remove a previously embedded shared or student URL for this academy.
+    const escaped = sharedUrl.toString().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    cleanBody = cleanBody.replace(new RegExp(escaped + '(?:#token=[A-Za-z0-9_-]{43})?', 'g'), '').trimEnd();
+    // A copied notice must not offer a second, competing Olli booking URL.
+    // Unknown/old academy URLs need manual template correction, not a guessed replacement.
+    if (new URL(academyUrl).hash && /consultation-booking\.html\?academy=/i.test(cleanBody))
+      throw new Error('안내문에 다른 상담 예약 링크가 포함되어 있습니다. 기존 링크를 삭제하고 다시 시도해 주세요.');
     return cleanBody + '\n\n상담 예약 링크\n' + academyUrl;
   }
   async function copyManualConsultationNotice(card, button) {
-    const student = manualNoticeStudent(card);
-    if (!student) throw new Error('학생을 정확하게 찾지 못했습니다. 학생 카드를 다시 열어 주세요.');
+    const dedicated = button.dataset.consultationCopyIcon !== 'true';
+    const student = manualNoticeStudent(card, dedicated);
+    if (!student) throw new Error('학생 식별 정보를 정확하게 확인할 수 없습니다. 학생 카드를 다시 열어 주세요.');
     const stage = manualNoticeStage(card, student);
     const division = (student.type || student.division) === 'kinder' ? 'kinder' : 'elementary';
     const key = stage === 'annual:every_12' ? stage : division + ':' + stage;
     const copyContext = context();
+    const studentId = dedicated ? String(student.id || '') : null;
+    if (studentId !== null && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(studentId))
+      throw new Error('학생 식별 정보를 확인할 수 없습니다. 학생 카드를 다시 열어 주세요.');
     const [settings, notices, academyBookingUrl] = await Promise.all([
-      manualNoticeConfig(), loadManualNotices(), manualNoticeAcademyBookingUrl(copyContext)
+      manualNoticeConfig(), loadManualNotices(), manualNoticeAcademyBookingUrl(copyContext, studentId)
     ]);
     if (!sameContext(copyContext)) throw new Error('로그인 학원이 변경되었습니다. 다시 시도해 주세요.');
     // Copy-only content is independent of the approved Solapi template body.
