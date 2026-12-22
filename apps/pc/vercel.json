@@ -20,15 +20,15 @@
     }
   },
   "rewrites": [
-    { "source": "/c", "destination": "/consultation-booking.html" }
+    {
+      "source": "/c",
+      "destination": "/consultation-booking.html"
+    }
   ],
   "headers": [
     {
       "source": "/index.html",
-      "rewrites": [
-    { "source": "/c", "destination": "/consultation-booking.html" }
-  ],
-  "headers": [
+      "headers": [
         {
           "key": "Cache-Control",
           "value": "no-store, max-age=0, must-revalidate"
@@ -37,10 +37,7 @@
     },
     {
       "source": "/",
-      "rewrites": [
-    { "source": "/c", "destination": "/consultation-booking.html" }
-  ],
-  "headers": [
+      "headers": [
         {
           "key": "Cache-Control",
           "value": "no-store, max-age=0, must-revalidate"
@@ -49,4 +46,3 @@
     }
   ]
 }
-
