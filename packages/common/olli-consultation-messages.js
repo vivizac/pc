@@ -438,14 +438,14 @@
   }
   // PC manual copy issues a student-scoped URL. Mobile keeps its existing academy URL.
   // The public-link endpoint enforces current Olli owner session + academy membership.
-  async function manualNoticeAcademyBookingUrl(ctx, studentId = null) {
+  async function manualNoticeAcademyBookingUrl(ctx, studentId = null, compact = true) {
     if (!ctx.academyId || !ctx.sessionToken || typeof global.fetch !== 'function')
       throw new Error('학원 로그인 정보를 확인할 수 없습니다.');
     const response = await global.fetch('/api/olli-booking-public', {
       method:'POST', cache:'no-store', credentials:'omit',
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify({
-        action:studentId?'student-short-link':'public-link',academy_id:ctx.academyId,session_token:ctx.sessionToken,
+        action:studentId?(compact?'student-compact-link':'student-short-link'):'public-link',academy_id:ctx.academyId,session_token:ctx.sessionToken,
         ...(studentId?{student_id:studentId}:{})
       })
     });
@@ -456,7 +456,7 @@
     let url;
     try { url = new URL(payload.url); } catch (_) { throw new Error('학원 예약 링크 형식이 올바르지 않습니다.'); }
     const valid = studentId
-      ? url.pathname === '/c' && !url.search && /^#[A-Za-z0-9_-]{21}[AQgw]$/.test(url.hash)
+      ? (compact ? /^\/[A-Za-z0-9]{11}$/.test(url.pathname) && !url.search && !url.hash : url.pathname === '/c' && !url.search && /^#[A-Za-z0-9_-]{21}[AQgw]$/.test(url.hash))
       : url.pathname === '/consultation-booking.html' && /^[0-9a-f]{36}$/.test(url.searchParams.get('academy') || '') &&
         !url.hash && url.searchParams.size === 1;
     if (url.protocol !== 'https:' || url.username || url.password || !valid)
@@ -472,12 +472,13 @@
     const sharedUrl = new URL(academyUrl); sharedUrl.hash = '';
     cleanBody = cleanBody.split(academyUrl).join('');
     const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    if (sharedUrl.pathname === '/c') {
+    if (sharedUrl.pathname === '/c' || /^\/[A-Za-z0-9]{11}$/.test(sharedUrl.pathname)) {
       // Remove older booking URLs from this same trusted booking host, not
       // unrelated URLs. The new token is the sole student link in the notice.
       const origin = escapeRegExp(sharedUrl.origin);
       cleanBody = cleanBody.replace(new RegExp(origin + '/consultation-booking\\.html\\?academy=[0-9a-f]{36}(?:#token=[A-Za-z0-9_-]{43})?', 'g'), '');
       cleanBody = cleanBody.replace(new RegExp(origin + '/c#[A-Za-z0-9_-]{21}[AQgw]', 'g'), '');
+      cleanBody = cleanBody.replace(new RegExp(origin + '/[A-Za-z0-9]{11}(?=$|[\\s),.!?])', 'g'), '');
       if (/consultation-booking\.html\?academy=|https?:\/\/[^\s]+\/c#[A-Za-z0-9_-]{21}[AQgw]/i.test(cleanBody))
         throw new Error('안내문에 다른 상담 예약 링크가 포함되어 있습니다. 기존 링크를 삭제하고 다시 시도해 주세요.');
     } else {
@@ -497,8 +498,11 @@
     const studentId = dedicated ? String(student.id || '') : null;
     if (studentId !== null && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(studentId))
       throw new Error('학생 식별 정보를 확인할 수 없습니다. 학생 카드를 다시 열어 주세요.');
+    // Historical cards carry their displayed month, not the copy date.
+    const cardMonth=String(card.dataset.pcConsultationMonth || '');
+    const compact=!/^\d{4}-\d{2}$/.test(cardMonth)||cardMonth>='2026-11';
     const [settings, notices, academyBookingUrl] = await Promise.all([
-      manualNoticeConfig(), loadManualNotices(), manualNoticeAcademyBookingUrl(copyContext, studentId)
+      manualNoticeConfig(), loadManualNotices(), manualNoticeAcademyBookingUrl(copyContext, studentId, compact)
     ]);
     if (!sameContext(copyContext)) throw new Error('로그인 학원이 변경되었습니다. 다시 시도해 주세요.');
     // Copy-only content is independent of the approved Solapi template body.

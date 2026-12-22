@@ -1,5 +1,5 @@
 /* Public academy-wide guardian booking site. All session credentials remain in memory,
- * dedicated bearer links use a URL fragment only; never query, analytics, localStorage or cookies.
+ * Dedicated bearer links use a fragment or compact path, never query, analytics, localStorage or cookies.
  */
 (function(global){
  'use strict';
@@ -9,8 +9,11 @@
  const params=new URLSearchParams(global.location.search);
  let slug=String(params.get('academy')||'');
  const fragment=String(global.location.hash||'');
- const shortPage=String(global.location.pathname||'')==='/c';
- const shortCode=/^#([A-Za-z0-9_-]{21}[AQgw])$/.exec(fragment)?.[1]||'';
+ const pathname=String(global.location.pathname||'');
+ const compactCode=/^\/([A-Za-z0-9]{11})$/.exec(pathname)?.[1]||'';
+ const compactPage=Boolean(compactCode);
+ const shortPage=pathname==='/c'||compactPage;
+ const shortCode=compactPage?compactCode:(/^#([A-Za-z0-9_-]{21}[AQgw])$/.exec(fragment)?.[1]||'');
  const dedicated=shortPage||fragment.startsWith('#token');
  const dedicatedToken=/^#token=([A-Za-z0-9_-]{43})$/.exec(fragment)?.[1]||'';
  // An explicit opt-in shows safe status codes without exposing personal inputs.
@@ -224,8 +227,8 @@
    try{
     let shortIdentity=null;
     if(shortPage){
-     if(!shortCode||params.has('academy'))throw new Error('LINK_INVALID');
-     shortIdentity=await api('/api/olli-booking-public',{action:'student-short-info',code:shortCode});
+     if(!shortCode||params.has('academy')||(compactPage&&(fragment||params.size)))throw new Error('LINK_INVALID');
+     shortIdentity=await api('/api/olli-booking-public',{action:compactPage?'student-compact-info':'student-short-info',code:shortCode});
      if(!/^[0-9a-f]{36}$/.test(shortIdentity.academy||'')||!/^[A-Za-z0-9_-]{43}$/.test(shortIdentity.token||'')||
        typeof shortIdentity.student_name!=='string'||!shortIdentity.student_name.trim())throw new Error('LINK_INVALID');
      slug=shortIdentity.academy;
