@@ -5,6 +5,7 @@ const {collectMonthSlots}=require('./olli-booking-month-slots.cjs');
 const SUPABASE_URL=process.env.SUPABASE_URL||'https://fvkxipjwgeyosgnfhdnx.supabase.co';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SLUG=/^[0-9a-f]{36}$/;
+const TOKEN=/^[A-Za-z0-9_-]{43}$/;
 const DIGITS=/^01[016789][0-9]{7,8}$/;
 const ISO=/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{1,3})?)?(?:Z|[+-]\d\d:\d\d)$/;
 function error(code,status=400){const e=new Error(code);e.code=code;e.status=status;return e;}
@@ -78,6 +79,21 @@ async function rpc(name,params,fetchFn,env){
  if(!response.ok)throw error('BOOKING_NOT_AVAILABLE',503);
  return response.json();
 }
+// Read only the exact scoped row with server credentials. No schema changes or
+// browser access to booking links/students are needed.
+async function selectOne(table,filters,fetchFn,env){
+ const key=env.SUPABASE_SECRET_KEY||env.SUPABASE_SERVICE_ROLE_KEY;
+ if(!key)throw error('DATABASE_NOT_CONFIGURED',503);
+ const url=new URL((env.SUPABASE_URL||SUPABASE_URL)+'/rest/v1/'+table);
+ for(const [name,value] of Object.entries({...filters,limit:'2'}))url.searchParams.set(name,value);
+ const response=await fetchFn(url.toString(),{
+  method:'GET',headers:{apikey:key,Authorization:'Bearer '+key},
+  redirect:'error',signal:AbortSignal.timeout(12000),cache:'no-store'
+ });
+ if(!response.ok)throw error('BOOKING_NOT_AVAILABLE',503);
+ const rows=await response.json();
+ return Array.isArray(rows)&&rows.length===1?rows[0]:null;
+}
 function parseDate(s){
  if(typeof s!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(s)||Number.isNaN(Date.parse(s+'T00:00:00Z')))
   throw error('DATE_INVALID');return s;
@@ -130,17 +146,57 @@ function createHandler({fetchFn=fetch,env=process.env}={}){
    const body=await readBody(req);
    if(!body||typeof body!=='object'||Array.isArray(body))throw error('INVALID_BODY');
    const action=String(body.action||'');
-   if(action==='public-link'){
+   if(action==='public-link'||action==='student-link'){
     if(!UUID.test(body.academy_id||'')||typeof body.session_token!=='string'||!body.session_token)
      throw error('OWNER_SESSION_REQUIRED',401);
+    if(action==='student-link'&&!UUID.test(body.student_id||''))throw error('FORM_INVALID');
     const d=await rpc('olli_booking_public_link_manage',{
      p_session_token:body.session_token,p_academy_id:body.academy_id
     },fetchFn,env);
     if(!d.ok)throw error('OWNER_SESSION_REQUIRED',403);
-    return out(res,200,{ok:true,url:fixedUrl(env,d.slug)});
+    const url=new URL(fixedUrl(env,d.slug));
+    if(action==='student-link'){
+     const raw=crypto.randomBytes(32).toString('base64url');
+     const issued=await rpc('olli_booking_staff_link_manage',{
+      p_session_token:body.session_token,p_academy_id:body.academy_id,
+      p_action:'issue',p_student_id:body.student_id,p_intake_id:null,
+      p_token_hash:crypto.createHash('sha256').update(raw).digest('hex'),
+      p_expires_at:new Date(Date.now()+14*86400000).toISOString(),p_link_id:null
+     },fetchFn,env);
+     if(issued?.ok!==true)throw error('BOOKING_NOT_AVAILABLE',503);
+     url.hash='token='+raw;
+    }
+    return out(res,200,{ok:true,url:url.toString()});
    }
    const slug=String(body.academy||'');
    if(!SLUG.test(slug))throw error('FORM_INVALID');
+   if(action==='student-info'){
+    if(qaPreview(env,slug))throw error('DEMO_NOT_BOOKABLE',503);
+    if(typeof body.token!=='string'||!TOKEN.test(body.token))throw error('LINK_INVALID',401);
+    const tokenHash=crypto.createHash('sha256').update(body.token).digest('hex');
+    // Bind the bearer token to this URL's academy and active student. The
+    // existing parent RPC independently validates the same token on every write.
+    const academy=await selectOne('olli_booking_public_academies',{
+     select:'academy_id',slug:'eq.'+slug
+    },fetchFn,env);
+    if(!UUID.test(academy?.academy_id||''))throw error('LINK_INVALID',401);
+    const link=await selectOne('olli_booking_links',{
+     select:'student_id',academy_id:'eq.'+academy.academy_id,
+     token_hash:'eq.'+tokenHash,revoked_at:'is.null',expires_at:'gt.'+new Date().toISOString()
+    },fetchFn,env);
+    if(!UUID.test(link?.student_id||''))throw error('LINK_INVALID',401);
+    const snapshot=await rpc('olli_booking_parent_request',{
+     p_token_hash:tokenHash,p_action:'snapshot',p_date:null,p_start_at:null,
+     p_request_key:null,p_reservation_id:null
+    },fetchFn,env);
+    if(snapshot?.ok!==true)throw error('LINK_INVALID',401);
+    const student=await selectOne('students',{
+     select:'name',id:'eq.'+link.student_id,academy_id:'eq.'+academy.academy_id,
+     status:'eq.active',is_deleted:'eq.false'
+    },fetchFn,env);
+    if(typeof student?.name!=='string'||!student.name.trim())throw error('LINK_INVALID',401);
+    return out(res,200,{ok:true,student_name:student.name});
+   }
    if(action==='info'){
     if(qaPreview(env,slug))return out(res,200,{ok:true,
      academy_name:String(env.OLLI_BOOKING_QA_ACADEMY_NAME||'테스트 학원'),

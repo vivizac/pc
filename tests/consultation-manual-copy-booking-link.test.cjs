@@ -7,26 +7,28 @@ const vm=require('node:vm');
 
 const root=path.join(__dirname,'..');
 const src=fs.readFileSync(path.join(root,'packages/common/olli-consultation-messages.js'),'utf8');
-const a=src.indexOf('  async function manualNoticeAcademyBookingUrl(ctx) {');
+const a=src.indexOf('  async function manualNoticeAcademyBookingUrl(ctx, studentId = null) {');
 const b=src.indexOf('  function manualConsultationCopyIconSvg() {',a);
 assert.ok(a>=0&&b>a,'manual copy functions must remain together');
 const segment=src.slice(a,b);
 const academy='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const slug='0123456789abcdef0123456789abcdef0123';
 const bookingUrl='https://booking.example.org/consultation-booking.html?academy='+slug;
+const studentId='11111111-1111-4111-8111-111111111111';
+const dedicatedUrl=bookingUrl+'#token='+'A'.repeat(43);
 const old='https://booking.naver.com/booking/13/bizes/987';
 function prepare(body,options={}){
  let copied=null,requests=[],account=academy;
  const context=()=>({academyId:account,sessionToken:'owner-session'});
- const button={dataset:{consultationCopyIcon:'false'},textContent:'',isConnected:false};
+ const button={dataset:{consultationCopyIcon:options.mobile?'true':'false'},textContent:'',isConnected:false};
  const fakeWindow={fetch:async(url,init)=>{
    requests.push({url,payload:JSON.parse(init.body)});
    if(typeof options.beforeReturn==='function')options.beforeReturn(()=>{account='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';});
-   return {ok:options.httpOk!==false,json:async()=>({ok:options.apiOk!==false,url:options.link||bookingUrl})};
+   return {ok:options.httpOk!==false,json:async()=>({ok:options.apiOk!==false,url:options.link||(options.mobile?bookingUrl:dedicatedUrl)})};
  }};
  const sandbox={
    global:fakeWindow, context, sameContext:ctx=>ctx.academyId===account&&ctx.sessionToken==='owner-session',
-   manualNoticeStudent:()=>({name:'김하늘',type:'kinder'}),
+   manualNoticeStudent:()=>({id:options.studentId??studentId,name:'김하늘',type:'kinder'}),
    manualNoticeStage:()=>'after_1',
    manualNoticeConfig:async()=>({academy_name:'비비작',booking_url:old}),
    loadManualNotices:async()=>({'kinder:after_1':body}),
@@ -42,34 +44,35 @@ function prepare(body,options={}){
  }
  return {copy,read:()=>copied};
 }
-test('manual notice appends academy-specific shared booking URL, not old Naver link',async()=>{
+test('manual notice appends student-specific booking URL, not old Naver link',async()=>{
  const x=prepare('안녕하세요 #{학생명} 학부모님.\n상담예약은 #{예약링크}\n'+old);
  const r=await x.copy();
  assert.ok(r.copied.includes('김하늘'));
- assert.ok(r.copied.includes('\n\n상담 예약 링크\n'+bookingUrl));
+ assert.ok(r.copied.includes('\n\n상담 예약 링크\n'+dedicatedUrl));
  assert.ok(!r.copied.includes(old));
  assert.ok(!r.copied.includes('#{예약링크}'));
- assert.equal(r.copied.split(bookingUrl).length-1,1);
+ assert.equal(r.copied.split(dedicatedUrl).length-1,1);
  assert.equal(r.requests.length,1);
  assert.equal(r.requests[0].url,'/api/olli-booking-public');
  assert.deepEqual(Object.keys(r.requests[0].payload).sort(),
-   ['action','academy_id','session_token'].sort());
- assert.equal(r.requests[0].payload.action,'public-link');
+   ['action','academy_id','session_token','student_id'].sort());
+ assert.equal(r.requests[0].payload.action,'student-link');
  assert.equal(r.requests[0].payload.academy_id,academy);
+ assert.equal(r.requests[0].payload.student_id,studentId);
  assert.equal(r.button.textContent,'복사 완료');
 });
 test('saved manual copy body without link gets the same academy URL at the end',async()=>{
  const text='안녕하세요 어머님. 이번 달 정기상담을 신청해 주세요.';
  const r=await prepare(text).copy();
- assert.equal(r.copied,text+'\n\n상담 예약 링크\n'+bookingUrl);
+ assert.equal(r.copied,text+'\n\n상담 예약 링크\n'+dedicatedUrl);
 });
 test('previously embedded academy URL is never duplicated',async()=>{
  const r=await prepare('신청: '+bookingUrl).copy();
- assert.equal(r.copied.split(bookingUrl).length-1,1);
+ assert.equal(r.copied.split(dedicatedUrl).length-1,1);
 });
 test('public-link failure prevents clipboard copy; no fallback to old Naver URL',async()=>{
  const r=prepare('안내문',{httpOk:false});
- await assert.rejects(r.copy(),/학원 통합 예약 링크/);
+ await assert.rejects(r.copy(),/학생 전용 예약 링크/);
  assert.equal(r.read(),null);
 });
 test('changing logged-in academy before link arrives prevents clipboard copy',async()=>{
@@ -85,6 +88,25 @@ test('bad URL from backend is rejected before copying',async()=>{
   await assert.rejects(r.copy(),/학원 예약 링크 형식/);
   assert.equal(r.read(),null);
  }
+});
+test('mobile manual copy retains academy-only link and existing request',async()=>{
+ const r=await prepare('안내문',{mobile:true}).copy();
+ assert.equal(r.requests[0].payload.action,'public-link');
+ assert.equal('student_id' in r.requests[0].payload,false);
+ assert.ok(r.copied.endsWith(bookingUrl));
+ assert.ok(!r.copied.includes('#token='));
+});
+test('PC must have a valid student ID and must never accept a generic link',async()=>{
+ const bad=prepare('안내문',{studentId:'bad'});
+ await assert.rejects(bad.copy(),/학생 식별 정보/);
+ const shared=prepare('안내문',{link:bookingUrl});
+ await assert.rejects(shared.copy(),/학원 예약 링크 형식/);
+});
+test('previous dedicated URL is replaced rather than copied twice',async()=>{
+ const prior=bookingUrl+'#token='+'B'.repeat(43);
+ const r=await prepare('신청: '+prior).copy();
+ assert.ok(!r.copied.includes(prior));
+ assert.ok(r.copied.endsWith(dedicatedUrl));
 });
 test('Solapi approved template body is separate; no direct URL in new default',()=>{
  assert.match(src,/const DEFAULT_BODY = '[^;]+상담 예약하기 버튼을 눌러/);

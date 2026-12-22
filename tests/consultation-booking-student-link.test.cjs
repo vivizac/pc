@@ -1,0 +1,140 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),crypto=require('node:crypto');
+const backend=require('../packages/common/api/_lib/olli-booking-public-handler.cjs');
+const source=fs.readFileSync(path.resolve(__dirname,'../packages/common/olli-booking-guardian.js'),'utf8');
+const slug='0123456789abcdef0123456789abcdef0123';
+const academy='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const student='11111111-1111-4111-8111-111111111111';
+const token='A'.repeat(43),hash=crypto.createHash('sha256').update(token).digest('hex');
+const env={SUPABASE_SECRET_KEY:'server-only',SUPABASE_URL:'https://db.example.test',
+ OLLI_BOOKING_PUBLIC_ORIGIN:'https://booking.example.test'};
+function makeApi(mock){
+ const calls=[];
+ const handler=backend.createHandler({env,fetchFn:async(url,opts)=>{
+  const u=new URL(url);const call={path:u.pathname,query:Object.fromEntries(u.searchParams),
+   body:opts.body?JSON.parse(opts.body):null,method:opts.method};
+  calls.push(call);assert.equal(opts.headers.Authorization,'Bearer server-only');
+  const result=mock(call);
+  return {ok:result!==null,json:async()=>result};
+ }});
+ return {calls,async send(body){
+  const res={statusCode:0,body:null,setHeader(){},status(n){this.statusCode=n;return this;},
+   json(data){this.body=data;return this;}};
+  await handler({method:'POST',headers:{host:'booking.example.test',origin:'https://booking.example.test'},body},res);
+  return res;
+ }};
+}
+test('PC issues a fresh opaque student-specific token using owner-checked RPCs',async()=>{
+ const t=makeApi(c=>c.path.endsWith('public_link_manage')?{ok:true,slug}:{ok:true,link_id:'unused'});
+ const body={action:'student-link',academy_id:academy,session_token:'owner-session',student_id:student};
+ const a=await t.send(body),b=await t.send(body);
+ assert.equal(a.statusCode,200);assert.equal(b.statusCode,200);
+ const u=new URL(a.body.url),raw=u.hash.slice(7);
+ assert.equal(u.searchParams.get('academy'),slug);
+ assert.match(raw,/^[A-Za-z0-9_-]{43}$/);
+ assert.notEqual(a.body.url,b.body.url);
+ assert.ok(!a.body.url.includes(student));
+ assert.ok(!JSON.stringify(t.calls).includes(raw));
+ assert.equal(t.calls[1].path,'/rest/v1/rpc/olli_booking_staff_link_manage');
+ assert.equal(t.calls[1].body.p_student_id,student);
+ assert.equal(t.calls[1].body.p_academy_id,academy);
+ assert.equal(t.calls[1].body.p_token_hash,crypto.createHash('sha256').update(raw).digest('hex'));
+ assert.ok(Date.parse(t.calls[1].body.p_expires_at)>Date.now()+13*86400000);
+});
+test('invalid student ID fails without issuance, owner rejection fails without token',async()=>{
+ const t=makeApi(()=>({ok:false}));
+ assert.equal((await t.send({action:'student-link',academy_id:academy,session_token:'x',student_id:'bad'})).statusCode,400);
+ assert.equal(t.calls.length,0);
+ const r=await t.send({action:'student-link',academy_id:academy,session_token:'x',student_id:student});
+ assert.equal(r.statusCode,403);assert.equal(t.calls.length,1);assert.ok(!r.body.url);
+});
+function identityMock(c){
+ if(c.path.endsWith('/olli_booking_public_academies'))return [{academy_id:academy}];
+ if(c.path.endsWith('/olli_booking_links'))return [{student_id:student}];
+ if(c.path.endsWith('/olli_booking_parent_request'))return {ok:true,reservation:null};
+ if(c.path.endsWith('/students'))return [{name:'김시안',phone:'never-return',id:student}];
+ throw Error('unexpected request');
+}
+test('identity reads only token-bound active student, ignores browser student IDs, returns only name',async()=>{
+ const t=makeApi(identityMock);
+ const r=await t.send({action:'student-info',academy:slug,token,student_id:academy});
+ assert.equal(r.statusCode,200);assert.deepEqual(r.body,{ok:true,student_name:'김시안'});
+ assert.deepEqual(t.calls[0].query,{select:'academy_id',slug:'eq.'+slug,limit:'2'});
+ const q=t.calls[1].query;
+ assert.equal(q.academy_id,'eq.'+academy);assert.equal(q.token_hash,'eq.'+hash);
+ assert.equal(q.revoked_at,'is.null');assert.match(q.expires_at,/^gt\./);
+ assert.equal(t.calls[2].body.p_token_hash,hash);
+ assert.equal(t.calls[3].query.id,'eq.'+student);
+ assert.equal(t.calls[3].query.academy_id,'eq.'+academy);
+ assert.equal(t.calls[3].query.status,'eq.active');assert.equal(t.calls[3].query.is_deleted,'eq.false');
+ assert.ok(!JSON.stringify(t.calls).includes(token));
+});
+test('expired, revoked, wrong academy, or unavailable student returns no name',async()=>{
+ for(const endpoint of ['olli_booking_public_academies','olli_booking_links','students']){
+  const t=makeApi(c=>c.path.endsWith('/'+endpoint)?[]:identityMock(c));
+  const r=await t.send({action:'student-info',academy:slug,token});
+  assert.equal(r.statusCode,401);assert.equal(r.body.code,'LINK_INVALID');assert.ok(!r.body.student_name);
+ }
+ const t=makeApi(identityMock);
+ assert.equal((await t.send({action:'student-info',academy:slug,token:'bad'})).statusCode,401);
+ assert.equal(t.calls.length,0);
+});
+async function render({fragment='#token='+token,identity=true,existing=false}={}){
+ const listeners={},calls=[];
+ const root={innerHTML:'',addEventListener:(type,fn)=>{listeners[type]=fn;}};
+ let reserved=existing;
+ const start='2027-01-12T12:00:00+09:00';
+ const win={document:{getElementById:()=>root},location:{search:'?academy='+slug,hash:fragment},
+  confirm:()=>true,crypto:{randomUUID:()=>student},fetch:async(url,opt)=>{
+   const body=JSON.parse(opt.body);calls.push({url,body});
+   const data=body.action==='info'?{ok:true,academy_name:'비비작',weeks:[1,2,3,4,5,6],weekdays:[1,2,3,4,5,6,7]}:
+   body.action==='student-info'?identity?{ok:true,student_name:'김시안'}:{ok:false,code:'LINK_INVALID'}:
+   body.action==='snapshot'?{ok:true,reservation:reserved?{id:student,start_at:start}:null,can_cancel:true,can_reschedule:true}:
+   body.action==='month-slots'?{ok:true,month:body.month,slots_by_date:{'2027-01-12':[{start_at:start}]}}:
+   body.action==='reserve'?(reserved=true,{ok:true}):
+   body.action==='cancel'?(reserved=false,{ok:true}):{ok:false};
+   return {ok:data.ok,status:data.ok?200:401,json:async()=>data};
+  }};
+ vm.runInNewContext(source,{window:win,URLSearchParams,Intl,Date,Map});
+ const flush=()=>new Promise(resolve=>setImmediate(resolve));
+ await flush();
+ async function click(dataset){
+  await listeners.click({target:{closest:()=>({dataset,hasAttribute:k=>k==='data-date'?'date' in dataset:k==='data-start'?'start' in dataset:false})}});
+  await flush();
+ }
+ return {root,calls,click,start};
+}
+test('student link bypasses choice and contact inputs, displays only student name and existing calendar',async()=>{
+ const t=await render();assert.match(t.root.innerHTML,/ogbSubheading">김시안<\/p>/);
+ assert.match(t.root.innerHTML,/날짜 선택/);
+ assert.doesNotMatch(t.root.innerHTML,/name="student_name"|name="guardian_phone"|choose-book|1개월 차/);
+ assert.ok(t.calls.some(c=>c.body.action==='snapshot'&&c.body.token===token));
+ await t.click({date:'2027-01-12'});
+ await t.click({start:t.start});
+ await t.click({action:'commit'});
+ const reserve=t.calls.find(c=>c.body.action==='reserve');
+ assert.equal(reserve.url,'/api/olli-booking');
+ assert.equal(reserve.body.token,token);
+ assert.ok(!('student_name' in reserve.body)&&!('guardian_phone' in reserve.body));
+ assert.match(t.root.innerHTML,/예약이 완료되었습니다/);
+ assert.doesNotMatch(t.root.innerHTML,/다른 상담 예약하기/);
+});
+test('existing reservation is visible without a second booking; cancel retains exact student',async()=>{
+ const t=await render({existing:true});
+ assert.match(t.root.innerHTML,/현재 예약/);assert.match(t.root.innerHTML,/김시안/);
+ await t.click({action:'cancel'});
+ assert.match(t.root.innerHTML,/김시안/);assert.match(t.root.innerHTML,/날짜 선택/);
+ assert.doesNotMatch(t.root.innerHTML,/name="guardian_phone"|choose-book/);
+});
+test('invalid personal link fails closed; generic academy link still displays original choice screen',async()=>{
+ const invalid=await render({identity:false});assert.match(invalid.root.innerHTML,/상담 예약 페이지를 열 수 없습니다/);
+ assert.doesNotMatch(invalid.root.innerHTML,/김시안|choose-book|name="guardian_phone"/);
+ const malformed=await render({fragment:'#token=bad'});assert.match(malformed.root.innerHTML,/링크가 만료되었거나/);
+ assert.ok(!malformed.calls.some(c=>c.body.action==='student-info'));
+ const generic=await render({fragment:''});
+ assert.match(generic.root.innerHTML,/choose-book/);
+ await generic.click({action:'choose-book'});
+ assert.match(generic.root.innerHTML,/name="student_name"/);assert.match(generic.root.innerHTML,/name="guardian_phone"/);
+ assert.ok(!generic.calls.some(c=>c.body.action==='student-info'));
+});

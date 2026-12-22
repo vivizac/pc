@@ -1,5 +1,5 @@
 /* Public academy-wide guardian booking site. All session credentials remain in memory,
- * never in URL, analytics, localStorage or cookies. No external scripts or pixels.
+ * dedicated bearer links use a URL fragment only; never query, analytics, localStorage or cookies.
  */
 (function(global){
  'use strict';
@@ -8,6 +8,9 @@
  const KST='Asia/Seoul';
  const params=new URLSearchParams(global.location.search);
  const slug=String(params.get('academy')||'');
+ const fragment=String(global.location.hash||'');
+ const dedicated=fragment.startsWith('#token');
+ const dedicatedToken=/^#token=([A-Za-z0-9_-]{43})$/.exec(fragment)?.[1]||'';
  // An explicit opt-in shows safe status codes without exposing personal inputs.
  const diagnosticMode=params.get('booking_debug')==='1';
  const state={phase:'choice',academyStatus:'loading',name:'',phone:'',
@@ -56,6 +59,7 @@
  }
  function explain(code){
   const map={
+    LINK_INVALID:'학생 전용 상담 예약 링크가 만료되었거나 올바르지 않습니다. 학원에 문의해 주세요.',
     FORM_INVALID:'입력한 학생 정보와 연락처를 확인해 주세요.',
     NETWORK_REQUEST_FAILED:'예약 서버에 연결하지 못했습니다. 다시 시도해 주세요.',
     ORIGIN_FORBIDDEN:'예약 요청의 출처를 확인할 수 없습니다. 학원에 문의해 주세요.',
@@ -169,6 +173,7 @@
   return '<section class="ogbPanel"><div class="ogbTitleBand"><h1>'+
    (modifying?'상담 일정 변경':res?'예약이 완료되었습니다':'상담 예약')+'</h1></div>'+
    (state.demo?'<p class="ogbPreviewNote">화면 확인용 미리보기입니다. 표시된 시간은 예시이며 예약은 저장되지 않습니다.</p>':'')+
+   (dedicated?'<p class="ogbSubheading">'+esc(state.name)+'</p>':'')+
    (res?reservationHtml():'')+
    (res&&!modifying?'<p class="ogbMuted">예약을 변경하거나 취소하려면 아래 버튼을 선택해 주세요.</p>'+
      '<div class="ogbActions">'+(state.canReschedule?'<button type="button" class="ogbPrimary" data-action="change">예약 변경</button>':'')+
@@ -184,7 +189,7 @@
        (state.loading?'처리 중…':modifying?'변경 저장':'상담 예약하기')+'</button>'+
        (modifying?'<button type="button" class="ogbSecondary" data-action="back">돌아가기</button>':'')+'</div>'
    )+
-   (res?'<button type="button" class="ogbTextBtn" data-action="restart">다른 상담 예약하기</button>':'')+
+   (res&&!dedicated?'<button type="button" class="ogbTextBtn" data-action="restart">다른 상담 예약하기</button>':'')+
    '</section>';
  }
  function bootLoadingHtml(){
@@ -223,9 +228,20 @@
     state.weekdays=Array.isArray(r.weekdays)?r.weekdays:[1,2,3,4,5];
     state.demo=r.demo===true;
     if(!state.day&&!state.reservation)state.month=firstBookableMonth();
+    if(dedicated){
+     if(!dedicatedToken)throw new Error('LINK_INVALID');
+     const identity=await api('/api/olli-booking-public',{action:'student-info',academy:slug,token:dedicatedToken});
+     if(typeof identity.student_name!=='string'||!identity.student_name.trim())throw new Error('LINK_INVALID');
+     state.session=dedicatedToken;
+     state.name=identity.student_name;
+     await loadSnapshot();
+     if(!state.reservation)state.month=firstBookableMonth();
+    }
     state.academyStatus='ready';
     render();
+    if(dedicated&&!state.reservation)void loadMonth();
    }catch(e){
+    if(dedicated){state.session='';state.name='';state.reservation=null;}
     state.academyStatus='error';
     state.error=errorMessage(e);
     render();
@@ -311,7 +327,7 @@
  }
  async function mutate(){
    const editing=state.phase==='change';
-   if(!state.start||state.loading)return;
+   if(!state.start||state.loading||(dedicated&&!state.session))return;
    if(!state.session){
      const name=root.querySelector('[name="student_name"]');
      const phone=root.querySelector('[name="guardian_phone"]');
@@ -342,6 +358,14 @@
     const failedCode=e.message;
     if(failedCode==='SLOT_UNAVAILABLE'||failedCode==='BOOKING_CONFLICT'){
      state.start='';monthCache.delete(monthKey());
+     // Another copy of the same student link may have booked first. Reuse
+     // the authoritative snapshot rather than inviting a duplicate booking.
+     if(dedicated&&!editing){
+      const month=state.month,day=state.day;
+      try{await loadSnapshot();}catch(snapshotError){state.error=errorMessage(snapshotError);return;}
+      if(state.reservation){state.message='이미 예약된 상담이 있습니다. 예약 내용을 확인해 주세요.';return;}
+      state.month=month;state.day=day;
+     }
      await loadMonth(state.month,true);
     }
     state.error=errorMessage(e);
@@ -384,8 +408,10 @@
      await loadSnapshot();
      monthCache.clear();
      // A fresh booking after cancellation must match name and phone again.
-     state.session='';state.name='';state.phone='';state.month=firstBookableMonth();
-     state.phase='choice';state.message='예약을 취소했습니다.';
+     state.month=firstBookableMonth();
+     if(dedicated){state.phase='booking';void loadMonth();}
+     else{state.session='';state.name='';state.phone='';state.phase='choice';}
+     state.message='예약을 취소했습니다.';
    }catch(e){state.error=errorMessage(e);}
    finally{state.loading=false;render();}
  }
@@ -403,8 +429,8 @@
    case 'choose-book':state.phase='booking';state.error='';render();void loadMonth();break;
    case 'choose-change':state.phase='lookup';state.error='';render();break;
    case 'lookup':await lookupExisting();break;
-   case 'choice':reset();break;
-   case 'restart':reset();break;
+   case 'choice':if(!dedicated)reset();break;
+   case 'restart':if(!dedicated)reset();break;
    case 'prev':openMonth(monthShift(state.month,-1));break;
    case 'next':openMonth(monthShift(state.month,1));break;
    case 'change':state.phase='change';state.start='';state.day='';state.slots=[];state.slotStatus='idle';render();void loadMonth();break;

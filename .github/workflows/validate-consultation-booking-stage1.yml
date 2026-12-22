@@ -38,6 +38,7 @@ on:
       - 'apps/*/consultation-booking.html'
       - 'apps/*/api/olli-booking-public.js'
       - 'tests/consultation-booking-stage4*'
+      - 'tests/consultation-booking-student-link.test.cjs'
       - 'supabase/migrations/*_olli_booking_revisit_stage5.sql'
       - 'tests/consultation-booking-stage5*'
       - 'apps/pc/consultation-survey-core.js'
@@ -78,6 +79,7 @@ on:
       - 'apps/*/consultation-booking.html'
       - 'apps/*/api/olli-booking-public.js'
       - 'tests/consultation-booking-stage4*'
+      - 'tests/consultation-booking-student-link.test.cjs'
       - 'tests/observation-roster-weekend-meta.test.cjs'
       - 'apps/pc/olli-record-list-view.js'
       - 'apps/pc/pc-shell.js'
@@ -235,6 +237,7 @@ jobs:
           node --test tests/consultation-booking-sunday-week.test.cjs
           node --test apps/pc/tests/olli-guardian-month-slots.test.cjs
           node --test tests/consultation-manual-copy-booking-link.test.cjs
+          node --test tests/consultation-booking-student-link.test.cjs
 
   guardian-browser:
     name: Mock-only guardian browser E2E (no live DB or SMS)
