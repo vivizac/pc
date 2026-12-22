@@ -35,9 +35,12 @@ test('browser fetch failures are categorized without leaking browser errors',asy
  assert.match(invalid,/진단: SERVICE_RESPONSE_INVALID \/ HTTP 502/);
 });
 test('successful info response and both page entry points remain unchanged',async()=>{
- const ok=await render(()=>Promise.resolve({status:200,ok:true,json:async()=>({
-  ok:true,academy_name:'비비작아이성향미술학원',weeks:[2,3],weekdays:[1,2,3,4,5]
- })}),true);
+ const ok=await render((_url,options)=>{
+  const body=JSON.parse(options.body);
+  return Promise.resolve({status:200,ok:true,json:async()=>body.action==='month-slots'?
+   {ok:true,month:body.month,slots_by_date:{}}:
+   {ok:true,academy_name:'비비작아이성향미술학원',weeks:[2,3],weekdays:[1,2,3,4,5]}});
+ },true);
  assert.match(ok,/상담 예약하기/);
  assert.doesNotMatch(ok,/비비작아이성향미술학원|ogbBrand/);
  assert.doesNotMatch(ok,/진단:|학원명 확인 중|ogbBoot/);
@@ -130,16 +133,22 @@ test('Origin security denies unapproved domains, spoofed forwarding and non-Verc
 
 
 test('guardian POST preserves browser Origin under no-referrer policy without relaxing credential scope',async()=>{
- let captured=null;
+ const requests=[];
  const html=await render((url,options)=>{
-  captured={url,options};
-  return Promise.resolve({ok:true,status:200,json:async()=>({
-   ok:true,academy_name:'비비작아이성향미술학원',
-   weeks:[2,3],weekdays:[1,2,3,4,5]
-  })});
+  requests.push({url,options});
+  const body=JSON.parse(options.body);
+  return Promise.resolve({ok:true,status:200,json:async()=>body.action==='month-slots'?
+   {ok:true,month:body.month,slots_by_date:{}}:
+   {ok:true,academy_name:'비비작아이성향미술학원',weeks:[2,3],weekdays:[1,2,3,4,5]}});
+
  },false);
  assert.match(html,/상담 예약하기/);
  assert.doesNotMatch(html,/비비작아이성향미술학원|ogbBrand/);
+ const captured=requests[0];
+ assert.equal(requests.length,2);
+ assert.equal(JSON.parse(requests[1].options.body).action,'month-slots');
+ assert.equal(requests[1].options.mode,'cors');
+ assert.equal(requests[1].options.credentials,'same-origin');
  assert.equal(captured.url,'/api/olli-booking-public');
  assert.equal(captured.options.method,'POST');
  assert.equal(captured.options.mode,'cors');
@@ -201,7 +210,7 @@ test('academy failure hides booking actions and retry returns to normal choice',
  await handlers.click({target:{closest:()=>btn}});
  await new Promise(resolve=>setImmediate(resolve));
  assert.equal(document.title,'비비작아이성향미술학원');
- assert.equal(requests,2);
+ assert.equal(requests,3); // includes immediate month prefetch after retry
  assert.doesNotMatch(root.innerHTML,/비비작아이성향미술학원|ogbBrand/);
  assert.match(root.innerHTML,/기존 예약 변경하기/);
  assert.doesNotMatch(root.innerHTML,/다시 시도하기|ogbBoot/);

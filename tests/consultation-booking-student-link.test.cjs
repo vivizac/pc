@@ -261,3 +261,77 @@ test('compact route opens existing guardian calendar, with exact token, no legac
  assert.equal(t.calls.find(c=>c.body.action==='reserve').body.token,token);
  assert.ok(require('../apps/pc/vercel.json').rewrites.some(r=>r.source==='/([A-Za-z0-9]{11})'&&r.destination==='/consultation-booking.html'));
 });
+
+// Delayed-network fixture: the request order matters more than response speed.
+function prefetchFixture({dedicated=true,pendingSnapshot=false}={}){
+ const calls=[],handlers={},pending=[];
+ const root={innerHTML:'',addEventListener:(name,fn)=>{handlers[name]=fn;}};
+ let time=Date.parse('2026-12-22T04:00:00Z');
+ class TestDate extends Date {constructor(...args){super(...(args.length?args:[time]));} static now(){return time;}}
+ const res=(data,ok=true)=>({ok,status:ok?200:503,json:async()=>data});
+ let resolveSnapshot;
+ const win={document:{getElementById:()=>root},location:{search:dedicated?'':'?academy='+slug,hash:'',pathname:dedicated?'/a7K9m2Q4x8P':'/consultation-booking.html'},
+  confirm:()=>true,crypto:{randomUUID:()=>student},fetch:async(url,opts)=>{
+   const body=JSON.parse(opts.body);calls.push({url,...body});
+   if(body.action==='student-compact-info')return res({ok:true,academy:slug,token,student_name:'김시안'});
+   if(body.action==='info')return res({ok:true,academy_name:'비비작',weeks:[1,2,3,4,5,6],weekdays:[1,2,3,4,5,6,7]});
+   if(body.action==='snapshot'){
+    const result={ok:true,reservation:null,can_reschedule:true,can_cancel:true};
+    if(pendingSnapshot)return new Promise(resolve=>{resolveSnapshot=()=>resolve(res(result));});
+    return res(result);
+   }
+   if(body.action==='month-slots')return new Promise(resolve=>{
+    pending.push({month:body.month,finish:(slots={})=>resolve(res({ok:true,month:body.month,slots_by_date:slots})),fail:()=>resolve(res({ok:false,code:'BOOKING_NOT_AVAILABLE'},false))});
+   });
+   throw Error('unexpected action '+body.action);
+  }};
+ vm.runInNewContext(source,{window:win,URLSearchParams,Intl,Date:TestDate,Map,Set});
+ const flush=()=>new Promise(resolve=>setImmediate(resolve));
+ return {root,calls,pending,flush,resolveSnapshot:()=>resolveSnapshot(),advance:ms=>{time+=ms;},
+  async click(dataset){await handlers.click({target:{closest:()=>({dataset,hasAttribute:k=>k==='data-date'?'date'in dataset:k==='data-start'?'start'in dataset:false})}});await flush();}};
+}
+test('dedicated entry prefetch starts before the snapshot finishes, date clicks never fetch',async()=>{
+ const t=prefetchFixture({pendingSnapshot:true});
+ await t.flush();
+ assert.deepEqual(t.calls.map(c=>c.action),['student-compact-info','info','snapshot','month-slots']);
+ assert.equal(t.calls[3].month,'2026-12');assert.equal(t.calls[3].token,token);
+ t.resolveSnapshot();await t.flush();
+ await t.click({date:'2026-12-23'});
+ assert.match(t.root.innerHTML,/불러오는 중입니다/);assert.equal(t.pending.length,1);
+ t.pending[0].finish({'2026-12-23':[{start_at:'2026-12-23T11:00:00+09:00'}],'2026-12-24':[{start_at:'2026-12-24T12:00:00+09:00'}]});
+ await t.flush();
+ assert.match(t.root.innerHTML,/data-start="2026-12-23T11:00:00\+09:00"/);
+ t.advance(120000);
+ await t.click({date:'2026-12-24'});
+ assert.match(t.root.innerHTML,/data-start="2026-12-24T12:00:00\+09:00"/);
+ assert.equal(t.pending.length,1,'even after TTL, date selection is cache-only');
+});
+test('month turning prefetches instantly and late responses never replace selected month',async()=>{
+ const t=prefetchFixture();await t.flush();
+ assert.equal(t.pending[0].month,'2026-12');
+ await t.click({action:'next'});assert.equal(t.pending[1].month,'2027-01');
+ await t.click({date:'2027-01-03'});assert.equal(t.pending.length,2);
+ t.pending[1].finish({'2027-01-03':[{start_at:'2027-01-03T13:00:00+09:00'}]});await t.flush();
+ t.pending[0].finish({'2026-12-23':[{start_at:'2026-12-23T11:00:00+09:00'}]});await t.flush();
+ assert.match(t.root.innerHTML,/data-start="2027-01-03T13:00:00\+09:00"/);
+ assert.doesNotMatch(t.root.innerHTML,/data-start="2026-12/);
+ await t.click({action:'prev'});assert.equal(t.pending[2].month,'2026-12');
+ await t.click({date:'2026-12-23'});assert.equal(t.pending.length,3);
+ assert.match(t.root.innerHTML,/data-start="2026-12-23T11:00:00\+09:00"/);
+ t.pending[2].finish({});await t.flush();
+ assert.doesNotMatch(t.root.innerHTML,/data-start="2026-12-23/);
+});
+test('academy-wide link prefetches on landing and failed month shows explicit retry, not false empty',async()=>{
+ const t=prefetchFixture({dedicated:false});await t.flush();
+ assert.deepEqual(t.calls.map(c=>c.action),['info','month-slots']);
+ assert.equal(t.calls[1].token,undefined);
+ await t.click({action:'choose-book'});assert.equal(t.pending.length,1);
+ t.pending[0].fail();await t.flush();
+ await t.click({date:'2026-12-23'});
+ assert.match(t.root.innerHTML,/예약 시간 정보를 불러오지 못했습니다/);
+ assert.doesNotMatch(t.root.innerHTML,/이 날짜에는 예약 가능한 시간이 없습니다/);
+ assert.equal(t.pending.length,1);
+ const retry=t.click({action:'refresh-month'});await t.flush();
+ assert.equal(t.pending.length,2);t.pending[1].finish({'2026-12-23':[{start_at:'2026-12-23T11:00:00+09:00'}]});
+ await retry;assert.match(t.root.innerHTML,/data-start="2026-12-23T11:00:00\+09:00"/);
+});
