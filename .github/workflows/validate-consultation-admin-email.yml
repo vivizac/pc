@@ -1,0 +1,23 @@
+name: Validate regular consultation admin email (mock only)
+on:
+  pull_request:
+    paths:
+      - 'supabase/functions/olli-consultation-admin-email/**'
+      - 'supabase/migrations/*_olli_regular_consultation_admin_email.sql'
+      - 'tests/consultation-admin-email*'
+      - '.github/workflows/validate-consultation-admin-email.yml'
+jobs:
+  mock-email:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Check syntax and mock-only email transport
+        run: |
+          node --check supabase/functions/olli-consultation-admin-email/core.mjs
+          node --check supabase/functions/olli-consultation-admin-email/handler.mjs
+          node --test tests/consultation-admin-email.test.mjs
