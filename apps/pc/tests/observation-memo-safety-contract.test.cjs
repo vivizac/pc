@@ -108,7 +108,8 @@ test('shared observation common no longer owns platform refresh lifecycle', () =
   const common = read(files.common);
   const pcCore = read(files.pcCore);
 
-  assert.match(common, /function requestObservationMemoCrossDeviceRefresh\(\)/);
+  assert.doesNotMatch(common, /function requestObservationMemoCrossDeviceRefresh\(\)/);
+  assert.match(pcCore, /function requestObservationMemoCrossDeviceRefresh\(\)/);
   assert.doesNotMatch(common, /__olliObservationMemoCrossDeviceRefreshBound/);
   assert.doesNotMatch(common, /addEventListener\('focus', requestObservationMemoCrossDeviceRefresh/);
   assert.doesNotMatch(common, /addEventListener\('online', requestObservationMemoCrossDeviceRefresh/);
@@ -258,7 +259,8 @@ test('observation view sync is platform-owned while shared common keeps only orc
   assert.match(pcCore, /function refreshCurrentObservationMemoFromServer\(/);
   assert.match(pcCore, /function requestObservationMemoCrossDeviceRefresh\(/);
 
-  assert.match(common, /applyReconciledObservationMemoDraft\(view\.student, memoEditor, result\)/);
+  assert.match(pcCore, /applyReconciledObservationMemoDraft\(view\.student, memoEditor, result\)/);
+  assert.doesNotMatch(common, /applyReconciledObservationMemoDraft\(view\.student, memoEditor, result\)/);
 });
 
 test('observation screen UI is platform-owned instead of shared common', () => {
@@ -304,6 +306,7 @@ test('PC autosave lifecycle binds input compositionend and blur without duplicat
 
 test('CAS save contract preserves revision, mutation and conflict states', () => {
   const source = read(files.save);
+  const storage = read(files.storage);
 
   assert.match(source, /rpc\/olli_note_draft_save_cas/);
   assert.match(source, /p_expected_revision:\s*memoRevision\(expectedRevision\)/);
@@ -313,9 +316,9 @@ test('CAS save contract preserves revision, mutation and conflict states', () =>
   assert.match(source, /syncStatus:\s*'pending'/);
   assert.match(source, /syncStatus:\s*'conflict'/);
   assert.match(source, /syncStatus:\s*blocked \? 'blocked' : 'pending'/);
-  assert.match(source, /revision:\s*has\('revision'\)/);
-  assert.match(source, /mutationId:\s*has\('mutationId'\)/);
-  assert.match(source, /conflict:\s*has\('conflict'\)/);
+  assert.match(storage, /revision:\s*has\('revision'\)/);
+  assert.match(storage, /mutationId:\s*has\('mutationId'\)/);
+  assert.match(storage, /conflict:\s*has\('conflict'\)/);
 });
 
 
@@ -527,10 +530,41 @@ test('confirmed memo revision survives a student roster cache write failure', as
   assert.equal(env.win.getMemoEntryByStudent(student, type).revision, 94);
 });
 
+test('a confirmed memo and an independently stale device still conflict safely', async () => {
+  const pc = createIntegratedSaveGuardSandbox();
+  const phone = createIntegratedSaveGuardSandbox();
+  const student = { id:'student-two-devices', type:'elementary' };
+  const type = 'elementary_observation';
+  let revision = 92;
+  let content = 'base';
+  const save = async (method, path, body) => {
+    if (body.p_expected_revision !== revision) {
+      return { ok:false, code:'REVISION_CONFLICT', server_revision:revision, server_content:content };
+    }
+    revision += 1;
+    content = body.p_content;
+    return { ok:true, revision, content, updated_at:'2026-12-23T08:55:00Z' };
+  };
+  for (const env of [pc, phone]) {
+    env.win.setMemoByStudent(student, content, { syncStatus:'synced', revision }, type);
+    env.setSupabase(save);
+  }
+  pc.win.saveStudent = async () => { throw new Error('roster cache failed'); };
+  assert.equal((await pc.win.persistObservationMemoDraft(student, 'PC edit', { noteType:type })).state, 'synced');
+  const result = await phone.win.persistObservationMemoDraft(student, 'phone edit', { noteType:type });
+  assert.equal(result.state, 'conflict');
+  assert.equal(content, 'PC edit');
+  const entry = phone.win.getMemoEntryByStudent(student, type);
+  assert.equal(entry.content, 'phone edit');
+  assert.equal(entry.syncStatus, 'conflict');
+});
+
 test('reconcile contract keeps ambiguous local drafts protected and checks immutable lineage', () => {
   const source = read(files.session);
 
-  assert.match(source, /rpc\/olli_note_draft_version_list/);
+  assert.match(source, /rpc\/olli_note_draft_lineage_check/);
+  assert.match(source, /if \(lineage\.remoteIsHistoricalReversion\)/);
+  assert.match(source, /if \(!lineage\.localKnown\)/);
   assert.match(source, /remoteIsHistoricalReversion/);
   assert.match(source, /'historical-reversion-conflict'/);
   assert.match(source, /'unverified-local-conflict'/);

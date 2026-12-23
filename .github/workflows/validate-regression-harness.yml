@@ -50,7 +50,7 @@ jobs:
           node --test apps/pc/tests/schedule-class-layout-date-common.test.cjs
           node --test --test-name-pattern='^prepare move write finds|^move write rechecks' apps/pc/tests/olli-command-schedule-common.test.cjs
           node --test apps/pc/tests/observation-growth-feedback-all-divisions.test.cjs
-          node --test --test-name-pattern='edit state contract' apps/pc/tests/observation-memo-safety-contract.test.cjs
+          node --test apps/pc/tests/observation-memo-safety-contract.test.cjs
       - name: QuickNote LIVE local session and background save
         run: node --test apps/mobile/tests/kcf-live-local-session.test.cjs
       - name: Observation roster keeps native Korean IME and focused search input
