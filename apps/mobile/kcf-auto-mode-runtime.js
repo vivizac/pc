@@ -751,7 +751,7 @@
     var keepInputFocus = document.activeElement === input;
     var nextId = clean(item.studentId);
     var currentId = clean(state.selectedStudentId || global.__kcfSelectedStudentId);
-    if (nextId === currentId) { deselectAutoStudent(); return; }
+    if (!nextId || nextId === currentId) return;
     if (currentId) saveCurrentAutoDraft();
     state.manualEntry = false;
     state.selectedStudentId = nextId;

@@ -976,6 +976,7 @@ function pruneExpiredKinderChatFeedbackLocalItems() {
 }
 let kcfLiveSessionPersistTimer = null;
 let kcfLiveSessionRenderedScope = '';
+let kcfLiveSessionReadableScope = '';
 function getKinderChatFeedbackLiveAcademyId(){
   let academyId = '';
   try {
@@ -1075,9 +1076,13 @@ function readKinderChatFeedbackLiveSession(){
   const academyId = getKinderChatFeedbackLiveAcademyId();
   if (!academyId || academyId === 'unscoped') return null;
   const key = `${KCF_LIVE_SESSION_KEY_PREFIX}_${academyId}`;
+  kcfLiveSessionReadableScope = '';
   try {
     const raw = localStorage.getItem(key);
-    if (!raw) return null;
+    if (!raw) {
+      kcfLiveSessionReadableScope = academyId;
+      return null;
+    }
     const session = JSON.parse(raw);
     const updatedAtMs = Date.parse(String(session?.updatedAt || session?.createdAt || ''));
     const storedExpiryAt = Number(session?.expiresAt || 0);
@@ -1087,7 +1092,9 @@ function readKinderChatFeedbackLiveSession(){
       // Preserve unknown-version data rather than clearing a potentially unsynced draft.
       return null;
     }
-    const items = Array.isArray(session.items) ? session.items : [];
+    if (String(session.academyId || academyId) !== academyId || !Array.isArray(session.items)) return null;
+    kcfLiveSessionReadableScope = academyId;
+    const items = session.items;
     const now = Date.now();
     const retained = retainKinderChatFeedbackLiveLocalItems(
       items.filter(item => !isExpiredKinderChatFeedbackLocalItem(item,now)));
@@ -1126,6 +1133,12 @@ function persistKinderChatFeedbackLiveSessionNow(){
   const record = window.recordOlliFeedbackStorageCheck;
   if (!academyId || academyId === 'unscoped') {
     if (typeof record === 'function') record('live_session', 'save', 'skipped', { scope:'unscoped', reason:'academy_not_ready' });
+    return;
+  }
+  // A lifecycle event can arrive before the selected academy's session is restored.
+  // An empty, unhydrated map is not evidence that the stored session is empty.
+  if (kcfLiveSessionRenderedScope !== academyId || kcfLiveSessionReadableScope !== academyId) {
+    if (typeof record === 'function') record('live_session', 'save', 'skipped', {reason:'session_not_restored'});
     return;
   }
   const dateKey = getKinderChatFeedbackLiveDateKey();
@@ -1247,19 +1260,38 @@ function restoreKinderChatFeedbackLiveSession(){
   const dateKey = getKinderChatFeedbackLiveDateKey();
   const scope = academyId;
   const hasRenderedLiveRows = !!area.querySelector('.kcfLiveResponseRow');
-  if (kcfLiveSessionRenderedScope === scope && hasRenderedLiveRows) return;
+  if (kcfLiveSessionRenderedScope === scope && kcfLiveSessionReadableScope === scope && hasRenderedLiveRows) return;
 
   if (kcfLiveSessionRenderedScope && kcfLiveSessionRenderedScope !== scope) {
     area.querySelectorAll('.kcfLiveResponseRow, .kcfMsgRow[data-kcf-live-user-for]').forEach(row => row.remove());
     kcfLiveFeedbackItems.clear();
   }
-  kcfLiveSessionRenderedScope = scope;
-
   const session = readKinderChatFeedbackLiveSession();
-  if (!session?.items?.length) return false;
-  let changed = false;
-  for (const stored of session.items) {
-    if (!stored?.id) continue;
+  kcfLiveSessionRenderedScope = scope;
+  // The existing scoped inbox is a second copy of completed LIVE requests.
+  // Recover missing today's rows by job ID rather than replacing older drafts.
+  const scopedItems = new Map();
+  for (const stored of session?.items || []) {
+    if (stored?.id && String(stored.academyId || academyId) === academyId)
+      scopedItems.set(String(stored.id), stored);
+  }
+  if (typeof getFeedbackJobQueueStorageKey === 'function' &&
+      getFeedbackJobQueueStorageKey() === 'olli_feedback_jobs_v2_' + academyId) {
+    for (const stored of getKinderChatFeedbackTodayItems()) {
+      if (!stored?.id || !String(stored.resultText || '').trim() || stored.status === 'discarded' ||
+          (stored.savedAcademyId && String(stored.savedAcademyId) !== academyId)) continue;
+      const previous = scopedItems.get(String(stored.id));
+      if (!previous) scopedItems.set(String(stored.id), {...stored,academyId,dateKey});
+      else if (stored.saved === true && stored.savedRowId &&
+          (!previous.saved || Date.parse(stored.updatedAt || '') > Date.parse(previous.updatedAt || ''))) {
+        scopedItems.set(String(stored.id), {...previous,...stored,academyId,dateKey});
+      }
+    }
+  }
+  if (!scopedItems.size) return false;
+  let changed = scopedItems.size > (session?.items?.length || 0);
+  for (const stored of scopedItems.values()) {
+    if (!stored?.id || kcfLiveFeedbackItems.has(String(stored.id))) continue;
     const item = {
       ...stored,
       academyId:String(stored.academyId || academyId),
@@ -1986,6 +2018,7 @@ function reportKinderChatFeedbackFailure(item, stage, httpStatus) {
   } catch (_) {}
 }
 function startKinderChatFeedbackLiveRequest(options = {}) {
+  restoreKinderChatFeedbackLiveSession();
   const now = new Date().toISOString();
   const item = {
     id: String(options.id || `live_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`),

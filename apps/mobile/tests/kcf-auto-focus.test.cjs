@@ -34,8 +34,9 @@ test('the sheet opens without awaiting the schedule network request', () => {
   assert.ok(sheet.includes('keyboard.activate(event, {'));
 });
 
-test('student selection retains personal drafts and supports second-click deselection', () => {
-  assert.ok(runtime.includes('if (nextId === currentId) { deselectAutoStudent(); return; }'));
+test('student selection retains personal drafts and ignores a second click on the same card', () => {
+  assert.ok(runtime.includes('if (!nextId || nextId === currentId) return;'));
+  assert.ok(!runtime.includes('if (nextId === currentId) { deselectAutoStudent(); return; }'));
   assert.ok(runtime.includes('saveCurrentAutoDraft()'));
   assert.ok(runtime.includes('state.manualEntry = true'));
   assert.ok(runtime.includes('button.textContent = item.name'));

@@ -349,8 +349,14 @@
       const row = Array.isArray(rows) && rows.length ? rows[0] : null;
       const serverUpdatedAt = String(row?.updated_at || new Date().toISOString());
       const finalStudent = { ...studentToSave, id: row?.student_id || studentToSave.id, academy_id: row?.academy_id || studentToSave.academy_id, memoUpdatedAt: text.trim() ? serverUpdatedAt : '' };
-      await global.saveStudent(finalStudent, { skipRemote: true });
       setMemoSafe(finalStudent, text, { updatedAt: serverUpdatedAt, lastSyncedAt: serverUpdatedAt, syncStatus: 'synced', revision: row?.revision, mutationId: '', conflict: null }, noteType);
+      // The note RPC has already committed. An unrelated roster-cache failure
+      // must not downgrade that confirmed note or reuse its previous revision.
+      try {
+        await global.saveStudent(finalStudent, { skipRemote: true });
+      } catch (rosterError) {
+        console.warn('관찰노트 저장 완료 후 학생 목록 로컬 반영 실패:', rosterError?.name || 'RosterCacheError');
+      }
       return { state: text.trim() ? 'synced' : 'cleared', student: finalStudent, error: null, syncedAt: serverUpdatedAt, revision: memoRevision(row?.revision) };
     } catch (err) {
       if (err?.code === 'REVISION_CONFLICT') return { state: 'conflict', student: studentToSave, error: err, conflict: getMemoEntrySafe(studentToSave, noteType).conflict || err.serverResult || null };
@@ -557,3 +563,4 @@
   global.clearStudentNoteDraftFromSupabase = clearObservationMemoDraftWithGuard;
   global.getObservationMemoRequestGuardState = getObservationMemoRequestGuardState;
 })(window);
+

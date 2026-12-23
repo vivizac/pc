@@ -12,6 +12,9 @@ on:
       - 'packages/common/olli-command-schedule-common.js'
       - 'packages/common/observation-memo-*.js'
       - 'apps/mobile/tests/kcf-live-local-session.test.cjs'
+      - 'apps/mobile/tests/kcf-card-restart-regression.test.cjs'
+      - 'apps/mobile/kcf-auto-mode-runtime.js'
+      - 'packages/common/olli-feedback-registration-runtime.js'
       - 'apps/mobile/kinder-feedback.js'
       - 'tests/observation-feedback-student-binding.test.cjs'
       - 'apps/pc/olli-record-feedback-generation.js'
@@ -50,9 +53,9 @@ jobs:
           node --test apps/pc/tests/schedule-class-layout-date-common.test.cjs
           node --test --test-name-pattern='^prepare move write finds|^move write rechecks' apps/pc/tests/olli-command-schedule-common.test.cjs
           node --test apps/pc/tests/observation-growth-feedback-all-divisions.test.cjs
-          node --test --test-name-pattern='edit state contract' apps/pc/tests/observation-memo-safety-contract.test.cjs
+          node --test apps/pc/tests/observation-memo-safety-contract.test.cjs
       - name: QuickNote LIVE local session and background save
-        run: node --test apps/mobile/tests/kcf-live-local-session.test.cjs
+        run: node --test apps/mobile/tests/kcf-live-local-session.test.cjs apps/mobile/tests/kcf-card-restart-regression.test.cjs
       - name: Observation roster keeps native Korean IME and focused search input
         run: node --test apps/mobile/tests/phone-observation-search-ime.test.cjs
       - name: Growth feedback preserves the requested student in PC and Mobile

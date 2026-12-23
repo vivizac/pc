@@ -507,6 +507,33 @@
       }
     }
 
+    // A Class card can come from today's server schedule before the local roster
+    // catches up. Its ID is authoritative; never resolve a different student by name.
+    var cardId = String(autoSubmitContext && autoSubmitContext.studentId || '').trim();
+    if (window.__olliPhoneInlineStudentFeedbackEnabled === true && cardId &&
+        !selectedStudent?.__olliTrialSessionId &&
+        String(selectedStudent?.id || '') !== cardId) {
+      var academyBeforeLookup = String(window.getOlliCurrentAcademyId?.() || '');
+      try {
+        if (!academyBeforeLookup || typeof getOrCreateStudentForSupabaseSave !== 'function')
+          throw new Error('학원 또는 학생 확인 기능이 준비되지 않았습니다.');
+        selectedStudent = await getOrCreateStudentForSupabaseSave(
+          autoSubmitContext.studentName, autoSubmitContext.studentDivision, cardId,
+          {readOnlyExisting:true});
+        var currentSelection = window.KcfAutoMode?.getSelection?.();
+        if (academyBeforeLookup !== String(window.getOlliCurrentAcademyId?.() || '') ||
+            cardId !== String(currentSelection?.studentId || '') ||
+            text !== String(input.value || '').trim() ||
+            cardId !== String(selectedStudent?.id || '')) {
+          setKinderChatFeedbackWarning('학생 또는 작성 내용이 변경되었어요. 확인 후 다시 전송해 주세요.');
+          return;
+        }
+      } catch (err) {
+        setKinderChatFeedbackWarning('선택한 학생의 서버 정보를 확인하지 못했어요. 작성한 수업기록은 그대로 남아 있으니 다시 전송해 주세요.');
+        return;
+      }
+    }
+
     if (!selectedStudent && window.__olliPhoneInlineStudentFeedbackEnabled === true) {
       var inlineTarget = resolveKcfInlineFeedbackTarget(text);
       if (inlineTarget.matched && inlineTarget.ambiguous) {

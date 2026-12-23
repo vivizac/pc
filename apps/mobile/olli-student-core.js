@@ -194,16 +194,16 @@ async function getOrCreateStudentForSupabaseSave(studentName, preferredType = 'e
 
   if (targetId) {
     student = getAllStudents().find(item => String(item.id || '') === targetId) || null;
-    if (!student) {
+    if (!student && !options.readOnlyExisting) {
       throw new Error('학생코드와 일치하는 학생 정보를 찾지 못했습니다. 학생 목록을 새로고침한 뒤 다시 시도해 주세요.');
     }
   }
 
-  if (!student && currentMemoStudent && String(currentMemoStudent.id || '').trim() && String(currentMemoStudent.name || '').trim() === name && (currentMemoStudent.type || 'elementary') === type) {
+  if (!targetId && !student && currentMemoStudent && String(currentMemoStudent.id || '').trim() && String(currentMemoStudent.name || '').trim() === name && (currentMemoStudent.type || 'elementary') === type) {
     student = currentMemoStudent;
   }
 
-  if (!student) {
+  if (!targetId && !student) {
     const matches = getAllStudents().filter(item =>
       String(item.name || '').trim() === name &&
       (item.type || 'elementary') === type
@@ -215,10 +215,11 @@ async function getOrCreateStudentForSupabaseSave(studentName, preferredType = 'e
     }
   }
 
-  if (!student) {
+  if (!student && !(targetId && options.readOnlyExisting)) {
     throw new Error(`${name} 학생의 학생코드를 확인하지 못했습니다. 출석부에서 학생을 선택한 뒤 다시 저장해 주세요.`);
   }
-  if (!String(student.id || '').trim()) {
+  const resolvedId = targetId || String(student?.id || '').trim();
+  if (!resolvedId) {
     throw new Error('학생코드가 없는 학생은 피드백을 저장할 수 없습니다. 학생정보를 먼저 확인해 주세요.');
   }
 
@@ -232,15 +233,15 @@ async function getOrCreateStudentForSupabaseSave(studentName, preferredType = 'e
       throw error;
     }
     const rows = await core.ServerAdapter.read(core.FeatureRegistry.require('student_profile'),
-      {academyId, studentId:String(student.id)}, {limit:1});
+      {academyId, studentId:resolvedId}, {limit:1});
     const remote = Array.isArray(rows) ? rows[0] : null;
-    if (!remote || String(remote.id || '') !== String(student.id)
+    if (requireOlliAcademyId('피드백 학생 확인') !== academyId || !remote || String(remote.id || '') !== resolvedId
         || String(remote.academy_id || '') !== academyId) {
       const error = new Error('현재 학원의 서버 학생정보를 확인하지 못했습니다. 학생 목록을 새로고침해 주세요.');
       error.code = 'STUDENT_NOT_ON_SERVER';
       throw error;
     }
-    if (remote.is_deleted === true || ['inactive','deleted'].includes(String(remote.status || '').toLowerCase())) {
+    if (remote.is_deleted === true || ['inactive','deleted','withdrawn'].includes(String(remote.status || '').toLowerCase())) {
       const error = new Error('삭제 또는 비활성화된 학생은 피드백을 저장할 수 없습니다.');
       error.code = 'STUDENT_INACTIVE';
       throw error;
