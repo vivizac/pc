@@ -496,6 +496,37 @@ test('integrated save guard advances the next request to the confirmed server re
   assert.equal(env.calls[1].body.p_expected_revision, 5);
 });
 
+test('confirmed memo revision survives a student roster cache write failure', async () => {
+  const env = createIntegratedSaveGuardSandbox();
+  const student = { id:'student-roster-quota', name:'test', type:'elementary' };
+  const type = 'elementary_observation';
+  let revision = 92;
+  let content = 'base';
+  env.win.setMemoByStudent(student, content, { syncStatus:'synced', revision }, type);
+  env.win.saveStudent = async () => {
+    const error = new Error('student roster cache quota exceeded');
+    error.name = 'QuotaExceededError';
+    throw error;
+  };
+  env.setSupabase(async (method, path, body) => {
+    env.calls.push({ method, path, body:{ ...body } });
+    if (body.p_expected_revision !== revision) {
+      return { ok:false, code:'REVISION_CONFLICT', server_revision:revision, server_content:content };
+    }
+    revision += 1;
+    content = body.p_content;
+    return { ok:true, revision, content, updated_at:'2026-12-23T08:55:00Z' };
+  });
+  const first = await env.win.persistObservationMemoDraft(student, 'first text', { noteType:type });
+  assert.equal(first.state, 'synced');
+  assert.equal(env.win.getMemoEntryByStudent(student, type).revision, 93);
+  const second = await env.win.persistObservationMemoDraft(student, 'second text', { noteType:type });
+  assert.equal(second.state, 'synced');
+  assert.equal(env.calls[1].body.p_expected_revision, 93);
+  assert.equal(content, 'second text');
+  assert.equal(env.win.getMemoEntryByStudent(student, type).revision, 94);
+});
+
 test('reconcile contract keeps ambiguous local drafts protected and checks immutable lineage', () => {
   const source = read(files.session);
 
@@ -631,3 +662,4 @@ test('version history UI delegates list and restore to the data core without own
   assert.doesNotMatch(source, /p_session_token:/);
   assert.doesNotMatch(source, /p_expected_revision:/);
 });
+
