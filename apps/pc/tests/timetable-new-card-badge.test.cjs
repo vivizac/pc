@@ -132,7 +132,7 @@ test('both kinder and elementary NEW borders share uploaded #74AAF6; normal bord
 test('week service fetches authenticated badge metadata, retaining existing schedule writes and cached week', () => {
   assert.match(service, /rpc\('olli_schedule_recent_card_badges', payload\)/);
   assert.match(service, /async function loadRecentCardBadges\(\)/);
-  assert.match(service, /if \(!data\.recent_card_badges_unavailable\) cacheWeek\(weekStart, data\)/);
+  assert.match(service, /if \(!data\.recent_card_badges_unavailable && !data\.pickup_day_cancellations_unavailable\) cacheWeek\(weekStart, data\)/);
   assert.match(service, /data\.recent_card_badges = \{/);
   assert.match(service, /cacheWeek\(weekStart, data\)/);
   assert.match(service, /savePickup\(/);
@@ -238,19 +238,20 @@ test('new calendar metadata RPC preserves authorization and move guards without 
 
 
 test('pickup absence strike is today-only, matched to actual student and lesson, and reversible', () => {
-  const source = ui.slice(ui.indexOf('  function isPickupAbsentToday('), ui.indexOf('  function pickupCellHtml('));
-  assert.ok(source.includes('function isPickupAbsentToday'));
+  const source = ui.slice(ui.indexOf('  function isPickupCancelledOn('), ui.indexOf('  function pickupCellHtml('));
+  assert.ok(source.includes('function pickupExclusionReason'));
   const fixture = new Function('regular', 'makeups', 'statuses', 'temporary', 'day', 'time', 'student',
     'const clean = x => String(x == null ? "" : x).trim();\n'
     + 'const isToday = date => date === "today";\n'
+    + 'const state = {data:{pickup_day_cancellations:[]}}; const dateKey = date => date;\n'
     + 'const classGroupOf = row => row.class_group;\n'
     + 'const select = (rows, division, date, time) => rows.filter(r => r.division === division && r.time_slot === time);\n'
     + 'const slotRegulars = (...args) => select(regular, ...args);\n'
     + 'const slotMakeups = (...args) => select(makeups, ...args);\n'
     + 'const oneTimeSessions = () => makeups;\n'
-    + 'const temporaryMoveSource = row => temporary.includes(row.id);\n'
+    + 'const temporaryMoveSource = row => temporary.includes(row.id) ? {session_date:"tomorrow"} : null;\n'
     + 'const timetableAttendanceSessionStatus = (id, date, time, group) => statuses[id+"|"+time+"|"+group] || "";\n'
-    + source + '\nreturn isPickupAbsentToday(student, day, time);');
+    + source + '\nreturn Boolean(pickupExclusionReason(student, day, time));');
   const row = { id:'e1', student_id:'s1', division:'kinder', time_slot:4, class_group:'B' };
   const absent = {'s1|4|B':'absent'};
   const check = (overrides = {}) => fixture(
@@ -267,7 +268,7 @@ test('pickup absence strike is today-only, matched to actual student and lesson,
   assert.equal(check({statuses:{}}), false);
   assert.equal(check({statuses:{'s1|4|B':'blank'}}), false);
   assert.equal(check({statuses:{'s1|4|B':'present'}}), false);
-  assert.equal(check({temporary:['e1']}), false);
+  assert.equal(check({temporary:['e1']}), true);
   assert.equal(check({makeups:[row]}), false);
   assert.equal(check({regular:[row,{...row,id:'e2',class_group:'A'}]}), false);
   assert.equal(check({regular:[{...row,division:'elementary'}]}), true);
