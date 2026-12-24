@@ -14,7 +14,7 @@ begin
  insert into public.revision_fixture values(coalesce(new.academy_id,old.academy_id),1) on conflict(academy_id) do update set version=revision_fixture.version+1;
  return null;
 end; $$;
-\ir ../../../supabase/migrations/20261224062112_pc_pickup_day_cancellations.sql
+\ir ../../../supabase/migrations/20261224062645_pc_pickup_day_cancellations.sql
 do $$
 declare
  a uuid:='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
