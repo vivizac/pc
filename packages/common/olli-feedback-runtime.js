@@ -482,7 +482,9 @@ function setTodayFeedbackItemsRaw(list) {
     count = items.length;
     const serialized = JSON.stringify(items);
     phase = 'write';
-    localStorage.setItem(key, serialized);
+    if (typeof window.writeOlliLocalStorageWithQuotaRecovery === 'function')
+      window.writeOlliLocalStorageWithQuotaRecovery(key,serialized);
+    else localStorage.setItem(key, serialized);
     phase = 'verify';
     if (localStorage.getItem(key) !== serialized) {
       const error = new Error('Feedback local write could not be verified');

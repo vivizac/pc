@@ -1,40 +1,5 @@
 
 (function(){
-  function getPhoneLocalDateKey(value){
-    var date = value ? new Date(value) : new Date();
-    var safe = Number.isNaN(date.getTime()) ? new Date() : date;
-    var year = safe.getFullYear();
-    var month = String(safe.getMonth() + 1).padStart(2, '0');
-    var day = String(safe.getDate()).padStart(2, '0');
-    return year + '-' + month + '-' + day;
-  }
-
-  function pruneStalePhoneKcfLiveSessions(){
-    var prefix = 'olli_kcf_live_session_v1_';
-    var today = getPhoneLocalDateKey();
-    try {
-      var staleKeys = [];
-      for (var index = 0; index < localStorage.length; index += 1) {
-        var key = String(localStorage.key(index) || '');
-        if (key.indexOf(prefix) !== 0) continue;
-        try {
-          var raw = localStorage.getItem(key);
-          if (!raw) continue;
-          var session = JSON.parse(raw);
-          var sessionDateKey = String(session && session.dateKey || '').trim();
-          if (!sessionDateKey) {
-            var rawDate = session && (session.updatedAt || session.createdAt) || '';
-            if (rawDate) sessionDateKey = getPhoneLocalDateKey(rawDate);
-          }
-          if (sessionDateKey && sessionDateKey !== today) staleKeys.push(key);
-        } catch (err) {
-          staleKeys.push(key);
-        }
-      }
-      staleKeys.forEach(function(key){ localStorage.removeItem(key); });
-    } catch (err) {}
-  }
-
   function ensurePhoneKcfHeaderStyles(){
     try {
       if (document.querySelector('link[data-olli-kcf-header-phone]')) return;
@@ -50,7 +15,7 @@
     try {
       if (document.querySelector('script[data-olli-kcf-daily-chat-reset]')) return;
       var script = document.createElement('script');
-      script.src = 'olli-kcf-daily-chat-reset.js?v=20260917-daily-chat-1';
+      script.src = 'olli-kcf-daily-chat-reset.js?v=20261224-safe-retention-1';
       script.defer = true;
       script.setAttribute('data-olli-kcf-daily-chat-reset', 'true');
       document.head.appendChild(script);
@@ -100,9 +65,6 @@
     ensurePhoneKcfComposerSheet();
     bindPortraitOrientation();
   }
-
-  /* Remove yesterday's temporary LIVE session before KCF restore runs. */
-  pruneStalePhoneKcfLiveSessions();
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', bootPhoneHeadAssets, { once:true });

@@ -94,6 +94,7 @@
     try {
       localStorage.setItem(key, JSON.stringify({
         student_id: clean(studentId),
+        cached_at: new Date().toISOString(),
         enrollments: context.enrollments,
         pickups: context.pickups
       }));

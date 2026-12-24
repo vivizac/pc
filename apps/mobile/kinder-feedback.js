@@ -864,7 +864,12 @@ function saveKinderChatFeedbackDraft() {
   if (!input) return;
   try {
     const value = String(input.value || '');
-    if (value.trim()) localStorage.setItem(getKinderChatFeedbackDraftKey(), value);
+    if (value.trim()) {
+      const key = getKinderChatFeedbackDraftKey();
+      if (typeof window.writeOlliLocalStorageWithQuotaRecovery === 'function')
+        window.writeOlliLocalStorageWithQuotaRecovery(key,value);
+      else localStorage.setItem(key,value);
+    }
     else localStorage.removeItem(getKinderChatFeedbackDraftKey());
   } catch(e) {}
 }
@@ -1181,7 +1186,9 @@ function persistKinderChatFeedbackLiveSessionNow(){
       items: retainedItems
     });
     phase = 'write';
-    localStorage.setItem(key, serialized);
+    if (typeof window.writeOlliLocalStorageWithQuotaRecovery === 'function')
+      window.writeOlliLocalStorageWithQuotaRecovery(key,serialized);
+    else localStorage.setItem(key, serialized);
     phase = 'verify';
     if (localStorage.getItem(key) !== serialized) {
       const error = new Error('Feedback local write could not be verified');

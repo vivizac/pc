@@ -94,3 +94,98 @@ test('non-quota failures are never used as a reason to evict snapshots',()=>{
   assert.throws(()=>ctx.runOlliLocalStorageWithQuotaRecovery(()=>{throw new Error('SecurityError');}),/SecurityError/);
   assert.equal(store.getItem(key),raw);
 });
+
+test('independent schedule, booking and consultation caches expire by last server fetch',()=>{
+  const now=Date.parse('2026-12-24T00:00:00Z');
+  const old='2026-11-01T00:00:00Z', fresh='2026-12-23T00:00:00Z';
+  const student='22222222-2222-2222-2222-222222222222';
+  const schedule='olli_schedule_week_cache_v1_'+academy+'_2026-10-05';
+  const monthly='olli_schedule_attendance_month_cache_v1_'+academy+'_2026-10';
+  const calendar='olli_schedule_attendance_calendar_cache_v1_'+academy+'_2026-10';
+  const booking='olli_booking_owner_month_snapshot_v1:'+academy+':2026-10';
+  const status='olli_consultation_verified_status_v2_'+academy+'|id:'+student+'|2026-10';
+  const rows='olli_consultation_rows_cache_v1_'+academy;
+  const studentSchedule='olli_pc_student_info_schedule_v1:'+academy+':account:'+student;
+  const phone='olli_phone_student_info_local_v1:'+academy+':kinder:'+student;
+  const chat='olli_team_chat_cache_v1:'+academy;
+  const material='olli_team_material_requests_cache_v1:'+academy;
+  const oldRows={
+    [schedule]:{academy_id:academy,week_start:'2026-10-05',cached_at:old,data:{}},
+    [monthly]:{cached_at:old,attendance:[]},
+    [calendar]:{academy_id:academy,year_month:'2026-10',cached_at:old,days:[]},
+    [booking]:{version:1,academyId:academy,month:'2026-10',savedAt:Date.parse(old),settings:{},rows:[]},
+    [status]:{status:'ready',feedbackId:1,checkedAt:old},
+    [rows]:{academy_id:academy,cached_at:old,rows:[]},
+    [studentSchedule]:{student_id:student,cached_at:old,enrollments:[],pickups:[]},
+    [phone]:{academyId:academy,division:'kinder',studentId:student,loaded:true,cachedAt:old,enrollments:[],pickups:[],assignments:[],teachers:[]},
+    [chat]:{academy_id:academy,account_id:'account',schema_version:1,cached_at:old,messages:[{id:1}]},
+    [material]:{academy_id:academy,account_id:'account',cached_at:old,items:[],summary:{}}
+  };
+  const fetchedPast='olli_schedule_week_cache_v1_'+academy+'_2026-09-07';
+  const protectedChat='olli_team_chat_archive_cache_v1:'+academy;
+  const freshValue={academy_id:academy,week_start:'2026-09-07',cached_at:fresh,data:{}};
+  const unsafeChat={academy_id:academy,account_id:'account',cached_at:old,messages:[{id:1,pending:true}]};
+  const initial={...protectedValues,...Object.fromEntries(Object.entries(oldRows).map(([k,v])=>[k,JSON.stringify(v)])),
+    [fetchedPast]:JSON.stringify(freshValue),[protectedChat]:JSON.stringify(unsafeChat)};
+  const {ctx,store}=sandbox(initial);
+  assert.equal(ctx.pruneOlliAttendanceReadCaches(now),Object.keys(oldRows).length);
+  for(const key of Object.keys(oldRows)) assert.equal(store.getItem(key),null,key);
+  assert.equal(store.getItem(fetchedPast),initial[fetchedPast]);
+  assert.equal(store.getItem(protectedChat),initial[protectedChat]);
+  assert.equal(ctx.pruneOlliAttendanceReadCaches(Date.parse(fresh)+14*86400000),1);
+  assert.equal(store.getItem(fetchedPast),null);
+});
+
+test('only expired server-verified feedback envelopes without a queue are eligible',()=>{
+  const now=Date.parse('2026-12-24T00:00:00Z');
+  const student='22222222-2222-2222-2222-222222222222';
+  const key=(id,feature)=>'olli:v1:record:'+academy+':'+student+':'+id+':'+feature;
+  const row=(id,feature,days,status='synced')=>{
+    const at=new Date(now-days*86400000).toISOString();
+    return {schema_version:1,feature,academy_id:academy,student_id:student,record_id:id,
+      sync_status:status,retry_count:0,last_synced_at:at,local_updated_at:at,
+      data:{id:123,academy_id:academy,student_id:student,client_record_id:id,content:'saved feedback',feedback_type:'class'}};
+  };
+  const expired=key('expired','general_feedback'),fresh=key('fresh','general_feedback');
+  const growth=key('growth','growth_feedback'),unsynced=key('unsynced','general_feedback');
+  const summary=key('summary','summary_feedback'),invalid=key('invalid','general_feedback');
+  const initial={
+    [expired]:JSON.stringify(row('expired','general_feedback',14)),
+    [fresh]:JSON.stringify(row('fresh','general_feedback',13)),
+    [growth]:JSON.stringify(row('growth','growth_feedback',59)),
+    [summary]:JSON.stringify(row('summary','summary_feedback',31)),
+    [unsynced]:JSON.stringify(row('unsynced','general_feedback',100,'pending')),
+    [invalid]:JSON.stringify({...row('invalid','general_feedback',100),retry_count:1}),
+    [pending]:JSON.stringify([{status:'blocked'}])
+  };
+  const {ctx,store}=sandbox(initial);
+  assert.equal(ctx.pruneOlliAttendanceReadCaches(now),0);
+  store.setItem(pending,'invalid');
+  assert.equal(ctx.pruneOlliAttendanceReadCaches(now),0);
+  store.setItem(pending,'[]');
+  assert.equal(ctx.pruneOlliAttendanceReadCaches(now),2);
+  for(const k of [expired,summary]) assert.equal(store.getItem(k),null);
+  for(const k of [fresh,growth,unsynced,invalid]) assert.equal(store.getItem(k),initial[k]);
+});
+
+test('midnight and restart never delete old or malformed LIVE sessions',()=>{
+  const root=path.resolve(__dirname,'../apps/mobile');
+  const manifest=fs.readFileSync(path.join(root,'olli-pwa-manifest.js'),'utf8');
+  assert.doesNotMatch(manifest,/pruneStalePhoneKcfLiveSessions|localStorage\.removeItem/);
+  const source=fs.readFileSync(path.join(root,'olli-kcf-daily-chat-reset.js'),'utf8');
+  const key='olli_kcf_live_session_v1_'+academy;
+  const oldSession=JSON.stringify({dateKey:'2026-12-23',items:[{id:'draft',saved:false,resultText:'retain'}]});
+  const {ctx,store}=sandbox({[key]:oldSession,[key+'-malformed']:'malformed'});
+  let day='2026-12-23',checks=0;
+  ctx.getTodayFeedbackDateKey=()=>day;
+  ctx.cleanupKinderChatFeedbackPhoneLocalRetention=()=>checks++;
+  ctx.setTimeout=()=>1;ctx.clearTimeout=()=>{};
+  ctx.document={addEventListener:()=>{},hidden:false};ctx.addEventListener=()=>{};
+  vm.runInContext(source,ctx);
+  assert.equal(store.getItem(key),oldSession);
+  day='2026-12-24';
+  assert.equal(ctx.OlliKcfDailyChatReset.check(),true);
+  assert.equal(checks,1);
+  assert.equal(store.getItem(key),oldSession);
+  assert.equal(store.getItem(key+'-malformed'),'malformed');
+});

@@ -1,9 +1,6 @@
-/* Phone-only 1-minute-feedback daily chat reset.
- * LIVE chat rows are temporary for the current calendar day only.
- */
+/* Refresh today's badge; persisted feedback is owned by verified retention. */
 (function(){
-  const KCF_LIVE_SESSION_KEY_PREFIX = 'olli_kcf_live_session_v1_';
-  let activeDateKey = getLocalDateKey();
+  let activeDateKey = getTodayDateKey();
   let midnightTimer = null;
 
   function getLocalDateKey(value) {
@@ -25,65 +22,12 @@
     return getLocalDateKey();
   }
 
-  function getStoredSessionDateKey(session) {
-    const explicit = String(session?.dateKey || '').trim();
-    if (explicit) return explicit;
-    const raw = session?.updatedAt || session?.createdAt || '';
-    return raw ? getLocalDateKey(raw) : '';
-  }
-
-  function pruneStaleStoredSessions(todayKey) {
-    const today = String(todayKey || getTodayDateKey());
-    try {
-      const staleKeys = [];
-      for (let index = 0; index < localStorage.length; index += 1) {
-        const key = String(localStorage.key(index) || '');
-        if (!key.startsWith(KCF_LIVE_SESSION_KEY_PREFIX)) continue;
-        try {
-          const raw = localStorage.getItem(key);
-          if (!raw) continue;
-          const session = JSON.parse(raw);
-          const sessionDateKey = getStoredSessionDateKey(session);
-          if (sessionDateKey && sessionDateKey !== today) staleKeys.push(key);
-        } catch(e) {
-          staleKeys.push(key);
-        }
-      }
-      staleKeys.forEach(key => localStorage.removeItem(key));
-    } catch(e) {}
-  }
-
-  function clearRenderedChatForNewDay() {
-    const area = document.getElementById('kcfChatArea');
-    if (area) {
-      area.querySelectorAll('.kcfMsgRow').forEach(row => row.remove());
-      area.scrollTop = 0;
-    }
-    const intro = document.getElementById('kcfCenterIntro');
-    if (intro) intro.classList.remove('hidden');
-
-    try {
-      if (typeof kcfLiveSessionPersistTimer !== 'undefined' && kcfLiveSessionPersistTimer) {
-        clearTimeout(kcfLiveSessionPersistTimer);
-        kcfLiveSessionPersistTimer = null;
-      }
-    } catch(e) {}
-    try {
-      if (typeof kcfLiveFeedbackItems !== 'undefined' && kcfLiveFeedbackItems?.clear) {
-        kcfLiveFeedbackItems.clear();
-      }
-    } catch(e) {}
-    try {
-      if (typeof kcfLiveSessionRenderedScope !== 'undefined') kcfLiveSessionRenderedScope = '';
-    } catch(e) {}
-  }
-
   function checkForNewDay() {
     const today = getTodayDateKey();
-    pruneStaleStoredSessions(today);
     if (today === activeDateKey) return false;
     activeDateKey = today;
-    clearRenderedChatForNewDay();
+    // Do not clear pending jobs, persisted drafts or rendered feedback at midnight.
+    try { window.cleanupKinderChatFeedbackPhoneLocalRetention?.(); } catch(e) {}
     try { if (typeof updateKinderChatFeedbackBadge === 'function') updateKinderChatFeedbackBadge(); } catch(e) {}
     return true;
   }
@@ -100,7 +44,6 @@
     }, delay);
   }
 
-  pruneStaleStoredSessions(activeDateKey);
   scheduleMidnightReset();
 
   document.addEventListener('visibilitychange', () => {
