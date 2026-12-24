@@ -358,44 +358,135 @@ function isOlliHardMemberBlockReason(reason) {
   ].includes(text);
 }
 
-// Only these exact keys are server-read attendance snapshots, never edits.
+// Only explicit, validated server-read snapshots and expired verified feedback copies.
+// Unknown keys, malformed payloads and local-only data are never eviction candidates.
 function listOlliAttendanceReadCaches() {
+  return listOlliManagedReadCaches().filter(row=>row.kind === 'week' || row.kind === 'month');
+}
+
+function isOlliVerifiedFeedbackCopy(value, academyId, studentId, recordId, feature) {
+  const data = value?.data;
+  const serverId = String(data?.id || '');
+  if (value?.schema_version !== 1 || value.feature !== feature ||
+      value.academy_id !== academyId || value.student_id !== studentId || value.record_id !== recordId ||
+      value.sync_status !== 'synced' || value.retry_count !== 0 ||
+      !data || data.academy_id !== academyId || data.student_id !== studentId ||
+      String(data.client_record_id || '') !== recordId || typeof data.content !== 'string' ||
+      data.__pending_sync || data.pending || data.conflict || data.blocked ||
+      !/^(?:[1-9]\d*|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.test(serverId)) return false;
+  // Fail closed for any nonempty or unreadable queue in this academy.
+  try {
+    const queue = localStorage.getItem('olli:v1:academy:'+academyId+':sync_queue');
+    if (queue !== null) {
+      const rows = JSON.parse(queue);
+      if (!Array.isArray(rows) || rows.length) return false;
+    }
+  } catch (_) { return false; }
+  const synced = Date.parse(value.last_synced_at || '');
+  const updated = Date.parse(value.local_updated_at || '');
+  return Number.isFinite(synced) && Number.isFinite(updated) && updated <= synced + 60000;
+}
+
+function listOlliManagedReadCaches(now = Date.now()) {
+  const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+  const date = '\\d{4}-\\d{2}(?:-\\d{2})?';
+  const re = (pattern,key)=>new RegExp('^'+pattern+'$','i').exec(key || '');
+  const obj = value=>!!value && typeof value === 'object' && !Array.isArray(value);
+  const positiveId = id=>/^[1-9]\d*$/.test(String(id || '')) || !!re(uuid,String(id || ''));
   const keys = Array.from({length:localStorage.length},(_,i)=>localStorage.key(i));
   return keys.flatMap(key=>{
-    const match = /^olli_attendance_(week|month)_cache_v1_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})_(\d{4}-\d{2}(?:-\d{2})?)$/i.exec(key || '');
-    if (!match) return [];
+    if (!key || !/^(?:olli_(?:attendance|schedule|booking_owner_month_snapshot|consultation|pc_student_info_schedule|phone_student_info_local|team_chat|team_material_requests)|olli:v1:record:)/.test(key)) return [];
     try {
       const raw = localStorage.getItem(key);
-      const value = JSON.parse(raw || 'null');
-      const at = Date.parse(value?.cached_at || '');
-      if (!value || value.academy_id !== match[2] || !Number.isFinite(at)) return [];
-      if (match[1] === 'week'
-        ? match[3].length !== 10 || value.week_start !== match[3] || !value.week || typeof value.week !== 'object' || Array.isArray(value.week)
-        : match[3].length !== 7 || value.year_month !== match[3] || !Array.isArray(value.attendance)) return [];
-      return [{key,raw,at,kind:match[1],academyId:match[2]}];
+      const v = JSON.parse(raw || 'null');
+      let m, kind, academyId, at, days=30, cap=Infinity, feedback=false;
+      if ((m=re('olli_attendance_(week|month)_cache_v1_('+uuid+')_('+date+')',key))) {
+        kind=m[1]; academyId=m[2]; at=Date.parse(v?.cached_at || '');
+        if (v?.academy_id !== academyId || (kind==='week'
+          ? m[3].length!==10 || v.week_start!==m[3] || !obj(v.week)
+          : m[3].length!==7 || v.year_month!==m[3] || !Array.isArray(v.attendance))) return [];
+        days=kind==='week'?14:30; cap=kind==='week'?6:3;
+      } else if ((m=re('olli_schedule_(week|attendance_month|attendance_calendar)_cache_v1_('+uuid+')_('+date+')',key))) {
+        kind='schedule_'+m[1]; academyId=m[2]; at=Date.parse(v?.cached_at || '');
+        if (m[1]==='week') {
+          if (m[3].length!==10 || v?.academy_id!==academyId || v.week_start!==m[3] || !obj(v.data)) return [];
+          days=14; cap=6;
+        } else {
+          if (m[3].length!==7 || (v?.academy_id && v.academy_id!==academyId)) return [];
+          if (m[1]==='attendance_month' ? !Array.isArray(v?.attendance)
+            : v?.academy_id!==academyId || v.year_month!==m[3] || !Array.isArray(v.days)) return [];
+          cap=3;
+        }
+      } else if ((m=re('olli_booking_owner_month_snapshot_v1:('+uuid+'):(\\d{4}-\\d{2})',key))) {
+        kind='booking_month'; academyId=m[1]; at=v?.savedAt; cap=3;
+        if (v?.version!==1 || v.academyId!==academyId || v.month!==m[2] || !obj(v.settings) ||
+          !Array.isArray(v.rows) || !v.rows.every(r=>r && typeof r.id==='string' && r.id &&
+          Number.isFinite(Date.parse(r.start_at)) && ['confirmed','cancelled'].includes(r.status))) return [];
+      } else if ((m=re('olli_consultation_verified_status_v2_('+uuid+')\\|id:'+uuid+'\\|[^\\n]+',key))) {
+        kind='consultation_status'; academyId=m[1]; at=Date.parse(v?.checkedAt || '');
+        if (!['ready','insufficient'].includes(v?.status) || (v.status==='ready' && !positiveId(v.feedbackId))) return [];
+      } else if ((m=re('olli_consultation_rows_cache_v1_('+uuid+')',key))) {
+        kind='consultation_rows'; academyId=m[1];
+        if (Array.isArray(v)) { at=0; } // legacy read-only RPC response; age unknown
+        else {
+          if (v?.academy_id!==academyId || !Array.isArray(v.rows)) return [];
+          at=Date.parse(v.cached_at || '');
+        }
+      } else if ((m=re('olli_pc_student_info_schedule_v1:('+uuid+'):[^:]+:([^:]+)',key))) {
+        kind='pc_student_schedule'; academyId=m[1]; days=14;
+        if (v?.student_id!==m[2] || !Array.isArray(v.enrollments) || !Array.isArray(v.pickups)) return [];
+        at=v.cached_at ? Date.parse(v.cached_at) : 0;
+      } else if ((m=re('olli_phone_student_info_local_v1:('+uuid+'):(kinder|elementary):([^:]+)',key))) {
+        kind='phone_student_schedule'; academyId=m[1]; days=14;
+        if (v?.academyId!==academyId || v.division!==m[2] || v.studentId!==m[3] || v.loaded!==true ||
+          !Array.isArray(v.enrollments) || !Array.isArray(v.pickups) || !Array.isArray(v.assignments) || !Array.isArray(v.teachers)) return [];
+        at=Date.parse(v.cachedAt || '');
+      } else if ((m=re('olli_team_chat_(cache|archive_cache)_v1:('+uuid+')',key))) {
+        kind='talk_'+m[1]; academyId=m[2]; at=Date.parse(v?.cached_at || '');
+        if (v?.academy_id!==academyId || !v.account_id || (m[1]==='cache' && v.schema_version!==1) ||
+          !Array.isArray(v.messages) || !v.messages.every(r=>obj(r) && positiveId(r.id) &&
+            !r.pending && !r.__pending_sync && !r.optimistic && !r.localOnly &&
+            !['pending','blocked','conflict','failed','sending'].includes(r.status) &&
+            !['pending','blocked','conflict','failed'].includes(r.sync_status))) return [];
+      } else if ((m=re('olli_team_material_requests_cache_v1:('+uuid+')',key))) {
+        kind='material_requests'; academyId=m[1]; at=Date.parse(v?.cached_at || '');
+        if (v?.academy_id!==academyId || !v.account_id || !Array.isArray(v.items) || !obj(v.summary)) return [];
+      } else if ((m=re('olli:v1:record:('+uuid+'):('+uuid+'):([^:]+):(general_feedback|growth_feedback|summary_feedback)',key))) {
+        academyId=m[1]; kind=m[4]; feedback=true;
+        if (!isOlliVerifiedFeedbackCopy(v,academyId,m[2],m[3],kind)) return [];
+        at=Math.max(Date.parse(v.last_synced_at),Date.parse(v.local_updated_at));
+        days=kind==='growth_feedback'?60:kind==='summary_feedback'?30:
+          ['growth','fail'].includes(v.data.feedback_type)?60:v.data.feedback_type==='class'?14:30;
+        // Quota pressure must not shorten the agreed feedback retention.
+        if (now-at<days*86400000) return [];
+      } else return [];
+      if (!Number.isFinite(at) || at<0 || at>now+60000) return [];
+      return [{key,raw,at,kind,academyId,days,cap,feedback}];
     } catch (_) { return []; }
   }).sort((a,b)=>a.at-b.at || a.key.localeCompare(b.key));
 }
 
 function removeOlliAttendanceReadCache(snapshot) {
-  // A different tab may have refreshed the snapshot since enumeration.
+  // A different tab may have refreshed a snapshot or queued a mutation.
   if (localStorage.getItem(snapshot.key) !== snapshot.raw) return false;
+  if (snapshot.feedback) {
+    const v=JSON.parse(snapshot.raw);
+    if (!isOlliVerifiedFeedbackCopy(v,snapshot.academyId,v.student_id,v.record_id,v.feature)) return false;
+  }
   localStorage.removeItem(snapshot.key);
   return true;
 }
 
 function pruneOlliAttendanceReadCaches(now = Date.now()) {
-  // Keep offline read snapshots available until the browser is online again.
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return 0;
   let removed = 0;
   const retained = new Map();
-  for (const snapshot of listOlliAttendanceReadCaches().reverse()) {
+  for (const snapshot of listOlliManagedReadCaches(now).reverse()) {
     const group = snapshot.academyId + ':' + snapshot.kind;
     const count = retained.get(group) || 0;
-    const weekly = snapshot.kind === 'week';
-    const ageMs = (weekly ? 14 : 30) * 24 * 60 * 60 * 1000;
-    const maxCount = weekly ? 6 : 3;
-    if (now - snapshot.at >= ageMs || count >= maxCount) {
+    // Timestamp-less legacy server-read snapshots may be evicted under quota
+    // pressure, but cannot be assigned a fabricated age.
+    if ((snapshot.at>0 && now-snapshot.at>=snapshot.days*86400000) || count>=snapshot.cap) {
       if (removeOlliAttendanceReadCache(snapshot)) removed++;
     } else retained.set(group,count+1);
   }
@@ -430,9 +521,9 @@ function runOlliLocalStorageWithQuotaRecovery(write) {
     if (!isOlliLocalStorageQuotaError(error)) throw error;
     lastError = error;
   }
-  // Free only as much server-read cache as needed. Never delete a memo,
-  // student record, draft, pending mutation, conflict or unknown key.
-  for (const snapshot of listOlliAttendanceReadCaches()) {
+  // Free only as much verified disposable cache as needed. Never delete a memo,
+  // student master record, draft, unexpired feedback, pending mutation, conflict or unknown key.
+  for (const snapshot of listOlliManagedReadCaches()) {
     if (!removeOlliAttendanceReadCache(snapshot)) continue;
     try { return write(); }
     catch (error) {
@@ -459,7 +550,8 @@ function getOlliLocalStorageUsageSummary() {
   }
   const snapshots = listOlliAttendanceReadCaches();
   return {keyCount,estimatedBytes,attendanceCacheCount:snapshots.length,
-    attendanceCacheEstimatedBytes:snapshots.reduce((sum,row)=>sum+2*(row.key.length+row.raw.length),0)};
+    attendanceCacheEstimatedBytes:snapshots.reduce((sum,row)=>sum+2*(row.key.length+row.raw.length),0),
+    managedCacheCount:listOlliManagedReadCaches().length};
 }
 
 if (typeof window !== 'undefined') {
@@ -470,6 +562,8 @@ if (typeof window !== 'undefined') {
   if (typeof window.addEventListener === 'function') {
     window.addEventListener('pageshow',maintain);
     window.addEventListener('online',maintain);
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function')
+      document.addEventListener('visibilitychange',()=>{ if (!document.hidden) maintain(); });
   }
   if (typeof window.setInterval === 'function') window.setInterval(maintain,5*60*1000);
 }

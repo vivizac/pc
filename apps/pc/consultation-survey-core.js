@@ -63,8 +63,8 @@ function academyId(){
 }
 function sessionToken(){return String(localStorage.getItem('olli_account_session_token_v1')||'').trim();}
 function rowsCacheKey(){return `${ROWS_CACHE_PREFIX}_${academyId()||'unknown'}`;}
-function readRowsCache(){try{const value=JSON.parse(localStorage.getItem(rowsCacheKey())||'[]');return Array.isArray(value)?value:[];}catch(_){return[];}}
-function writeRowsCache(items){try{localStorage.setItem(rowsCacheKey(),JSON.stringify(Array.isArray(items)?items:[]));}catch(_){}}
+function readRowsCache(){try{const value=JSON.parse(localStorage.getItem(rowsCacheKey())||'[]');return Array.isArray(value)?value:value?.academy_id===academyId()&&Array.isArray(value.rows)?value.rows:[];}catch(_){return[];}}
+function writeRowsCache(items){try{localStorage.setItem(rowsCacheKey(),JSON.stringify({academy_id:academyId(),cached_at:new Date().toISOString(),rows:Array.isArray(items)?items:[]}));}catch(_){}}
 function rowsSignature(items){return JSON.stringify(Array.isArray(items)?items:[]);}
 function answerLabel(value,q){return value==='YES'?'그렇다':value==='MID'?(q?.mid||'보통'):value==='NO'?'아니다':'응답 없음';}
 function dateLabel(value){const d=new Date(value);if(Number.isNaN(d.getTime()))return'';return `${d.getFullYear()}.${String(d.getMonth()+1).padStart(2,'0')}.${String(d.getDate()).padStart(2,'0')}`;}
