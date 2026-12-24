@@ -54,7 +54,7 @@ end $$;
 insert into private.olli_schedule_pickup_day_cancellations(academy_id,pickup_date,student_id,class_time,cancelled_by_account_id)
 values('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',(now() at time zone 'Asia/Seoul')::date,
   'cccccccc-cccc-cccc-cccc-cccccccccccc',4,'ffffffff-ffff-ffff-ffff-ffffffffffff');
-\ir ../../../supabase/migrations/20261224080000_pc_pickup_day_directions.sql
+\ir ../../../supabase/migrations/20261224074049_pc_pickup_day_directions.sql
 do $$
 declare
  a uuid:='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
