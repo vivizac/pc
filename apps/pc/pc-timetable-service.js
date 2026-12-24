@@ -299,10 +299,10 @@
       loadTeacherOverridesRange(start, end),
       rpc('olli_schedule_pickup_dropoff_flags', contextPayload({ p_start_date: start, p_end_date: end })).catch((error) => {
         console.warn('픽업 하원 표시 조회 실패:', error);
-        return { flags: [] };
+        return null;
       }),
       loadRecentCardBadges(),
-      rpc('olli_schedule_pickup_day_cancellations', contextPayload({p_start_date:start,p_end_date:end})).catch(error => {
+      rpc('olli_schedule_pickup_day_cancellations_v2', contextPayload({p_start_date:start,p_end_date:end})).catch(error => {
         console.warn('당일 픽업 취소 상태 조회 실패:', error);
         return null;
       })
@@ -317,6 +317,8 @@
     data.teacher_members = Array.isArray(teacherContext && teacherContext.teachers) ? teacherContext.teachers : [];
     data.teacher_overrides = Array.isArray(teacherOverrideContext && teacherOverrideContext.overrides) ? teacherOverrideContext.overrides : [];
     data.cell_memos = Array.isArray(memoContext && memoContext.memos) ? memoContext.memos : (Array.isArray(data.cell_memos) ? data.cell_memos : []);
+    const pickupDirectionsUnavailable = !Array.isArray(pickupDropoffContext?.flags);
+    const cachedWeek = pickupDirectionsUnavailable ? getCachedWeek(weekStart) : null;
     const pickupDropoffMap = new Map(
       (Array.isArray(pickupDropoffContext && pickupDropoffContext.flags) ? pickupDropoffContext.flags : [])
         .map((item) => [clean(item && item.id), {
@@ -333,14 +335,20 @@
       pickups: Array.isArray(recentCardBadges?.pickups) ? recentCardBadges.pickups : []
     };
     data.recent_card_badges_unavailable = recentCardBadges?.load_failed === true;
-    data.pickup_day_cancellations_unavailable = !Array.isArray(pickupDayCancellations?.cancellations);
-    data.pickup_day_cancellations = data.pickup_day_cancellations_unavailable
+    const cancellationReadFailed = !Array.isArray(pickupDayCancellations?.cancellations);
+    data.pickup_day_cancellations_unavailable = cancellationReadFailed || pickupDirectionsUnavailable;
+    data.pickup_day_cancellations = cancellationReadFailed
       ? (getCachedWeek(weekStart)?.pickup_day_cancellations || [])
       : pickupDayCancellations.cancellations;
     data.pickups = (Array.isArray(data.pickups) ? data.pickups : []).map((item) => {
-      const dropoff = pickupDropoffMap.get(clean(item && item.id)) || {};
+      const cachedPickup = cachedWeek?.pickups?.find(row => clean(row.id) === clean(item && item.id));
+      const dropoff = pickupDropoffMap.get(clean(item && item.id)) || (cachedPickup ? {
+        isDropoff:cachedPickup.is_dropoff, dropoffLabel:cachedPickup.dropoff_label,
+        dropoffTime:cachedPickup.dropoff_time, pickupScope:cachedPickup.pickup_scope
+      } : {});
       return {
         ...item,
+        pickup_direction_unknown:pickupDirectionsUnavailable && !cachedPickup,
         is_dropoff:dropoff.isDropoff === true,
         dropoff_label:clean(dropoff.dropoffLabel),
         dropoff_time:clean(dropoff.dropoffTime),
@@ -771,9 +779,9 @@
     }));
   }
 
-  async function setPickupDayCancellation(pickupId, pickupDate, cancelled) {
-    const result = await rpc('olli_schedule_set_pickup_day_cancelled', contextPayload({
-      p_pickup_id:pickupId, p_pickup_date:pickupDate, p_cancelled:cancelled === true
+  async function setPickupDayCancellation(pickupId, pickupDate, direction, cancelled) {
+    const result = await rpc('olli_schedule_set_pickup_day_cancelled_v2', contextPayload({
+      p_pickup_id:pickupId, p_pickup_date:pickupDate, p_direction:direction, p_cancelled:cancelled === true
     }));
     if (result?.ok !== true) throw new Error('당일 픽업 취소 상태를 확인하지 못했습니다.');
     return result;

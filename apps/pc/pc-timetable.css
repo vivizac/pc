@@ -261,6 +261,7 @@
   cursor: pointer;
   box-shadow: none;
 }
+#recordRoomScreen .olliTtCellMemoCard.olliTtPickupSystemMemo { cursor: default; }
 #recordRoomScreen .olliTtCellMemoCard:hover { border-color: #d3d9df; background: #f7f8fa; box-shadow: none; }
 #recordRoomScreen .olliTtCellMemoCard > span { flex: 0 0 auto; margin-top: 1px; font-size: calc(11px * var(--olli-text-scale)); line-height: 1; }
 #recordRoomScreen .olliTtCellMemoCard > strong { min-width: 0; overflow: visible; text-overflow: clip; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; font-size: calc(10px * var(--olli-text-scale)); font-weight: 780; line-height: 1.15; }
@@ -785,6 +786,7 @@
 }
 @media (min-width: 581px) {
   #olliTtDialog.olliTtPickupDialog { width: min(504px, calc(100vw - 48px)); }
+  #olliTtDialog.olliTtPickupManageDialog { width: min(650px, calc(100vw - 48px)); }
 }
 #olliTtOverlay.show #olliTtDialog { animation: olliTtDialogIn .18s cubic-bezier(.2,.8,.2,1) both; }
 @keyframes olliTtDialogIn { from { opacity: 0; transform: translateY(10px) scale(.985); } to { opacity: 1; transform: none; } }
@@ -1054,6 +1056,11 @@
 .olliTtPickupManageFieldRow input:focus, .olliTtPickupManageArrivalGrid input:focus, .olliTtPickupManageDropoffGrid input:focus { border-color:#80c2fb; box-shadow:0 0 0 3px rgba(10,132,255,.08); }
 .olliTtPickupManageArrivalGrid,
 .olliTtPickupManageDropoffGrid { margin-top:12px; display:grid; grid-template-columns:minmax(0,1fr) 80px 86px 86px; gap:8px; align-items:end; }
+/* Match the existing inline delete/edit controls; reserve one column per direction. */
+.olliTtPickupManageArrivalGrid.hasDayAction,
+.olliTtPickupManageDropoffGrid.hasDayAction { grid-template-columns:minmax(0,1fr) 80px 86px 86px 138px; }
+.olliTtPickupManageArrivalGrid > [data-tt-pickup-day-cancel],
+.olliTtPickupManageDropoffGrid > [data-tt-pickup-day-cancel] { grid-column:5; }
 .olliTtPickupManageArrivalGrid > label:first-child,
 .olliTtPickupManageDropoffGrid > label:first-child { grid-column:1; min-width:0; }
 .olliTtPickupManageArrivalGrid > label:nth-child(2),
@@ -1075,6 +1082,15 @@
   .olliTtPickupManageDropoffGrid > [data-tt-remove-dropoff] { grid-column:3; grid-row:2; }
   .olliTtPickupManageArrivalGrid > [data-tt-save-arrival],
   .olliTtPickupManageDropoffGrid > [data-tt-register-dropoff] { grid-column:4; grid-row:2; }
+}
+@media (max-width:680px) {
+  .olliTtPickupManageArrivalGrid.hasDayAction,
+  .olliTtPickupManageDropoffGrid.hasDayAction { grid-template-columns:repeat(6,minmax(0,1fr)); }
+  :is(.olliTtPickupManageArrivalGrid,.olliTtPickupManageDropoffGrid).hasDayAction > label:first-child { grid-column:1 / span 4; }
+  :is(.olliTtPickupManageArrivalGrid,.olliTtPickupManageDropoffGrid).hasDayAction > label:nth-child(2) { grid-column:5 / span 2; }
+  :is(.olliTtPickupManageArrivalGrid,.olliTtPickupManageDropoffGrid).hasDayAction > :is([data-tt-remove-arrival],[data-tt-remove-dropoff]) { grid-column:1 / span 2; grid-row:2; }
+  :is(.olliTtPickupManageArrivalGrid,.olliTtPickupManageDropoffGrid).hasDayAction > :is([data-tt-save-arrival],[data-tt-register-dropoff]) { grid-column:3 / span 2; grid-row:2; }
+  :is(.olliTtPickupManageArrivalGrid,.olliTtPickupManageDropoffGrid).hasDayAction > [data-tt-pickup-day-cancel] { grid-column:5 / span 2; grid-row:2; white-space:normal; }
 }
 .olliTtPickupInlineAction, .olliTtPickupManageFieldRow > button { width:112px; height:48px; justify-self:end; border:0; border-radius:12px; font:760 calc(13px * var(--olli-text-scale)) 'Pretendard',sans-serif; cursor:pointer; }
 .olliTtPickupManageBody [data-tt-save-arrival]:disabled,

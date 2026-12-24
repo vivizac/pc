@@ -17,7 +17,7 @@ function harness({regular=[{id:'r1',student_id:student,time_slot:4}],move={},abs
    timetableAttendanceSessionStatus:(id,date,time)=>absence[time]||'present',
    slotPickups:()=>[item],movedSourcePickups:()=>[],isHolidayDate:()=>false,
    isTimetableNewCard:()=>false,esc:String,pickupTimeLabel:String};
- vm.runInNewContext(ui.slice(ui.indexOf('  function isPickupCancelledOn('),ui.indexOf('  function pickupGridHtml('))+'\nthis.reason=pickupExclusionReason;this.html=pickupCellHtml;',ctx);
+ vm.runInNewContext(ui.slice(ui.indexOf('  function isPickupCancelledOn('),ui.indexOf('  function pickupGridHtml('))+'\nthis.reason=pickupExclusionReason;this.html=pickupCellHtml;this.memo=pickupCancellationMemoHtml;this.direction=pickupDirectionStatus;',ctx);
  return ctx;
 }
 test('date-only move excludes both directions with the existing absent card style',()=>{
@@ -46,16 +46,68 @@ test('manual action uses exact clicked occurrence; date/session guards and serve
  const calls=[],state={dialog:{kind:'pickupManage',pickupId:'p1',pickupDate:dates[0],effectiveDate:dates[2]},data:{}};
  let session='session-a',academy='a';
  const ctx={state,pickups:()=>[item],clean:String,todayKey:()=>dates[0],
-   pickupActiveOn:()=>true,parseDate:String,global:{confirm:()=>true},
+   pickupActiveOn:()=>true,parseDate:String,pickupDirectionStatus:()=>({hasArrival:true,hasDropoff:true}),global:{confirm:()=>true},
    localStorage:{getItem:()=>session},service:{currentAcademyId:()=>academy,
     setPickupDayCancellation:async (...args)=>{calls.push(args);return {ok:true};}},
    withSaving:async fn=>fn(),notify:()=>{}};
  vm.runInNewContext(ui.slice(ui.indexOf('  async function setPickupDayCancellation('),ui.indexOf('  async function removePickup() {'))+'\nthis.run=setPickupDayCancellation;',ctx);
- await ctx.run(true);await ctx.run(false);
- assert.deepEqual(calls,[['p1',dates[0],true],['p1',dates[0],false]]);
- state.dialog.pickupDate=dates[2];await ctx.run(true);assert.equal(calls.length,2);
- state.dialog.pickupDate=dates[0];state.data.pickup_day_cancellations_unavailable=true;await ctx.run(true);assert.equal(calls.length,2);
- assert.match(service,/rpc\('olli_schedule_set_pickup_day_cancelled'/);
+ await ctx.run('arrival',true);await ctx.run('dropoff',false);
+ assert.deepEqual(calls,[['p1',dates[0],'arrival',true],['p1',dates[0],'dropoff',false]]);
+ state.dialog.pickupDate=dates[2];await ctx.run('arrival',true);assert.equal(calls.length,2);
+ state.dialog.pickupDate=dates[0];state.data.pickup_day_cancellations_unavailable=true;await ctx.run('arrival',true);assert.equal(calls.length,2);
+ assert.match(service,/rpc\('olli_schedule_set_pickup_day_cancelled_v2'/);
  assert.match(service,/if \(result\?\.ok !== true\) throw/);
- assert.match(ui,/dayPickupButton\.addEventListener\('click'/);
+ assert.match(ui,/button\.addEventListener\('click', \(\) => setPickupDayCancellation\(button.dataset.ttPickupDayDirection/);
+});
+
+const cancellation=(arrival,dropoff)=>({student_id:student,pickup_date:dates[0],class_time:4,arrival_cancelled:arrival,dropoff_cancelled:dropoff});
+const lesson={student_id:student,student_name:'테스트 학생',time_slot:4};
+test('arrival and dropoff independently cancel, only fully excluded pickup strikes',()=>{
+ const a=harness({cancellations:[cancellation(true,false)]});
+ assert.equal(a.reason(item,dates[0],4),'');
+ assert.doesNotMatch(a.html(new Date(dates[0]+'T00:00:00Z'),4),/olliTtPickupAbsent/);
+ assert.match(a.memo(dates[0],[lesson],[]),/테스트 학생 등원만 픽업 취소/);
+ assert.equal(a.memo(dates[2],[lesson],[]),'');
+ assert.equal(a.memo(dates[0],[{...lesson,student_id:'another'}],[]),'');
+ assert.equal(a.memo(dates[0],[{...lesson,time_slot:5}],[]),'');
+ assert.equal(a.memo(dates[0],[],[]),'');
+ assert.equal(a.memo(dates[0],[lesson,lesson],[lesson]).match(/등원만 픽업 취소/g).length,1);
+ assert.equal(a.reason({...item,dropoff_label:''},dates[0],4),'당일 픽업 취소');
+ const d=harness({cancellations:[cancellation(false,true)]});
+ assert.equal(d.reason(item,dates[0],4),'');
+ assert.match(d.memo(dates[0],[lesson],[]),/하원만 픽업 취소/);
+ assert.equal(d.reason({...item,is_dropoff:true},dates[0],4),'당일 픽업 취소');
+ const both=harness({cancellations:[cancellation(true,true)]});
+ assert.equal(both.reason(item,dates[0],4),'당일 픽업 취소');
+ assert.match(both.html(new Date(dates[0]+'T00:00:00Z'),4),/olliTtPickupAbsent/);
+ assert.equal(both.memo(dates[0],[lesson],[]),'');
+ assert.equal(harness().memo(dates[0],[lesson],[]),'');
+ assert.match(ui,/\$\{memoHtml\}\$\{pickupMemoHtml\}/);
+ assert.doesNotMatch(a.memo(dates[0],[lesson],[]),/data-tt-memo-card=/);
+});
+test('absence and dated moves still exclude all transport and suppress partial memo',()=>{
+ const a=harness({cancellations:[cancellation(true,false)],absence:{4:'absent'}});
+ assert.match(a.reason(item,dates[0],4),/결석/);
+ assert.equal(a.memo(dates[0],[lesson],[]),'');
+ const m=harness({cancellations:[cancellation(false,true)],move:{r1:{session_date:dates[1]}}});
+ assert.match(m.reason(item,dates[0],4),/일시변경/);
+ assert.equal(m.memo(dates[0],[{...lesson,id:'r1'}],[]),'');
+});
+test('today-only controls share the existing pickup row and inline button style',()=>{
+ const ctx=harness({cancellations:[cancellation(true,false)]});
+ Object.assign(ctx,{pickups:()=>[item],scheduleSlotLabel:()=> '4시',todayKey:()=>dates[0],
+   pickupActiveOn:()=>true,parseDate:String,pickupManageDirtyState:()=>({}),weekdayLabel:()=> '목',pickupScope:()=> 'weekly'});
+ vm.runInNewContext(ui.slice(ui.indexOf('  function pickupManageDialogHtml('),ui.indexOf('  let timetableHistoryRuntime'))+'\nthis.dialog=pickupManageDialogHtml;',ctx);
+ const form={pickupId:'p1',pickupDate:dates[0],pickupLabel:item.pickup_label,pickupTime:item.pickup_time,dropoffLabel:item.dropoff_label,dropoffTime:'17:00',effectiveDate:dates[0]};
+ const markup=ctx.dialog(form);
+ assert.match(markup,/olliTtPickupManageArrivalGrid[^>]*>[\s\S]*?data-tt-save-arrival[\s\S]*?data-tt-pickup-day-direction="arrival" data-tt-pickup-day-cancel="restore"[\s\S]*?오늘 등원 다시 이용/);
+ assert.match(markup,/olliTtPickupManageDropoffGrid[^>]*>[\s\S]*?data-tt-register-dropoff[\s\S]*?data-tt-pickup-day-direction="dropoff" data-tt-pickup-day-cancel="cancel"[\s\S]*?오늘만 하원 취소/);
+ assert.doesNotMatch(markup,/<strong>오늘만 픽업<\/strong>/);
+ assert.doesNotMatch(ctx.dialog({...form,pickupDate:dates[2]}),/data-tt-pickup-day-cancel/);
+ ctx.pickups=()=>[{...item,dropoff_label:''}];
+ assert.doesNotMatch(ctx.dialog(form),/data-tt-pickup-day-direction="dropoff"/);
+ ctx.pickups=()=>[{...item,is_dropoff:true}];
+ assert.doesNotMatch(ctx.dialog(form),/data-tt-pickup-day-direction="arrival"/);
+ assert.match(css,/olliTtPickupManageDialog \{ width: min\(650px/);
+ assert.match(markup,/class="olliTtDialogPrimary danger olliTtPickupInlineAction" data-tt-pickup-day-direction="dropoff"/);
 });

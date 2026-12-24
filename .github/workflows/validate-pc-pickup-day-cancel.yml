@@ -3,9 +3,11 @@ on:
   pull_request:
     paths:
       - 'apps/pc/pc-timetable.js'
+      - 'apps/pc/pc-timetable.css'
       - 'apps/pc/pc-timetable-service.js'
       - 'apps/pc/tests/timetable-pickup-day-cancel*'
       - 'supabase/migrations/*_pc_pickup_day_cancellations.sql'
+      - 'supabase/migrations/*_pc_pickup_day_directions.sql'
       - '.github/workflows/validate-pc-pickup-day-cancel.yml'
 permissions:
   contents: read
