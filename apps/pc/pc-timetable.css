@@ -1065,9 +1065,9 @@
 .olliTtPickupManageDropoffGrid > label:first-child { grid-column:1; min-width:0; }
 .olliTtPickupManageArrivalGrid > label:nth-child(2),
 .olliTtPickupManageDropoffGrid > label:nth-child(2) { grid-column:2; min-width:0; }
-.olliTtPickupManageArrivalGrid > [data-tt-remove-arrival],
-.olliTtPickupManageDropoffGrid > [data-tt-remove-dropoff] { grid-column:3; }
 .olliTtPickupManageArrivalGrid > [data-tt-save-arrival],
+.olliTtPickupManageDropoffGrid > [data-tt-remove-dropoff] { grid-column:3; }
+.olliTtPickupManageArrivalGrid > [data-tt-remove-arrival],
 .olliTtPickupManageDropoffGrid > [data-tt-register-dropoff] { grid-column:4; }
 .olliTtPickupManageArrivalGrid > .olliTtPickupInlineAction,
 .olliTtPickupManageDropoffGrid > .olliTtPickupInlineAction { width:100%; min-width:0; padding:0 4px; white-space:nowrap; box-sizing:border-box; }
@@ -1078,9 +1078,9 @@
   .olliTtPickupManageDropoffGrid > label:first-child { grid-column:1 / span 2; }
   .olliTtPickupManageArrivalGrid > label:nth-child(2),
   .olliTtPickupManageDropoffGrid > label:nth-child(2) { grid-column:3 / span 2; }
-  .olliTtPickupManageArrivalGrid > [data-tt-remove-arrival],
-  .olliTtPickupManageDropoffGrid > [data-tt-remove-dropoff] { grid-column:3; grid-row:2; }
   .olliTtPickupManageArrivalGrid > [data-tt-save-arrival],
+  .olliTtPickupManageDropoffGrid > [data-tt-remove-dropoff] { grid-column:3; grid-row:2; }
+  .olliTtPickupManageArrivalGrid > [data-tt-remove-arrival],
   .olliTtPickupManageDropoffGrid > [data-tt-register-dropoff] { grid-column:4; grid-row:2; }
 }
 @media (max-width:680px) {
@@ -1088,14 +1088,17 @@
   .olliTtPickupManageDropoffGrid.hasDayAction { grid-template-columns:repeat(6,minmax(0,1fr)); }
   :is(.olliTtPickupManageArrivalGrid,.olliTtPickupManageDropoffGrid).hasDayAction > label:first-child { grid-column:1 / span 4; }
   :is(.olliTtPickupManageArrivalGrid,.olliTtPickupManageDropoffGrid).hasDayAction > label:nth-child(2) { grid-column:5 / span 2; }
-  :is(.olliTtPickupManageArrivalGrid,.olliTtPickupManageDropoffGrid).hasDayAction > :is([data-tt-remove-arrival],[data-tt-remove-dropoff]) { grid-column:1 / span 2; grid-row:2; }
-  :is(.olliTtPickupManageArrivalGrid,.olliTtPickupManageDropoffGrid).hasDayAction > :is([data-tt-save-arrival],[data-tt-register-dropoff]) { grid-column:3 / span 2; grid-row:2; }
+  :is(.olliTtPickupManageArrivalGrid,.olliTtPickupManageDropoffGrid).hasDayAction > :is([data-tt-save-arrival],[data-tt-remove-dropoff]) { grid-column:1 / span 2; grid-row:2; }
+  :is(.olliTtPickupManageArrivalGrid,.olliTtPickupManageDropoffGrid).hasDayAction > :is([data-tt-remove-arrival],[data-tt-register-dropoff]) { grid-column:3 / span 2; grid-row:2; }
   :is(.olliTtPickupManageArrivalGrid,.olliTtPickupManageDropoffGrid).hasDayAction > [data-tt-pickup-day-cancel] { grid-column:5 / span 2; grid-row:2; white-space:normal; }
 }
 .olliTtPickupInlineAction, .olliTtPickupManageFieldRow > button { width:112px; height:48px; justify-self:end; border:0; border-radius:12px; font:760 calc(13px * var(--olli-text-scale)) 'Pretendard',sans-serif; cursor:pointer; }
 .olliTtPickupManageBody [data-tt-save-arrival]:disabled,
 .olliTtPickupManageBody [data-tt-register-dropoff]:disabled,
 .olliTtPickupManageBody [data-tt-schedule-pickup] { color:#5f6772; background:#f0f2f4; box-shadow:none; opacity:1; }
+.olliTtPickupManageBody :is([data-tt-remove-arrival],[data-tt-remove-dropoff],[data-tt-pickup-day-cancel="cancel"]).olliTtPickupInlineAction { border:1px solid #d83c46; background:#fff; color:#d83c46; box-shadow:none; }
+.olliTtPickupManageArrivalGrid.hasArrival > [data-tt-save-arrival]:disabled,
+.olliTtPickupManageDropoffGrid.hasDropoff > [data-tt-register-dropoff]:disabled { border:1px solid #0877df; background:#fff; color:#0877df; box-shadow:none; opacity:1; cursor:default; }
 .olliTtPickupManageBody [data-tt-save-arrival]:not(:disabled),
 .olliTtPickupManageBody [data-tt-register-dropoff]:not(:disabled) { color:#fff; background:#0A84FF; box-shadow:none; }
 .olliTtPickupManageBody [data-tt-save-arrival]:hover:not(:disabled),
