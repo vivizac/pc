@@ -125,7 +125,7 @@ test('temporary source uses the exact enrollment, student and original date, nev
   const cell = slice('  function cellContentsHtml(', '  function cellHtml(');
   const ctx = {clean:v=>String(v??'').trim(), dateKey:v=>v, esc:v=>v,
     slotRegulars:()=>[original],movedSourceEnrollments:()=>[],slotWaitlist:()=>[],slotMakeups:()=>[],
-    cellMemos:()=>[],oneTimeSessions:()=>[moved],classGroupOf:()=> 'B'};
+    cellMemos:()=>[],pickupCancellationMemoHtml:()=>'',oneTimeSessions:()=>[moved],classGroupOf:()=> 'B'};
   const render = new Function(...Object.keys(ctx),temporary+cell+'\nreturn cellContentsHtml;')(...Object.values(ctx));
   const out = render('kinder','2026-12-02',5,'B','');
   assert.match(out,/olliTtMovedSource/);
