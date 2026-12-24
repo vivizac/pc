@@ -77,6 +77,7 @@
         cached_at: new Date().toISOString(),
         attendance: Array.isArray(rows) ? rows : []
       }));
+      if (typeof global.pruneOlliAttendanceReadCaches === 'function') global.pruneOlliAttendanceReadCaches();
     } catch (_) {}
   }
 
@@ -199,6 +200,7 @@
         cached_at: new Date().toISOString(),
         week
       }));
+      if (typeof global.pruneOlliAttendanceReadCaches === 'function') global.pruneOlliAttendanceReadCaches();
       return true;
     } catch (_) {
       return false;

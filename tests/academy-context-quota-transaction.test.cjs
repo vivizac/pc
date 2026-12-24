@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict');
 const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'../packages/common/olli-auth-account-session.js'),'utf8');
-const fn=source.slice(source.indexOf('function writeOlliAcademyContextKeys('),source.indexOf('function isOlliAcademyIdentityConsistent('));
+const fn=source.slice(source.indexOf('function listOlliAttendanceReadCaches('),source.indexOf('function isOlliAcademyIdentityConsistent('));
 function storage(values,limit,failKey){
  const map=new Map(Object.entries(values));
  return {map,get length(){return map.size},key:i=>[...map.keys()][i],getItem:k=>map.get(k)??null,removeItem:k=>map.delete(k),setItem(k,v){const next=new Map(map);next.set(k,String(v));if((failKey&&k===failKey&&v==='new')||[...next].reduce((n,[a,b])=>n+a.length+b.length,0)>limit){const e=new Error('quota');e.name='QuotaExceededError';throw e}map.set(k,String(v))}};
