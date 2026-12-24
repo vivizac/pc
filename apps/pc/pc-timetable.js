@@ -3601,13 +3601,13 @@
       + `<div class="olliTtPickupManageArrivalGrid${hasArrival ? ' hasArrival' : ''}${arrivalDayAction ? ' hasDayAction' : ''}">`
       + `<label><span>등원 장소</span><input type="text" maxlength="80" data-tt-pickup-arrival-label value="${esc(dialog.pickupLabel)}" placeholder="예: 리슈빌"></label>`
       + `<label><span>등원 시간</span><input type="text" class="olliTtDateInput olliTtClockOnlyTime" data-tt-pickup-edit-time value="${esc(dialog.pickupTime)}" placeholder="선택" readonly aria-label="등원 픽업 시간 선택"></label>`
-      + arrivalDelete
       + `<button type="button" class="olliTtDialogPrimary olliTtPickupInlineAction" data-tt-save-arrival ${dirty.arrivalChanged ? '' : 'disabled'}>${arrivalActionLabel}</button>`
+      + arrivalDelete
       + arrivalDayAction
       + '</div></section>'
       + '<section class="olliTtPickupManageSection dropoff">'
       + '<div class="olliTtPickupManageSectionHead"><strong>하원 설정</strong><span>등원 픽업과 별도로 하원 장소를 등록하거나 수정합니다.</span></div>'
-      + `<div class="olliTtPickupManageDropoffGrid${dropoffDayAction ? ' hasDayAction' : ''}">`
+      + `<div class="olliTtPickupManageDropoffGrid${hasDropoff ? ' hasDropoff' : ''}${dropoffDayAction ? ' hasDayAction' : ''}">`
       + `<label><span>하원 장소</span><input type="text" maxlength="80" data-tt-pickup-dropoff-label value="${esc(dialog.dropoffLabel)}" placeholder="예: 집 앞, 리슈빌 정문"></label>`
       + `<label><span>하원 시간</span><input type="text" class="olliTtDateInput olliTtClockOnlyTime" data-tt-pickup-edit-dropoff-time value="${esc(dialog.dropoffTime || '')}" placeholder="선택" readonly aria-label="하원 시간 선택 (선택사항)"></label>`
       + dropoffDelete
