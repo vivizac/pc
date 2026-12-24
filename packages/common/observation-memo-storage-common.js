@@ -3,6 +3,8 @@
 (function initObservationMemoStorageCommon(global) {
   'use strict';
 
+  let lastQuotaWarningAt = -Infinity;
+
   function memoRevision(value) {
     const revision = Number(value || 0);
     return Number.isFinite(revision) && revision >= 0 ? Math.floor(revision) : 0;
@@ -64,7 +66,7 @@
       if (!key) return;
       const previous = getMemoEntryByStudent(student, noteType);
       const has = keyName => Object.prototype.hasOwnProperty.call(options, keyName);
-      localStorage.setItem(key, JSON.stringify({
+      const serialized = JSON.stringify({
         content: content || '',
         updatedAt: has('updatedAt')
           ? (options.updatedAt || '')
@@ -76,7 +78,22 @@
         revision: has('revision') ? memoRevision(options.revision) : memoRevision(previous.revision),
         mutationId: has('mutationId') ? String(options.mutationId || '') : String(previous.mutationId || ''),
         conflict: has('conflict') ? (options.conflict || null) : (previous.conflict || null)
-      }));
+      });
+      try {
+        if (typeof global.writeOlliLocalStorageWithQuotaRecovery === 'function') global.writeOlliLocalStorageWithQuotaRecovery(key,serialized);
+        else localStorage.setItem(key,serialized);
+      } catch (error) {
+        if (error?.name === 'QuotaExceededError' || error?.code === 22 || error?.code === 1014 || /quota/i.test(String(error?.message || ''))) {
+          if (typeof global.setMemoSaveStatus === 'function') global.setMemoSaveStatus('저장공간 부족 · 저장 확인 필요');
+          // Do not silently discard what is still in the editor. Avoid repeated
+          // blocking warnings on each keystroke while the same problem persists.
+          if (typeof global.alert === 'function' && Date.now() - lastQuotaWarningAt >= 30000) {
+            lastQuotaWarningAt = Date.now();
+            global.alert('저장공간이 부족해 메모의 로컬 저장을 완료하지 못했습니다. 작성 내용을 복사해 보관하고 저장 여부를 확인할 때까지 다른 학생으로 이동하거나 페이지를 닫지 마세요.');
+          }
+        }
+        throw error;
+      }
     }
 
     function clearMemoByStudent(student, noteType = '') {

@@ -285,7 +285,7 @@ async function validateOlliCurrentAcademyStillExists(options = {}) {
 
 function applyOlliAccessibleAcademies(list) {
   const academies = normalizeOlliAccountAcademies(list).filter(item => !isOlliAcademyDeletedLikeInfo(item));
-  localStorage.setItem(OLLI_ACCOUNT_ACADEMIES_KEY, JSON.stringify(academies));
+  writeOlliLocalStorageWithQuotaRecovery(OLLI_ACCOUNT_ACADEMIES_KEY, JSON.stringify(academies));
   const core = window.OlliStorageCore;
   if (core?.AcademyContext?.setAccessible) {
     core.AcademyContext.setAccessible(academies);
@@ -358,6 +358,122 @@ function isOlliHardMemberBlockReason(reason) {
   ].includes(text);
 }
 
+// Only these exact keys are server-read attendance snapshots, never edits.
+function listOlliAttendanceReadCaches() {
+  const keys = Array.from({length:localStorage.length},(_,i)=>localStorage.key(i));
+  return keys.flatMap(key=>{
+    const match = /^olli_attendance_(week|month)_cache_v1_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})_(\d{4}-\d{2}(?:-\d{2})?)$/i.exec(key || '');
+    if (!match) return [];
+    try {
+      const raw = localStorage.getItem(key);
+      const value = JSON.parse(raw || 'null');
+      const at = Date.parse(value?.cached_at || '');
+      if (!value || value.academy_id !== match[2] || !Number.isFinite(at)) return [];
+      if (match[1] === 'week'
+        ? match[3].length !== 10 || value.week_start !== match[3] || !value.week || typeof value.week !== 'object' || Array.isArray(value.week)
+        : match[3].length !== 7 || value.year_month !== match[3] || !Array.isArray(value.attendance)) return [];
+      return [{key,raw,at,kind:match[1],academyId:match[2]}];
+    } catch (_) { return []; }
+  }).sort((a,b)=>a.at-b.at || a.key.localeCompare(b.key));
+}
+
+function removeOlliAttendanceReadCache(snapshot) {
+  // A different tab may have refreshed the snapshot since enumeration.
+  if (localStorage.getItem(snapshot.key) !== snapshot.raw) return false;
+  localStorage.removeItem(snapshot.key);
+  return true;
+}
+
+function pruneOlliAttendanceReadCaches(now = Date.now()) {
+  // Keep offline read snapshots available until the browser is online again.
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return 0;
+  let removed = 0;
+  const retained = new Map();
+  for (const snapshot of listOlliAttendanceReadCaches().reverse()) {
+    const group = snapshot.academyId + ':' + snapshot.kind;
+    const count = retained.get(group) || 0;
+    const weekly = snapshot.kind === 'week';
+    const ageMs = (weekly ? 14 : 30) * 24 * 60 * 60 * 1000;
+    const maxCount = weekly ? 6 : 3;
+    if (now - snapshot.at >= ageMs || count >= maxCount) {
+      if (removeOlliAttendanceReadCache(snapshot)) removed++;
+    } else retained.set(group,count+1);
+  }
+  return removed;
+}
+
+function isOlliLocalStorageQuotaError(error) {
+  return error?.name === 'QuotaExceededError' || error?.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+    error?.code === 22 || error?.code === 1014 ||
+    /exceeded the quota|quota has been exceeded|quota exceeded/i.test(String(error?.message || ''));
+}
+
+function runOlliLocalStorageWithQuotaRecovery(write) {
+  try { return write(); }
+  catch (error) { if (!isOlliLocalStorageQuotaError(error)) throw error; }
+  // Only trim diagnostic history; keep the newest 20 entries.
+  const keys = Array.from({length:localStorage.length},(_,i)=>localStorage.key(i))
+    .filter(key=>/^olli:v\d+:(?:device|academy:[^:]+):storage_diagnostics$/.test(key || ''));
+  for (const key of keys) {
+    try {
+      const raw = localStorage.getItem(key);
+      const data = JSON.parse(raw || 'null');
+      if (Array.isArray(data) && data.length > 20 && data.every(row=>row && typeof row.issue_id === 'string' && typeof row.error_code === 'string') &&
+          localStorage.getItem(key) === raw) {
+        localStorage.setItem(key,JSON.stringify(data.slice(0,20)));
+      }
+    } catch (_) {}
+  }
+  let lastError;
+  try { return write(); }
+  catch (error) {
+    if (!isOlliLocalStorageQuotaError(error)) throw error;
+    lastError = error;
+  }
+  // Free only as much server-read cache as needed. Never delete a memo,
+  // student record, draft, pending mutation, conflict or unknown key.
+  for (const snapshot of listOlliAttendanceReadCaches()) {
+    if (!removeOlliAttendanceReadCache(snapshot)) continue;
+    try { return write(); }
+    catch (error) {
+      if (!isOlliLocalStorageQuotaError(error)) throw error;
+      lastError = error;
+    }
+  }
+  throw lastError;
+}
+
+function writeOlliLocalStorageWithQuotaRecovery(key,value) {
+  return runOlliLocalStorageWithQuotaRecovery(()=>localStorage.setItem(key,value));
+}
+
+// Metadata only; no student IDs, record contents or session tokens are returned.
+function getOlliLocalStorageUsageSummary() {
+  let estimatedBytes = 0;
+  let keyCount = 0;
+  for (let i=0;i<localStorage.length;i++) {
+    const key = localStorage.key(i);
+    if (key === null) continue;
+    keyCount++;
+    estimatedBytes += 2 * (key.length + (localStorage.getItem(key) || '').length);
+  }
+  const snapshots = listOlliAttendanceReadCaches();
+  return {keyCount,estimatedBytes,attendanceCacheCount:snapshots.length,
+    attendanceCacheEstimatedBytes:snapshots.reduce((sum,row)=>sum+2*(row.key.length+row.raw.length),0)};
+}
+
+if (typeof window !== 'undefined') {
+  window.writeOlliLocalStorageWithQuotaRecovery = writeOlliLocalStorageWithQuotaRecovery;
+  window.pruneOlliAttendanceReadCaches = pruneOlliAttendanceReadCaches;
+  window.getOlliLocalStorageUsageSummary = getOlliLocalStorageUsageSummary;
+  const maintain = () => { try { pruneOlliAttendanceReadCaches(); } catch (_) {} };
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('pageshow',maintain);
+    window.addEventListener('online',maintain);
+  }
+  if (typeof window.setInterval === 'function') window.setInterval(maintain,5*60*1000);
+}
+
 // Only academy metadata is transactional. Never clear student data or sync queues.
 function writeOlliAcademyContextKeys(values) {
   const entries = Object.entries(values).map(([key,value]) => [key,String(value ?? '')]);
@@ -388,48 +504,7 @@ function writeOlliAcademyContextKeys(values) {
       throw error;
     }
   }
-  try {
-    write();
-  } catch (error) {
-    if (error.name !== 'QuotaExceededError' && error.code !== 22 && error.code !== 1014) throw error;
-    // Only trim diagnostic history; keep the newest 20 entries.
-    const keys = Array.from({length:localStorage.length},(_,i)=>localStorage.key(i))
-      .filter(key=>/^olli:v\d+:(?:device|academy:[^:]+):storage_diagnostics$/.test(key || ''));
-    for (const key of keys) {
-      try {
-        const data = JSON.parse(localStorage.getItem(key) || 'null');
-        if (Array.isArray(data) && data.length > 20 && data.every(row=>row && typeof row.issue_id === 'string' && typeof row.error_code === 'string')) {
-          localStorage.setItem(key,JSON.stringify(data.slice(0,20)));
-        }
-      } catch (_) {}
-    }
-    try { write(); return; }
-    catch (retryError) {
-      if (retryError.name !== 'QuotaExceededError' && retryError.code !== 22 && retryError.code !== 1014) throw retryError;
-      // These exact snapshots are written only by OlliAttendanceData.loadWeek/loadMonth after successful server reads.
-      // Drop the oldest confirmed server-read snapshots only as needed, never student/local-write/pending keys.
-      const snapshots = Array.from({length:localStorage.length},(_,i)=>localStorage.key(i)).flatMap(key=>{
-        const match = /^(olli_attendance_(week|month)_cache_v1)_([0-9a-f-]{36})_(\d{4}-\d{2}(?:-\d{2})?)$/i.exec(key || '');
-        if (!match) return [];
-        try {
-          const value=JSON.parse(localStorage.getItem(key)||'null');
-          if (!value || value.academy_id!==match[3] || !Number.isFinite(Date.parse(value.cached_at))) return [];
-          if (match[2]==='week' ? value.week_start!==match[4] || !value.week || typeof value.week!=='object' : value.year_month!==match[4] || !Array.isArray(value.attendance)) return [];
-          return [{key,at:Date.parse(value.cached_at)}];
-        } catch (_) { return []; }
-      }).sort((a,b)=>a.at-b.at);
-      let lastError=retryError;
-      for (const snapshot of snapshots) {
-        localStorage.removeItem(snapshot.key);
-        try { write(); return; }
-        catch (nextError) {
-          if (nextError.name !== 'QuotaExceededError' && nextError.code !== 22 && nextError.code !== 1014) throw nextError;
-          lastError=nextError;
-        }
-      }
-      throw lastError;
-    }
-  }
+  return runOlliLocalStorageWithQuotaRecovery(write);
 }
 
 function isOlliAcademyIdentityConsistent(academyId, expected) {
@@ -535,7 +610,7 @@ function saveOlliAccountLoginState(result, preferredAcademyCode) {
     throw new Error('다학원 로그인 결과에 필요한 계정 또는 학원 정보가 없습니다.');
   }
 
-  localStorage.setItem(OLLI_ACCOUNT_SESSION_TOKEN_KEY, sessionToken);
+  writeOlliLocalStorageWithQuotaRecovery(OLLI_ACCOUNT_SESSION_TOKEN_KEY, sessionToken);
   const accountLoginId = String(
     result?.login_id ||
     result?.account_login_id ||
@@ -545,10 +620,10 @@ function saveOlliAccountLoginState(result, preferredAcademyCode) {
     localStorage.getItem(OLLI_ACCOUNT_LOGIN_ID_KEY) ||
     ''
   ).trim();
-  if (accountLoginId) localStorage.setItem(OLLI_ACCOUNT_LOGIN_ID_KEY, accountLoginId);
-  localStorage.setItem(OLLI_ACCOUNT_ID_KEY, accountId);
-  localStorage.setItem(OLLI_ACCOUNT_NAME_KEY, accountName);
-  localStorage.setItem(OLLI_ACCOUNT_DEVICE_ID_KEY, deviceId);
+  if (accountLoginId) writeOlliLocalStorageWithQuotaRecovery(OLLI_ACCOUNT_LOGIN_ID_KEY, accountLoginId);
+  writeOlliLocalStorageWithQuotaRecovery(OLLI_ACCOUNT_ID_KEY, accountId);
+  writeOlliLocalStorageWithQuotaRecovery(OLLI_ACCOUNT_NAME_KEY, accountName);
+  writeOlliLocalStorageWithQuotaRecovery(OLLI_ACCOUNT_DEVICE_ID_KEY, deviceId);
 
   const selected = chooseOlliCurrentAcademy(academies, preferredAcademyCode);
   if (!selected) throw new Error('사용 가능한 학원을 선택하지 못했습니다.');
@@ -575,14 +650,14 @@ function saveOlliAccountOnlyLoginState(result, preferredLoginId) {
   if (!sessionToken || !accountId) {
     throw new Error('계정 로그인 결과에 필요한 세션 또는 계정 정보를 확인하지 못했습니다.');
   }
-  localStorage.setItem(OLLI_ACCOUNT_SESSION_TOKEN_KEY, sessionToken);
+  writeOlliLocalStorageWithQuotaRecovery(OLLI_ACCOUNT_SESSION_TOKEN_KEY, sessionToken);
   const accountLoginId = String(
     result?.login_id || result?.account_login_id || result?.username || preferredLoginId || localStorage.getItem(OLLI_ACCOUNT_LOGIN_ID_KEY) || ''
   ).trim();
-  if (accountLoginId) localStorage.setItem(OLLI_ACCOUNT_LOGIN_ID_KEY, accountLoginId);
-  localStorage.setItem(OLLI_ACCOUNT_ID_KEY, accountId);
-  localStorage.setItem(OLLI_ACCOUNT_NAME_KEY, accountName || accountLoginId || '계정');
-  localStorage.setItem(OLLI_ACCOUNT_DEVICE_ID_KEY, deviceId);
+  if (accountLoginId) writeOlliLocalStorageWithQuotaRecovery(OLLI_ACCOUNT_LOGIN_ID_KEY, accountLoginId);
+  writeOlliLocalStorageWithQuotaRecovery(OLLI_ACCOUNT_ID_KEY, accountId);
+  writeOlliLocalStorageWithQuotaRecovery(OLLI_ACCOUNT_NAME_KEY, accountName || accountLoginId || '계정');
+  writeOlliLocalStorageWithQuotaRecovery(OLLI_ACCOUNT_DEVICE_ID_KEY, deviceId);
   applyOlliAccessibleAcademies(result?.academies || []);
   setOlliAuthoritativeAccountSessionReady(true);
   return { sessionToken, accountId, accountName, accountLoginId };
@@ -852,8 +927,8 @@ async function restoreOlliAccountSession(options) {
       throw noAcademyError;
     }
 
-    localStorage.setItem(OLLI_ACCOUNT_ID_KEY, String(result?.account_id || '').trim());
-    localStorage.setItem(OLLI_ACCOUNT_NAME_KEY, String(result?.account_name || '').trim());
+    writeOlliLocalStorageWithQuotaRecovery(OLLI_ACCOUNT_ID_KEY, String(result?.account_id || '').trim());
+    writeOlliLocalStorageWithQuotaRecovery(OLLI_ACCOUNT_NAME_KEY, String(result?.account_name || '').trim());
     const selected = chooseOlliCurrentAcademy(academies, '');
     saveOlliAcademyLoginState(selected, { accountLogin: true });
     setOlliAuthoritativeAccountSessionReady(true);
@@ -917,4 +992,3 @@ async function revokeOlliAccountSessionBestEffort() {
     return false;
   }
 }
-
