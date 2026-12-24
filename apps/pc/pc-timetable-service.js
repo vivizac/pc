@@ -290,7 +290,7 @@
       console.warn('시간표 결석 상태 조회 실패:', error);
       return [];
     });
-    const [data, kinderLayout, calendarDays, teacherContext, memoContext, teacherOverrideContext, pickupDropoffContext, recentCardBadges] = await Promise.all([
+    const [data, kinderLayout, calendarDays, teacherContext, memoContext, teacherOverrideContext, pickupDropoffContext, recentCardBadges, pickupDayCancellations] = await Promise.all([
       rpc('olli_schedule_week', contextPayload({ p_week_start: weekStart })),
       rpc('olli_schedule_kinder_class_layouts', contextPayload()),
       loadCalendarRange(start, end),
@@ -301,7 +301,11 @@
         console.warn('픽업 하원 표시 조회 실패:', error);
         return { flags: [] };
       }),
-      loadRecentCardBadges()
+      loadRecentCardBadges(),
+      rpc('olli_schedule_pickup_day_cancellations', contextPayload({p_start_date:start,p_end_date:end})).catch(error => {
+        console.warn('당일 픽업 취소 상태 조회 실패:', error);
+        return null;
+      })
     ]);
     assertCurrentContext();
     normalizeClassLayoutData(data);
@@ -329,6 +333,10 @@
       pickups: Array.isArray(recentCardBadges?.pickups) ? recentCardBadges.pickups : []
     };
     data.recent_card_badges_unavailable = recentCardBadges?.load_failed === true;
+    data.pickup_day_cancellations_unavailable = !Array.isArray(pickupDayCancellations?.cancellations);
+    data.pickup_day_cancellations = data.pickup_day_cancellations_unavailable
+      ? (getCachedWeek(weekStart)?.pickup_day_cancellations || [])
+      : pickupDayCancellations.cancellations;
     data.pickups = (Array.isArray(data.pickups) ? data.pickups : []).map((item) => {
       const dropoff = pickupDropoffMap.get(clean(item && item.id)) || {};
       return {
@@ -343,7 +351,7 @@
     assertCurrentContext();
     data.attendance_overrides = Array.isArray(attendanceOverrides) ? attendanceOverrides : [];
     // A failed badge read must not replace the last verified week cache.
-    if (!data.recent_card_badges_unavailable) cacheWeek(weekStart, data);
+    if (!data.recent_card_badges_unavailable && !data.pickup_day_cancellations_unavailable) cacheWeek(weekStart, data);
     return data;
   }
 
@@ -763,6 +771,14 @@
     }));
   }
 
+  async function setPickupDayCancellation(pickupId, pickupDate, cancelled) {
+    const result = await rpc('olli_schedule_set_pickup_day_cancelled', contextPayload({
+      p_pickup_id:pickupId, p_pickup_date:pickupDate, p_cancelled:cancelled === true
+    }));
+    if (result?.ok !== true) throw new Error('당일 픽업 취소 상태를 확인하지 못했습니다.');
+    return result;
+  }
+
   async function removePickup(pickupId, effectiveDate) {
     return executeScheduleAction('remove_pickup', {
       pickup_id: pickupId,
@@ -834,6 +850,7 @@
     changePickup,
     movePickup,
     removePickup,
+    setPickupDayCancellation,
     loadHistory,
     restoreHistory,
     setSessionOrder,

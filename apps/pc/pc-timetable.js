@@ -1615,17 +1615,37 @@
     return `<div class="olliTtCell ${division} merged halfHour${holiday ? ' holiday' : ''}" ${attrs}>${teacherHead}${cellContentsHtml(division, date, time, '', memo)}</div>`;
   }
 
-  function isPickupAbsentToday(item, date, classTime) {
-    if (!isToday(date) || !clean(item.student_id)) return false;
+  function isPickupCancelledOn(item, date) {
+    return (Array.isArray(state.data?.pickup_day_cancellations) ? state.data.pickup_day_cancellations : [])
+      .some(row => clean(row.student_id) === clean(item.student_id)
+        && clean(row.pickup_date) === dateKey(date)
+        && Number(row.class_time) === Number(item.class_time));
+  }
+
+  function pickupExclusionReason(item, date, classTime) {
+    if (isPickupCancelledOn(item, date)) return '당일 픽업 취소';
+    if (!isToday(date) || !clean(item.student_id)) return '';
     const matchesStudent = (row) => clean(row.student_id) === clean(item.student_id);
     const divisions = ['elementary', 'kinder'];
     const regular = divisions.flatMap((division) => slotRegulars(division, date, classTime, '')).filter(matchesStudent);
-    if (!regular.length || regular.some((row) => temporaryMoveSource(row, date, oneTimeSessions()))) return false;
+    if (!regular.length) return '';
     // A real makeup or trial at this slot still needs its transport.
-    if (divisions.some((division) => slotMakeups(division, date, classTime, '').some(matchesStudent))) return false;
-    return regular.every((row) => timetableAttendanceSessionStatus(
-      row.student_id, date, Number(row.time_slot), classGroupOf(row), 'regular'
-    ) === 'absent');
+    if (divisions.some((division) => slotMakeups(division, date, classTime, '').some(row =>
+      matchesStudent(row) && clean(row.status) !== 'cancelled'))) return '';
+    let moved = false;
+    const allExcluded = regular.every(row => {
+      const move = temporaryMoveSource(row, date, oneTimeSessions());
+      if (move) {
+        if (clean(move.session_date) === dateKey(date)) return false;
+        if (!clean(move.session_date)) return false;
+        moved = true;
+        return true;
+      }
+      return timetableAttendanceSessionStatus(
+        row.student_id, date, Number(row.time_slot), classGroupOf(row), 'regular'
+      ) === 'absent';
+    });
+    return allExcluded ? (moved ? '오늘 수업 일시변경 · 픽업 제외' : '오늘 결석 · 픽업 제외') : '';
   }
 
   function pickupCellHtml(date, classTime) {
@@ -1648,8 +1668,9 @@
         .some((source) => clean(source.target_pickup_id) === clean(item.id)
           && isMoveTransitionWeek(source.move_effective_date, date));
       const newCardClass = isTimetableNewCard('pickups', item.id) ? ' olliTtNewCard' : '';
-      const pickupAbsent = isPickupAbsentToday(item, date, classTime);
-      return `<div draggable="true" data-tt-drag-kind="pickup" data-tt-drag-id="${esc(item.id)}" data-tt-drag-date="${dateKey(date)}" class="olliTtPickupCard${newCardClass}${movedTarget ? ' olliTtMovedTarget' : ''}${pickupAbsent ? ' olliTtPickupAbsent' : ''}"${pickupAbsent ? ' title="오늘 결석 · 픽업 제외"' : ''} data-tt-pickup-manage="${esc(item.id)}" data-tt-pickup-date="${dateKey(date)}"><strong class="olliTtPickupStudentName"><span>${esc(item.student_name)}</span>${dropoffMark}</strong><span>${esc(pickupKind + pickupPlace)} ${esc(pickupTime)}</span></div>`;
+      const exclusionReason = pickupExclusionReason(item, date, classTime);
+      const pickupAbsent = Boolean(exclusionReason);
+      return `<div draggable="true" data-tt-drag-kind="pickup" data-tt-drag-id="${esc(item.id)}" data-tt-drag-date="${dateKey(date)}" class="olliTtPickupCard${newCardClass}${movedTarget ? ' olliTtMovedTarget' : ''}${pickupAbsent ? ' olliTtPickupAbsent' : ''}"${pickupAbsent ? ` title="${esc(exclusionReason)}"` : ''} data-tt-pickup-manage="${esc(item.id)}" data-tt-pickup-date="${dateKey(date)}"><strong class="olliTtPickupStudentName"><span>${esc(item.student_name)}</span>${dropoffMark}</strong><span>${esc(pickupKind + pickupPlace)} ${esc(pickupTime)}</span></div>`;
     }).join('');
     const movedSourceHtml = sourceGhosts.map((item) => {
       const onlyDropoff = item.is_dropoff === true;
@@ -1667,7 +1688,7 @@
     const slots = halfHour
       ? HALF_HOUR_SLOTS.kinder
       : TIME_SLOTS.kinder.map((time) => ({ time, label:`${time}시` }));
-    let grid = `<div class="olliTtPickupGrid${halfHour ? ' halfHour' : ''}"><div class="olliTtPickupTitle">픽업 시간표</div>`;
+    let grid = `<div class="olliTtPickupGrid${halfHour ? ' halfHour' : ''}"><div class="olliTtPickupTitle">픽업 시간표${state.data?.pickup_day_cancellations_unavailable ? ' · 취소 상태 조회 실패' : ''}</div>`;
     slots.forEach((slot) => {
       const label = clean(slot.label);
       const labelParts = label.match(/^(\d+)시(?:\s+(30분))?$/);
@@ -3016,6 +3037,7 @@
     state.dialog = {
       kind: 'pickupManage',
       pickupId: clean(pickupId),
+      pickupDate: requestedDate,
       pickupLabel: initialPickupLabel,
       pickupTime: initialPickupTime,
       dropoffLabel: initialDropoffLabel,
@@ -3506,6 +3528,16 @@
     const hasArrival = !isDropoffOnly && Boolean(clean(item.pickup_label)) && Boolean(item.pickup_time);
     const hasDropoff = Boolean(clean(item.dropoff_label)) || isDropoffOnly;
     const dirty = pickupManageDirtyState(dialog);
+    const todayOccurrence = dialog.pickupDate === todayKey() && pickupActiveOn(item, parseDate(dialog.pickupDate));
+    const dayCancelled = todayOccurrence && isPickupCancelledOn(item, parseDate(dialog.pickupDate));
+    const dayCancellationAction = todayOccurrence
+      ? '<section class="olliTtPickupManageSection effective"><div class="olliTtPickupManageSectionHead"><strong>오늘만 픽업</strong></div>'
+        + '<div class="olliTtPickupEffectiveGuide">등원·하원 픽업만 적용되며 출석 및 매주 픽업 설정은 유지됩니다.</div>'
+        + '<button type="button" class="olliTtDialogPrimary ' + (dayCancelled ? 'secondary' : 'danger')
+        + '" data-tt-pickup-day-cancel="' + (dayCancelled ? 'restore' : 'cancel') + '"'
+        + (state.data?.pickup_day_cancellations_unavailable ? ' disabled' : '') + '>'
+        + (dayCancelled ? '오늘 픽업 다시 이용' : '오늘만 픽업 취소') + '</button></section>'
+      : '';
     const arrivalActionLabel = hasArrival ? '등원 수정' : '등원등록';
     const dropoffActionLabel = hasDropoff ? '하원 수정' : '하원등록';
     const arrivalStatus = hasArrival
@@ -3540,6 +3572,7 @@
       + dropoffDelete
       + `<button type="button" class="olliTtDialogPrimary olliTtPickupInlineAction" data-tt-register-dropoff ${dirty.dropoffChanged ? '' : 'disabled'}>${dropoffActionLabel}</button>`
       + '</div></section>'
+      + dayCancellationAction
       + '<section class="olliTtPickupManageSection effective">'
       + '<div class="olliTtPickupManageSectionHead"><strong>변경·삭제 적용일</strong></div>'
       + '<div class="olliTtPickupEffectiveGuide">즉시변경은 지금부터, 변경예약은 선택한 날짜가 포함된 주부터 적용됩니다. 아직 시작하지 않은 픽업은 즉시변경으로 시작일을 수정할 수 있습니다.</div>'
@@ -3861,6 +3894,8 @@
     if (updatePickupButton) updatePickupButton.addEventListener('click', updatePickupNow);
     const schedulePickupButton = dialog.querySelector('[data-tt-schedule-pickup]');
     if (schedulePickupButton) schedulePickupButton.addEventListener('click', schedulePickupChange);
+    const dayPickupButton = dialog.querySelector('[data-tt-pickup-day-cancel]');
+    if (dayPickupButton) dayPickupButton.addEventListener('click', () => setPickupDayCancellation(dayPickupButton.dataset.ttPickupDayCancel === 'cancel'));
     const removePickupButton = dialog.querySelector('[data-tt-remove-pickup]');
     if (removePickupButton) removePickupButton.addEventListener('click', removePickup);
     const acceptWait = dialog.querySelector('[data-tt-accept-wait]');
@@ -4461,6 +4496,25 @@ ${combined.memoError}`);
 
   async function schedulePickupChange() {
     return applyPickupChange('schedule');
+  }
+
+  async function setPickupDayCancellation(cancelled) {
+    const dialog = state.dialog;
+    if (!dialog || dialog.kind !== 'pickupManage' || state.saving
+      || dialog.pickupDate !== todayKey() || state.data?.pickup_day_cancellations_unavailable) return;
+    const item = pickups().find(row => clean(row.id) === clean(dialog.pickupId));
+    if (!item || !pickupActiveOn(item, parseDate(dialog.pickupDate))) return;
+    const academyId = service.currentAcademyId();
+    const session = localStorage.getItem('olli_account_session_token_v1');
+    const date = dialog.pickupDate;
+    if (!global.confirm(cancelled
+      ? `${item.student_name} 학생의 오늘 등원·하원 픽업만 취소할까요?\n출석 및 매주 픽업 설정은 그대로 유지됩니다.`
+      : `${item.student_name} 학생의 오늘 픽업 취소를 해제할까요?`)) return;
+    const result = await withSaving(() => {
+      if (academyId !== service.currentAcademyId() || session !== localStorage.getItem('olli_account_session_token_v1') || date !== todayKey()) throw new Error('학원, 로그인 또는 날짜가 변경되었습니다.');
+      return service.setPickupDayCancellation(item.id, date, cancelled);
+    });
+    if (result) notify(cancelled ? '오늘 픽업만 취소했어요.' : '오늘 픽업 취소를 해제했어요.');
   }
 
   async function removePickup() {

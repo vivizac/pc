@@ -1,0 +1,36 @@
+name: Validate PC dated pickup cancellation
+on:
+  pull_request:
+    paths:
+      - 'apps/pc/pc-timetable.js'
+      - 'apps/pc/pc-timetable-service.js'
+      - 'apps/pc/tests/timetable-pickup-day-cancel*'
+      - 'supabase/migrations/*_pc_pickup_day_cancellations.sql'
+      - '.github/workflows/validate-pc-pickup-day-cancel.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: fixture
+          POSTGRES_DB: pickup_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test apps/pc/tests/timetable-pickup-day-cancel.test.cjs apps/pc/tests/timetable-pickup-change-scope.test.cjs apps/pc/tests/timetable-temporary-move.test.cjs apps/pc/tests/timetable-pickup-location-sort.test.cjs apps/pc/tests/timetable-new-card-save-refresh.test.cjs
+      - run: psql -h localhost -U postgres -d pickup_fixture -v ON_ERROR_STOP=1 -f apps/pc/tests/timetable-pickup-day-cancel-db.test.sql
+        env:
+          PGPASSWORD: fixture

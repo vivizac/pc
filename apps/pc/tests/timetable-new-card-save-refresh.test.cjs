@@ -155,7 +155,7 @@ test('read-only NEW metadata is retried once without replacing the good cache wi
   assert.equal(warnings, 1);
   const failed = make(async () => { throw new Error('offline'); }, () => ({}), { warn: () => {} });
   assert.equal((await failed()).load_failed, true);
-  assert.match(service,/if \(!data\.recent_card_badges_unavailable\) cacheWeek\(weekStart, data\)/);
+  assert.match(service,/if \(!data\.recent_card_badges_unavailable && !data\.pickup_day_cancellations_unavailable\) cacheWeek\(weekStart, data\)/);
 });
 
 test('fix preserves original authenticated write, read-revision and rendering guards', () => {
