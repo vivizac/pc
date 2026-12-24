@@ -3610,8 +3610,8 @@
       + `<div class="olliTtPickupManageDropoffGrid${hasDropoff ? ' hasDropoff' : ''}${dropoffDayAction ? ' hasDayAction' : ''}">`
       + `<label><span>하원 장소</span><input type="text" maxlength="80" data-tt-pickup-dropoff-label value="${esc(dialog.dropoffLabel)}" placeholder="예: 집 앞, 리슈빌 정문"></label>`
       + `<label><span>하원 시간</span><input type="text" class="olliTtDateInput olliTtClockOnlyTime" data-tt-pickup-edit-dropoff-time value="${esc(dialog.dropoffTime || '')}" placeholder="선택" readonly aria-label="하원 시간 선택 (선택사항)"></label>`
-      + dropoffDelete
       + `<button type="button" class="olliTtDialogPrimary olliTtPickupInlineAction" data-tt-register-dropoff ${dirty.dropoffChanged ? '' : 'disabled'}>${dropoffActionLabel}</button>`
+      + dropoffDelete
       + dropoffDayAction
       + '</div></section>'
       + '<section class="olliTtPickupManageSection effective">'
