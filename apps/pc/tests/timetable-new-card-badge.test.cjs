@@ -237,7 +237,7 @@ test('new calendar metadata RPC preserves authorization and move guards without 
 });
 
 
-test('pickup absence strike is today-only, matched to actual student and lesson, and reversible', () => {
+test('pickup absence strike follows the selected date, actual student and lesson, and is reversible', () => {
   const source = ui.slice(ui.indexOf('  function isPickupCancelledOn('), ui.indexOf('  function pickupCellHtml('));
   assert.ok(source.includes('function pickupExclusionReason'));
   const fixture = new Function('regular', 'makeups', 'statuses', 'temporary', 'day', 'time', 'student',
@@ -250,10 +250,10 @@ test('pickup absence strike is today-only, matched to actual student and lesson,
     + 'const slotMakeups = (...args) => select(makeups, ...args);\n'
     + 'const oneTimeSessions = () => makeups;\n'
     + 'const temporaryMoveSource = row => temporary.includes(row.id) ? {session_date:"tomorrow"} : null;\n'
-    + 'const timetableAttendanceSessionStatus = (id, date, time, group) => statuses[id+"|"+time+"|"+group] || "";\n'
+    + 'const timetableAttendanceSessionStatus = (id, date, time, group) => statuses[date+"|"+id+"|"+time+"|"+group] || "";\n'
     + source + '\nreturn Boolean(pickupExclusionReason(student, day, time));');
   const row = { id:'e1', student_id:'s1', division:'kinder', time_slot:4, class_group:'B' };
-  const absent = {'s1|4|B':'absent'};
+  const absent = {'today|s1|4|B':'absent'};
   const check = (overrides = {}) => fixture(
     overrides.regular ?? [row], overrides.makeups ?? [], overrides.statuses ?? absent,
     overrides.temporary ?? [], overrides.day ?? 'today', overrides.time ?? 4,
@@ -262,12 +262,14 @@ test('pickup absence strike is today-only, matched to actual student and lesson,
   assert.equal(check(), true);
   assert.equal(check({day:'tomorrow'}), false);
   assert.equal(check({day:'yesterday'}), false);
+  assert.equal(check({day:'tomorrow',statuses:{'tomorrow|s1|4|B':'absent'}}), true);
+  assert.equal(check({day:'yesterday',statuses:{'yesterday|s1|4|B':'absent'}}), true);
   assert.equal(check({time:5}), false);
   assert.equal(check({student:{student_id:'s2'}}), false);
   assert.equal(check({regular:[]}), false);
   assert.equal(check({statuses:{}}), false);
-  assert.equal(check({statuses:{'s1|4|B':'blank'}}), false);
-  assert.equal(check({statuses:{'s1|4|B':'present'}}), false);
+  assert.equal(check({statuses:{'today|s1|4|B':'blank'}}), false);
+  assert.equal(check({statuses:{'today|s1|4|B':'present'}}), false);
   assert.equal(check({temporary:['e1']}), true);
   assert.equal(check({makeups:[row]}), false);
   assert.equal(check({regular:[row,{...row,id:'e2',class_group:'A'}]}), false);
