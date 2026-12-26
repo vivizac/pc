@@ -525,7 +525,15 @@
 #recordRoomScreen .olliTtPickupStudentName { display:flex; align-items:center; gap:4px; overflow:visible; }
 #recordRoomScreen .olliTtPickupStudentName > span:first-child { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:inherit; font:inherit; text-align:left; }
 #recordRoomScreen .olliTtPickupStudentName .olliTtPickupDropoffMark { width:16px; height:16px; flex:0 0 16px; display:inline-flex; align-items:center; justify-content:center; overflow:visible; border-radius:50%; background:#8061c7; color:#fff; font-size:9px; font-weight:850; line-height:1; text-align:center; }
-/* Today's confirmed absence: keep the original pickup card and data visible. */
+/* A single cancelled direction must not gray out the remaining active trip. */
+#recordRoomScreen .olliTtPickupCell:not(.holiday) .olliTtPickupCard > .olliTtPickupDirectionCancelled {
+  color: #858b93;
+  font-weight: 800;
+}
+#recordRoomScreen .olliTtPickupCard .olliTtPickupStudentName .olliTtPickupDropoffMark.olliTtPickupDirectionCancelled {
+  background: #9da2aa;
+}
+/* Dated absence/cancellation: keep the original pickup card and data visible. */
 #recordRoomScreen .olliTtPickupCell .olliTtPickupCard.olliTtPickupAbsent {
   position: relative;
   color: #8b9097;
