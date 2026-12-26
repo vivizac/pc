@@ -1666,7 +1666,8 @@
 
   function pickupExclusionReason(item, date, classTime) {
     if (isPickupCancelledOn(item, date)) return '당일 픽업 취소';
-    if (!isToday(date) || !clean(item.student_id)) return '';
+    // The displayed occurrence, not today's date, determines transport need.
+    if (!clean(item.student_id)) return '';
     const matchesStudent = (row) => clean(row.student_id) === clean(item.student_id);
     const divisions = ['elementary', 'kinder'];
     const regular = divisions.flatMap((division) => slotRegulars(division, date, classTime, '')).filter(matchesStudent);
@@ -1687,7 +1688,8 @@
         row.student_id, date, Number(row.time_slot), classGroupOf(row), 'regular'
       ) === 'absent';
     });
-    return allExcluded ? (moved ? '오늘 수업 일시변경 · 픽업 제외' : '오늘 결석 · 픽업 제외') : '';
+    const dayPrefix = isToday(date) ? '오늘 ' : '';
+    return allExcluded ? dayPrefix + (moved ? '수업 일시변경 · 픽업 제외' : '결석 · 픽업 제외') : '';
   }
 
   function pickupCellHtml(date, classTime) {
@@ -1698,9 +1700,17 @@
     const rows = slotPickups(date, classTime).filter((item) => !ghostIds.has(clean(item.id)));
     const holiday = isHolidayDate(date);
     const cards = rows.map((item) => {
-      const hasDropoff = item.is_dropoff === true || Boolean(clean(item.dropoff_label));
-      const dropoffMark = hasDropoff
-        ? '<span class="olliTtPickupDropoffMark" aria-label="하원">하</span>'
+      const directions = pickupDirectionStatus(item, date);
+      const exclusionReason = pickupExclusionReason(item, date, classTime);
+      const pickupAbsent = Boolean(exclusionReason);
+      // A partially cancelled trip must still show the remaining active direction.
+      const partial = !pickupAbsent && !item.pickup_direction_unknown && directions.hasArrival && directions.hasDropoff;
+      const arrivalOnlyCancelled = partial && directions.arrivalCancelled && !directions.dropoffCancelled;
+      const dropoffOnlyCancelled = partial && directions.dropoffCancelled && !directions.arrivalCancelled;
+      const dropoffMark = directions.hasDropoff
+        ? (dropoffOnlyCancelled
+          ? '<span class="olliTtPickupDropoffMark olliTtPickupDirectionCancelled" aria-label="하원 취소" title="하원만 픽업 취소">하×</span>'
+          : '<span class="olliTtPickupDropoffMark" aria-label="하원">하</span>')
         : '';
       const onlyDropoff = item.is_dropoff === true;
       const pickupPlace = onlyDropoff ? (clean(item.dropoff_label) || clean(item.pickup_label)) : clean(item.pickup_label);
@@ -1710,9 +1720,13 @@
         .some((source) => clean(source.target_pickup_id) === clean(item.id)
           && isMoveTransitionWeek(source.move_effective_date, date));
       const newCardClass = isTimetableNewCard('pickups', item.id) ? ' olliTtNewCard' : '';
-      const exclusionReason = pickupExclusionReason(item, date, classTime);
-      const pickupAbsent = Boolean(exclusionReason);
-      return `<div draggable="true" data-tt-drag-kind="pickup" data-tt-drag-id="${esc(item.id)}" data-tt-drag-date="${dateKey(date)}" class="olliTtPickupCard${newCardClass}${movedTarget ? ' olliTtMovedTarget' : ''}${pickupAbsent ? ' olliTtPickupAbsent' : ''}"${pickupAbsent ? ` title="${esc(exclusionReason)}"` : ''} data-tt-pickup-manage="${esc(item.id)}" data-tt-pickup-date="${dateKey(date)}"><strong class="olliTtPickupStudentName"><span>${esc(item.student_name)}</span>${dropoffMark}</strong><span>${esc(pickupKind + pickupPlace)} ${esc(pickupTime)}</span></div>`;
+      const partialReason = arrivalOnlyCancelled ? '등원만 픽업 취소' : (dropoffOnlyCancelled ? '하원만 픽업 취소' : '');
+      const pickupDetails = (pickupKind + pickupPlace + ' ' + pickupTime).trim();
+      const cardTitle = exclusionReason || (partialReason ? partialReason + ' · ' + pickupDetails : '');
+      const pickupDetailsHtml = arrivalOnlyCancelled
+        ? '<span class="olliTtPickupDirectionCancelled">등원 취소</span>'
+        : `<span>${esc(pickupDetails)}</span>`;
+      return `<div draggable="true" data-tt-drag-kind="pickup" data-tt-drag-id="${esc(item.id)}" data-tt-drag-date="${dateKey(date)}" class="olliTtPickupCard${newCardClass}${movedTarget ? ' olliTtMovedTarget' : ''}${pickupAbsent ? ' olliTtPickupAbsent' : ''}"${cardTitle ? ` title="${esc(cardTitle)}"` : ''} data-tt-pickup-manage="${esc(item.id)}" data-tt-pickup-date="${dateKey(date)}"><strong class="olliTtPickupStudentName"><span>${esc(item.student_name)}</span>${dropoffMark}</strong>${pickupDetailsHtml}</div>`;
     }).join('');
     const movedSourceHtml = sourceGhosts.map((item) => {
       const onlyDropoff = item.is_dropoff === true;
